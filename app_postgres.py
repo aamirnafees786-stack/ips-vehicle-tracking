@@ -2763,7 +2763,10 @@ def vehicle_search():
     <style>
     *{box-sizing:border-box}
     body{margin:0;background:#eef2f7;font-family:Arial;color:#17243a}
-    .header{background:#102b4e;color:white;padding:25px 15px;text-align:center}
+    .header{background:linear-gradient(135deg,#102b46,#28669b);color:white;padding:25px 15px;text-align:center;border-bottom:4px solid #328342}
+.header-logo{display:block;max-width:155px;max-height:75px;object-fit:contain;margin:0 auto 13px;background:white;padding:7px 12px;border-radius:10px}
+button,.action{background:#28669b}
+button:hover,.action:hover{background:#102b46}
     .header h2{margin:0;font-size:23px;letter-spacing:1px}
     .header p{color:#cbd8e8;font-size:13px;margin:8px 0 0}
     .container{max-width:680px;margin:22px auto;padding:0 13px}
@@ -2792,6 +2795,7 @@ def vehicle_search():
     </head>
     <body>
     <div class="header">
+      <img class="header-logo" src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo">
       <h2>IPS VEHICLE TRACKING</h2>
       <p>Central Vehicle Search Portal</p>
     </div>
