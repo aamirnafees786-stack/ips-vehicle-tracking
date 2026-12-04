@@ -1,6 +1,7 @@
 from flask import Flask, request, redirect, session, render_template_string
 import os
 import sys
+import json
 import psycopg
 from psycopg.rows import dict_row
 from getpass import getpass
@@ -50,6 +51,11 @@ class DatabaseCompat:
             user=SUPABASE_USER,
             password=SUPABASE_PASSWORD,
             sslmode="require",
+            connect_timeout=10,
+            keepalives=1,
+            keepalives_idle=30,
+            keepalives_interval=10,
+            keepalives_count=3,
             row_factory=dict_row
         )
 
@@ -92,20 +98,33 @@ def verify_logged_in_account():
         return None
 
     con = database()
-    user = con.execute(
-        "SELECT active FROM users WHERE username=?", (username,)
-    ).fetchone()
-    con.close()
+    try:
+        user = con.execute(
+            "SELECT active, role, permissions FROM users WHERE username=?",
+            (username,)
+        ).fetchone()
+    finally:
+        con.close()
 
     if not user or not user["active"]:
         session.clear()
         return redirect("/")
+
+    session["role"] = user["role"]
+    try:
+        permissions = json.loads(user["permissions"] or "{}")
+        session["permissions"] = permissions if isinstance(permissions, dict) else {}
+    except (TypeError, ValueError):
+        session["permissions"] = {}
+
     return None
+
 
 def setup():
     con = database()
     try:
         con.execute("ALTER TABLE staff ADD COLUMN IF NOT EXISTS archived INTEGER NOT NULL DEFAULT 0")
+        con.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions TEXT NOT NULL DEFAULT '{}'")
         con.execute(
             """INSERT INTO users (username, password, role, active)
                VALUES (?, ?, ?, 1)
@@ -131,6 +150,63 @@ def setup():
 def is_gm():
     return session.get("role") in ("admin", "GM")
 
+
+def has_permission(permission):
+    if is_gm():
+        return True
+
+    role = session.get("role")
+    permissions = session.get("permissions") or {}
+
+    defaults = {
+        "Operation Manager": {
+            "operate": True, "view_reports": True,
+            "view_all_vehicles": True, "manage_staff": False
+        },
+        "Security Manager": {
+            "operate": False, "view_reports": True,
+            "view_all_vehicles": True, "manage_staff": False
+        },
+        "Valet Parking Area Manager": {
+            "operate": True, "view_reports": True,
+            "view_all_vehicles": True, "manage_staff": False
+        },
+        "staff": {
+            "operate": True, "view_reports": True,
+            "view_all_vehicles": False, "manage_staff": False
+        }
+    }
+
+    if permission in permissions:
+        return permissions[permission] is True
+
+    return defaults.get(role, {}).get(permission, False)
+
+def get_current_user_id(con):
+    row = con.execute(
+        "SELECT id FROM users WHERE username=? AND active=1",
+        (session.get("user"),)
+    ).fetchone()
+    return row["id"] if row else None
+
+
+def get_current_staff_id(con):
+    if session.get("role") != "staff":
+        return None
+
+    user_id = get_current_user_id(con)
+    if user_id is None:
+        return None
+
+    row = con.execute("""
+        SELECT id FROM staff
+        WHERE user_id = ? AND active = 1
+          AND COALESCE(archived, 0) = 0
+    """, (user_id,)).fetchone()
+
+    return row["id"] if row else None
+
+
 def verify_admin_password(con):
     admin = con.execute(
         "SELECT password FROM users WHERE username=? AND role IN ('admin','GM') AND active=1",
@@ -138,6 +214,32 @@ def verify_admin_password(con):
     ).fetchone()
     password = request.form.get("admin_password", "")
     return bool(admin and check_password_hash(admin["password"], password))
+
+
+def can_manage_staff():
+    return is_gm() or has_permission("manage_staff")
+
+
+def verify_staff_manager_password(con):
+    user = con.execute(
+        "SELECT password, role, permissions FROM users WHERE username=? AND active=1",
+        (session.get("user"),)
+    ).fetchone()
+
+    if not user:
+        return False
+
+    allowed = user["role"] in ("admin", "GM")
+
+    if not allowed:
+        try:
+            permissions = json.loads(user["permissions"] or "{}")
+            allowed = isinstance(permissions, dict) and permissions.get("manage_staff") is True
+        except (TypeError, ValueError):
+            allowed = False
+
+    password = request.form.get("admin_password", "")
+    return bool(allowed and check_password_hash(user["password"], password))
 
 PAGE = """
 <!DOCTYPE html>
@@ -148,197 +250,210 @@ PAGE = """
 
 <style>
 *{box-sizing:border-box}
+:root{
+ --ips-navy:#102b46;
+ --ips-blue:#28669b;
+ --ips-green:#328342;
+ --ips-red:#d9433b;
+ --ips-bg:#f2f5f8;
+ --ips-text:#263748;
+ --ips-border:#e1e8ef;
+}
 body{
-    font-family:Arial,sans-serif;
-    background:#edf2f8;
-    margin:0;
-    padding:15px;
-    color:#26364a;
+ font-family:Arial,sans-serif;
+ background:linear-gradient(145deg,#edf2f6,#f7f9fb);
+ margin:0;padding:15px;color:var(--ips-text);
 }
 .box{
-    background:#fff;
-    padding:24px;
-    border-radius:16px;
-    max-width:1200px;
-    margin:18px auto;
-    box-shadow:0 5px 25px rgba(20,43,70,.09);
+ background:#fff;padding:24px;border-radius:18px;
+ max-width:1200px;margin:18px auto;
+ box-shadow:0 12px 38px rgba(16,43,70,.10);
+ border:1px solid rgba(220,229,237,.8);
+}
+.brand-header{
+ display:flex;align-items:center;gap:20px;
+ background:linear-gradient(115deg,#102b46,#173e5c);
+ color:white;margin:-24px -24px 24px;
+ padding:22px 25px;border-radius:18px 18px 0 0;
+ border-bottom:4px solid var(--ips-green);
+ min-height:112px;
+}
+.brand-header img{
+ display:block;width:auto;height:auto;
+ max-width:210px;max-height:76px;object-fit:contain;
+}
+.brand-title{
+ font-size:23px;font-weight:800;letter-spacing:.4px;
+}
+.brand-subtitle{
+ margin-top:7px;font-size:10px;letter-spacing:2px;
+ color:#d6e4ed;font-weight:bold;
 }
 h2{
-    background:#102b4e;
-    color:white;
-    margin:-24px -24px 22px;
-    padding:25px 20px;
-    border-radius:16px 16px 0 0;
-    font-size:23px;
-    letter-spacing:.5px;
+ background:#102b46;color:white;margin:-24px -24px 22px;
+ padding:25px 20px;border-radius:16px 16px 0 0;
+ font-size:23px;letter-spacing:.5px;
 }
 h3{
-    color:#15395f;
-    font-size:18px;
-    margin:25px 0 14px;
-    padding:0 0 10px 11px;
-    border-left:4px solid #2580c5;
-    border-bottom:1px solid #e5ebf2;
+ color:#173e5c;font-size:18px;margin:25px 0 14px;
+ padding:0 0 10px 12px;border-left:4px solid var(--ips-green);
+ border-bottom:1px solid var(--ips-border);
 }
-hr{
-    border:0;
-    border-top:1px solid #e5ebf2;
-    margin:25px 0;
-}
+hr{border:0;border-top:1px solid var(--ips-border);margin:25px 0}
 label{
-    display:block;
-    color:#344b63;
-    font-size:13px;
-    font-weight:bold;
-    margin-top:8px;
+ display:block;color:#344b63;font-size:13px;
+ font-weight:bold;margin-top:8px;
 }
 input,select,textarea,button{
-    width:100%;
-    box-sizing:border-box;
-    padding:12px;
-    margin:6px 0;
-    border:1px solid #d4deea;
-    border-radius:8px;
-    font-size:15px;
+ width:100%;box-sizing:border-box;padding:12px;
+ margin:6px 0;border:1px solid #d4dee8;
+ border-radius:9px;font-size:15px;
 }
+input,select,textarea{background:#fff;color:#263748}
 input:focus,select:focus,textarea:focus{
-    outline:none;
-    border-color:#2580c5;
-    box-shadow:0 0 0 3px rgba(37,128,197,.12);
+ outline:none;border-color:var(--ips-blue);
+ box-shadow:0 0 0 3px rgba(40,102,155,.13);
 }
 button{
-    background:#123b66;
-    color:white;
-    border:0;
-    font-weight:bold;
-    cursor:pointer;
-    transition:.2s;
+ background:linear-gradient(120deg,#173e5c,#28669b);
+ color:white;border:0;font-weight:bold;cursor:pointer;
+ transition:transform .18s,box-shadow .18s;
+ box-shadow:0 4px 12px rgba(23,62,92,.14);
 }
-button:hover{background:#1d568b}
-a{color:#17649d;text-decoration:none;font-weight:600}
+button:hover{
+ background:linear-gradient(120deg,#28669b,#328342);
+ transform:translateY(-1px);
+ box-shadow:0 6px 16px rgba(23,62,92,.18);
+}
+a{color:var(--ips-blue);text-decoration:none;font-weight:600}
 a:hover{text-decoration:underline}
-.grid{
-    display:grid;
-    grid-template-columns:repeat(2,minmax(0,1fr));
-    gap:12px;
-}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .stats{
-    display:grid;
-    grid-template-columns:repeat(3,minmax(0,1fr));
-    gap:15px;
-    margin:22px 0;
+ display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+ gap:15px;margin:22px 0;
 }
 .stat{
-    background:linear-gradient(140deg,#eaf2fb,#f5f8fc);
-    border:1px solid #dce7f3;
-    padding:19px 12px;
-    border-radius:13px;
-    text-align:center;
-    color:#52677d;
-    font-size:13px;
-    font-weight:bold;
+ background:linear-gradient(145deg,#f3f7fa,#fff);
+ border:1px solid #dce6ed;padding:20px 12px;
+ border-radius:14px;text-align:center;color:#52677d;
+ font-size:13px;font-weight:bold;
+ box-shadow:0 4px 14px rgba(16,43,70,.045);
 }
 .stat strong{
-    display:block;
-    font-size:30px;
-    color:#123b66;
-    margin-top:9px;
+ display:block;font-size:30px;color:var(--ips-blue);
+ margin-top:9px;
 }
 .stat:nth-child(2){
-    background:linear-gradient(140deg,#fff4dc,#fffaf0);
-    border-color:#f2dfb8;
+ background:linear-gradient(145deg,#fff8ed,#fff);
+ border-color:#f0dfc4;
 }
-.stat:nth-child(2) strong{color:#a66a08}
+.stat:nth-child(2) strong{color:#b87920}
 .stat:nth-child(3){
-    background:linear-gradient(140deg,#e1f5eb,#f3fbf6);
-    border-color:#ccebd9;
+ background:linear-gradient(145deg,#edf7f0,#fff);
+ border-color:#d3e9d9;
 }
-.stat:nth-child(3) strong{color:#18804b}
+.stat:nth-child(3) strong{color:var(--ips-green)}
 .small{font-size:12px;color:#718096}
 .tablewrap{
-    overflow-x:auto;
-    border:1px solid #e1e8f0;
-    border-radius:10px;
-    margin:12px 0 20px;
+ overflow-x:auto;border:1px solid var(--ips-border);
+ border-radius:11px;margin:12px 0 20px;
 }
 table{
-    width:100%;
-    border-collapse:collapse;
-    font-size:13px;
-    min-width:650px;
-    background:white;
+ width:100%;border-collapse:collapse;font-size:13px;
+ min-width:650px;background:white;
 }
 td,th{
-    border-bottom:1px solid #e8edf3;
-    padding:11px 9px;
-    text-align:left;
-    vertical-align:top;
+ border-bottom:1px solid #e8edf2;padding:11px 9px;
+ text-align:left;vertical-align:top;
 }
 th{
-    background:#15395f;
-    color:white;
-    font-size:12px;
-    white-space:nowrap;
+ background:#173e5c;color:white;font-size:12px;
+ white-space:nowrap;
 }
-tr:nth-child(even){background:#f7f9fc}
-tr:hover{background:#edf5fc}
+tr:nth-child(even){background:#f7f9fb}
+tr:hover{background:#edf5f8}
 td a{
-    display:inline-block;
-    padding:6px 9px;
-    background:#e8f1fb;
-    border-radius:6px;
-    margin:2px;
+ display:inline-block;padding:6px 9px;background:#eaf2f7;
+ border-radius:6px;margin:2px;
 }
 a[href*="clear_vehicle_data"]{
-    display:inline-block;
-    color:#a52b2b;
-    background:#fff0f0;
-    border:1px solid #f2cccc;
-    border-radius:8px;
-    padding:10px 13px;
-    margin:5px 0 12px;
+ display:inline-block;color:#a52b2b;background:#fff0f0;
+ border:1px solid #f2cccc;border-radius:8px;
+ padding:10px 13px;margin:5px 0 12px;
 }
-a[href="/logout"]{
-    float:right;
-    background:#fff0f0;
-    color:#a52b2b;
-    padding:8px 13px;
-    border-radius:7px;
+
+.user-welcome{
+ display:flex;align-items:center;justify-content:space-between;
+ flex-wrap:wrap;gap:10px;background:linear-gradient(110deg,#edf4f8,#f7fafb);
+ border:1px solid #dce7ed;border-left:4px solid #328342;
+ border-radius:11px;padding:13px 15px;margin:12px 0;
+ color:#173e5c;font-size:14px;
 }
-a[href="/scan"] button{
-    background:#17649d;
+.welcome-red{color:#d9433b;font-weight:bold}
+.username-blue{color:#28669b!important;font-size:16px}
+.role-green{
+ display:inline-block;color:#328342;font-weight:bold;
+ background:#e4f1e7;border:1px solid #c7e2ce;
+ border-radius:20px;padding:6px 12px;font-size:12px;
 }
+.logout-btn{
+ display:inline-block;float:right;margin:8px 0 12px;
+ background:#fff0f0;color:#c73535!important;
+ border:1px solid #f0caca;border-radius:9px;
+ padding:10px 17px;text-decoration:none!important;
+ font-size:13px;font-weight:bold;
+ box-shadow:0 3px 9px rgba(180,50,50,.08);
+}
+.logout-btn:hover{background:#d9433b;color:white!important}
+
+a[href="/scan"] button{background:var(--ips-green)}
 @media(max-width:650px){
-    body{padding:7px}
-    .box{padding:14px;margin:7px auto;border-radius:12px}
-    h2{margin:-14px -14px 18px;padding:21px 14px;font-size:20px}
-    .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-    .stat{padding:15px 7px;font-size:12px}
-    .stat strong{font-size:25px}
-    .grid{grid-template-columns:1fr;gap:5px}
-    h3{font-size:17px}
+ body{padding:7px}
+ .box{padding:14px;margin:7px auto;border-radius:13px}
+ .brand-header{
+  margin:-14px -14px 18px;padding:17px 13px;
+  gap:12px;min-height:88px;
+ }
+ .brand-header img{max-width:125px;max-height:52px}
+ .brand-title{font-size:17px}
+ .brand-subtitle{font-size:8px;letter-spacing:1px}
+ h2{margin:-14px -14px 18px;padding:21px 14px;font-size:20px}
+ .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+ .stat{padding:15px 7px;font-size:12px}
+ .stat strong{font-size:25px}
+ .grid{grid-template-columns:1fr;gap:5px}
+ h3{font-size:17px}
 }
 </style>
 
 </head>
 <body>
 <div class="box">
-<h2>IPS Vehicle Tracking System</h2>
+<header class="brand-header">
+<img src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo">
+<div>
+<div class="brand-title">Vehicle Tracking System</div>
+<div class="brand-subtitle">INTEGRATED PARKING SERVICES · UAE</div>
+</div>
+</header>
 
-{% if error %}<p style="color:red">{{error}}</p>{% endif %}
+{% if error %}<p id="loginError" style="color:red">{{error}}</p>{% endif %}
 {% if message %}<p style="color:green">{{message}}</p>{% endif %}
 
 {% if not session.get('user') %}
-<form method="POST" action="/">
+<form method="POST" action="/" id="loginForm">
 <input name="username" placeholder="Username" required>
 <input name="password" type="password" placeholder="Password" required>
-<button>Login</button>
+<button type="submit">Login</button>
 </form>
 {% else %}
 
-<p>Welcome <b>{{session['user']}}</b> | Role: {{session['role']}}</p>
+<div class="user-welcome">
+<span class="welcome-red">Welcome, <b class="username-blue">{{session['user']}}</b></span>
+<span class="role-green">ROLE: {{session['role']}}</span>
+</div>
 <a href="/scan"><button type="button">CENTRAL BARCODE SCANNER</button></a>
-<a href="/logout">Logout</a>
+<a href="/logout" class="logout-btn" onclick="return ipsLogout(event)">⏻ LOGOUT</a>
 <div class="stats">
 <div class="stat">Total Received Cars<strong>{{total_received}}</strong></div>
 <div class="stat">Currently Parked<strong>{{parked_count}}</strong></div>
@@ -441,16 +556,18 @@ a[href="/scan"] button{
 <button>Save Ticket Number</button>
 </form>
 
+<p><a href="/clear_vehicle_data">ADMIN: CLEAR OLD VEHICLE DATA</a></p>
+{% endif %}
+{% if has_permission('manage_staff') %}
 <hr>
 <h3>Staff Management</h3>
-<p><a href="/clear_vehicle_data">ADMIN: CLEAR OLD VEHICLE DATA</a></p>
 
 <form method="POST" action="/add_staff">
 <input name="name" placeholder="Staff Full Name" required>
 <input name="focal_id" placeholder="Focal ID" required>
 <input name="username" placeholder="Staff Username" required>
 <input name="password" type="password" placeholder="Staff Password (min 8 characters)" minlength="8" required>
-<input name="admin_password" type="password" placeholder="Your Admin password" required>
+<input name="admin_password" type="password" placeholder="Your account password" required>
 <button>Add Staff</button>
 </form>
 
@@ -476,7 +593,7 @@ a[href="/scan"] button{
 <strong>Edit Staff Details</strong>
 <input name="name" value="{{s['name']}}" placeholder="Staff Full Name" required>
 <input name="focal_id" value="{{s['focal_id']}}" placeholder="Focal ID" required>
-<input type="password" name="admin_password" placeholder="Admin password" required>
+<input type="password" name="admin_password" placeholder="Your account password" required>
 <button type="submit">Save Name / Focal ID</button>
 </form>
 
@@ -485,7 +602,7 @@ a[href="/scan"] button{
 <form method="POST" action="/update_staff_username/{{s['id']}}">
 <strong>Change Username</strong>
 <input name="username" placeholder="New username" required>
-<input type="password" name="admin_password" placeholder="Admin password" required>
+<input type="password" name="admin_password" placeholder="Your account password" required>
 <button type="submit">Update Username</button>
 </form>
 
@@ -494,7 +611,7 @@ a[href="/scan"] button{
 <form method="POST" action="/reset_staff_password/{{s['id']}}">
 <strong>Reset Password</strong>
 <input type="password" name="password" placeholder="New password (min 8)" minlength="8" required>
-<input type="password" name="admin_password" placeholder="Admin password" required>
+<input type="password" name="admin_password" placeholder="Your account password" required>
 <button type="submit">Reset Password</button>
 </form>
 
@@ -502,7 +619,7 @@ a[href="/scan"] button{
 
 <form method="POST" action="/toggle_staff/{{s['id']}}">
 <strong>Change Staff Status</strong>
-<input type="password" name="admin_password" placeholder="Admin password" required>
+<input type="password" name="admin_password" placeholder="Your account password" required>
 <button type="submit">{{'Deactivate Staff' if s['active'] else 'Activate Staff'}}</button>
 </form>
 
@@ -510,7 +627,7 @@ a[href="/scan"] button{
 
 <form method="POST" action="/remove_staff/{{s['id']}}" onsubmit="return confirm('Archive this staff? Vehicle history will be kept.');">
 <strong>Archive Staff</strong>
-<input type="password" name="admin_password" placeholder="Admin password" required>
+<input type="password" name="admin_password" placeholder="Your account password" required>
 <button type="submit" style="background:#a52b2b">Archive Staff (keep history)</button>
 </form>
 
@@ -536,7 +653,7 @@ a[href="/scan"] button{
 <details>
 <summary style="cursor:pointer">Restore</summary>
 <form method="POST" action="/restore_staff/{{s['id']}}">
-<input type="password" name="admin_password" placeholder="Admin password" required>
+<input type="password" name="admin_password" placeholder="Your account password" required>
 <button type="submit">Restore Staff</button>
 </form>
 </details>
@@ -552,6 +669,82 @@ a[href="/scan"] button{
 
 {% if session['role'] in ['admin', 'GM'] %}
 <hr>
+
+<h3>Admin Accounts</h3><p>Create and manage up to 3 additional full Admin accounts.</p><a href="/admin_accounts">Open Admin Account Management</a><hr>
+<h3>Manager Management</h3>
+<p>Create and manage Operation, Security and Valet Parking Area Managers.</p>
+
+<form method="POST" action="/add_manager">
+    <input name="username" placeholder="Manager Username" required minlength="3">
+    <input name="password" type="password" placeholder="Manager Password (min 8 characters)" required minlength="8">
+    <select name="role" required>
+        <option value="">Select Manager Role</option>
+        <option value="Operation Manager">Operation Manager</option>
+        <option value="Security Manager">Security Manager</option>
+        <option value="Valet Parking Area Manager">Valet Parking Area Manager</option>
+    </select>
+    <input type="password" name="admin_password" placeholder="GM Password" required>
+    <button type="submit">Create Manager Account</button>
+</form>
+
+<div class="tablewrap">
+<table>
+<tr><th>Username</th><th>Role</th><th>Status</th><th>Permissions</th><th>Actions</th></tr>
+{% for m in managers %}
+<tr>
+<td>{{m['username']}}</td>
+<td>{{m['role']}}</td>
+<td>{{'Active' if m['active'] else 'Disabled'}}</td>
+<td>{{m['permissions']}}</td>
+<td>
+<details>
+<summary style="cursor:pointer">Manage Manager</summary>
+<div style="padding:10px;min-width:210px">
+
+<form method="POST" action="/reset_manager_password/{{m['id']}}">
+<strong>Reset Password</strong>
+<input type="password" name="password" placeholder="New password (min 8)" minlength="8" required>
+<input type="password" name="admin_password" placeholder="GM password" required>
+<button type="submit">Reset Password</button>
+</form>
+
+<hr>
+<form method="POST" action="/toggle_manager/{{m['id']}}">
+<input type="password" name="admin_password" placeholder="GM password" required>
+<button type="submit">{{'Disable Manager' if m['active'] else 'Enable Manager'}}</button>
+</form>
+
+<hr>
+<form method="POST" action="/toggle_manager_permission/{{m['id']}}/operate">
+<input type="password" name="admin_password" placeholder="GM password" required>
+<button type="submit">Toggle Receive / Deliver Permission</button>
+</form>
+<hr>
+<form method="POST" action="/toggle_manager_permission/{{m['id']}}/view_all_vehicles">
+<input type="password" name="admin_password" placeholder="GM password" required>
+<button type="submit">Toggle All Vehicles Permission</button>
+</form>
+<hr>
+<form method="POST" action="/toggle_manager_permission/{{m['id']}}/view_reports">
+<input type="password" name="admin_password" placeholder="GM password" required>
+<button type="submit">Toggle Reports Permission</button>
+</form>
+<hr>
+<form method="POST" action="/toggle_manager_permission/{{m['id']}}/manage_staff">
+<input type="password" name="admin_password" placeholder="GM password" required>
+<button type="submit">Toggle Staff Management Permission</button>
+</form>
+
+</div>
+</details>
+</td>
+</tr>
+{% endfor %}
+</table>
+</div>
+{% endif %}
+
+{% if has_permission('view_reports') and has_permission('view_all_vehicles') %}
 <h3>Staff-wise Vehicle Report</h3>
 <div class="tablewrap">
 <table>
@@ -614,6 +807,90 @@ a[href="/scan"] button{
 
 {% endif %}
 </div>
+
+<script>
+(function(){
+  let audioContext = null;
+
+  async function playIPSNotes(notes){
+    try{
+      const AudioClass = window.AudioContext || window.webkitAudioContext;
+      if(!AudioClass) return;
+      if(!audioContext) audioContext = new AudioClass();
+      if(audioContext.state === "suspended") await audioContext.resume();
+
+      const start = audioContext.currentTime;
+      notes.forEach(function(note, index){
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        const t = start + index * 0.19;
+        oscillator.type = "sine";
+        oscillator.frequency.setValueAtTime(note, t);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(0.13, t + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+        oscillator.connect(gain);
+        gain.connect(audioContext.destination);
+        oscillator.start(t);
+        oscillator.stop(t + 0.17);
+      });
+    }catch(e){}
+  }
+
+  const loginForm = document.getElementById("loginForm");
+  if(loginForm){
+    loginForm.addEventListener("submit", async function(event){
+      event.preventDefault();
+
+      // Activate audio immediately during the user's tap
+      const AudioClass = window.AudioContext || window.webkitAudioContext;
+      if(AudioClass && !audioContext) audioContext = new AudioClass();
+      if(audioContext && audioContext.state === "suspended"){
+        await audioContext.resume();
+      }
+
+      const button = loginForm.querySelector('button[type="submit"]');
+      if(button) button.disabled = true;
+
+      try{
+        const response = await fetch("/", {
+          method: "POST",
+          body: new FormData(loginForm),
+          credentials: "same-origin"
+        });
+
+        if(response.redirected){
+          await playIPSNotes([660, 880, 1040]);
+          setTimeout(function(){ window.location.href = "/"; }, 650);
+        }else{
+          await playIPSNotes([260, 190, 140]);
+          let errorBox = document.getElementById("loginError");
+          if(!errorBox){
+            errorBox = document.createElement("p");
+            errorBox.id = "loginError";
+            errorBox.style.color = "red";
+            loginForm.parentNode.insertBefore(errorBox, loginForm);
+          }
+          errorBox.textContent = "Incorrect username or password";
+          if(button) button.disabled = false;
+        }
+      }catch(e){
+        await playIPSNotes([260, 190, 140]);
+        alert("Connection error. Please try again.");
+        if(button) button.disabled = false;
+      }
+    });
+  }
+
+  window.ipsLogout = function(event){
+    event.preventDefault();
+    playIPSNotes([880, 660, 440]);
+    setTimeout(function(){ window.location.href = "/logout"; }, 650);
+    return false;
+  };
+})();
+</script>
+
 </body>
 </html>
 """
@@ -626,22 +903,99 @@ DELIVERY_PAGE = """
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vehicle Delivery - IPS</title>
 <style>
-body{font-family:Arial;background:#eef2f7;margin:0;padding:12px;color:#172033}
-.box{background:white;padding:16px;border-radius:12px;max-width:650px;margin:15px auto;box-shadow:0 2px 10px #ccc}
-h2,h3{color:#12345a}
-input,select,button{width:100%;box-sizing:border-box;padding:12px;margin:7px 0;border:1px solid #bbb;border-radius:7px;font-size:16px}
-button{background:#12345a;color:white;border:0;font-weight:bold}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.detail{background:#f1f5f9;padding:10px;border-radius:7px;margin:5px 0}
-label{font-weight:bold}
-.small{font-size:12px;color:#555}
-@media(max-width:520px){.grid{grid-template-columns:1fr}}
-a{color:#075da8}
+*{box-sizing:border-box}
+:root{
+ --ips-navy:#102b46;--ips-blue:#28669b;
+ --ips-green:#328342;--ips-red:#d9433b;
+}
+body{
+ font-family:Arial,sans-serif;
+ background:linear-gradient(145deg,#edf2f6,#f7f9fb);
+ margin:0;padding:15px;color:#263748;
+}
+.box{
+ background:#fff;padding:24px;border-radius:18px;
+ max-width:700px;margin:18px auto;
+ box-shadow:0 12px 38px rgba(16,43,70,.10);
+ border:1px solid #e1e8ef;
+}
+.brand-header{
+ display:flex;align-items:center;gap:16px;
+ background:linear-gradient(115deg,#102b46,#173e5c);
+ color:white;margin:-24px -24px 24px;
+ padding:20px;border-radius:18px 18px 0 0;
+ border-bottom:4px solid var(--ips-green);
+}
+.brand-header img{
+ width:auto;height:auto;max-width:180px;
+ max-height:65px;object-fit:contain;
+}
+.brand-title{font-size:21px;font-weight:800}
+.brand-subtitle{
+ margin-top:6px;font-size:9px;letter-spacing:1.5px;
+ color:#d6e4ed;font-weight:bold;
+}
+h2,h3{color:#173e5c}
+h3{
+ font-size:17px;margin:25px 0 14px;
+ padding:0 0 10px 12px;
+ border-left:4px solid var(--ips-green);
+ border-bottom:1px solid #e1e8ef;
+}
+input,select,button{
+ width:100%;box-sizing:border-box;padding:12px;
+ margin:7px 0;border:1px solid #d4dee8;
+ border-radius:9px;font-size:16px;
+}
+input,select{background:#fff;color:#263748}
+input:focus,select:focus{
+ outline:none;border-color:var(--ips-blue);
+ box-shadow:0 0 0 3px rgba(40,102,155,.13);
+}
+button{
+ background:linear-gradient(120deg,#173e5c,#28669b);
+ color:white;border:0;font-weight:bold;cursor:pointer;
+ box-shadow:0 4px 12px rgba(23,62,92,.14);
+}
+button:hover{
+ background:linear-gradient(120deg,#28669b,#328342);
+}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.detail{
+ background:linear-gradient(145deg,#f1f6f9,#fff);
+ border:1px solid #e1e8ef;padding:12px;
+ border-radius:9px;margin:5px 0;
+ line-height:1.6;overflow-wrap:anywhere;
+}
+label{font-weight:bold;color:#344b63;font-size:13px}
+.small{font-size:12px;color:#718096}
+hr{border:0;border-top:1px solid #e1e8ef;margin:24px 0}
+a{color:var(--ips-blue);font-weight:bold}
+#deliveryScanStatus{font-size:13px;color:var(--ips-green);font-weight:bold}
+#deliveryReader{overflow:hidden;border-radius:10px}
+@media(max-width:520px){
+ body{padding:7px}
+ .box{padding:14px;margin:7px auto;border-radius:13px}
+ .brand-header{
+  margin:-14px -14px 18px;padding:16px 12px;gap:10px;
+ }
+ .brand-header img{max-width:115px;max-height:48px}
+ .brand-title{font-size:16px}
+ .brand-subtitle{font-size:8px;letter-spacing:1px}
+ .grid{grid-template-columns:1fr}
+ h3{font-size:16px}
+}
 </style>
 </head>
 <body>
 <div class="box">
-<h2>IPS Vehicle Delivery</h2>
+<header class="brand-header">
+<img src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo">
+<div>
+<div class="brand-title">Vehicle Delivery</div>
+<div class="brand-subtitle">INTEGRATED PARKING SERVICES · UAE</div>
+</div>
+</header>
 <h3>Scan Ticket for Delivery</h3>
 <p>Barcode scan karein. Vehicle ka Delivery page khul jayega.</p>
 <form method="POST" action="/scan_lookup" id="deliveryScanForm">
@@ -653,7 +1007,36 @@ a{color:#075da8}
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script>
 let deliveryScanner;
+
+let scanAudioContext;
+function prepareScanAudio(){
+ try{
+  const AudioClass=window.AudioContext||window.webkitAudioContext;
+  if(AudioClass&&!scanAudioContext) scanAudioContext=new AudioClass();
+  if(scanAudioContext&&scanAudioContext.state==="suspended") scanAudioContext.resume();
+ }catch(e){}
+}
+function playScanBeep(){
+ try{
+  if(!scanAudioContext) return;
+  if(scanAudioContext.state==="suspended") scanAudioContext.resume();
+  const now=scanAudioContext.currentTime;
+  const oscillator=scanAudioContext.createOscillator();
+  const gain=scanAudioContext.createGain();
+  oscillator.type="sine";
+  oscillator.frequency.setValueAtTime(880,now);
+  gain.gain.setValueAtTime(0.0001,now);
+  gain.gain.exponentialRampToValueAtTime(0.12,now+0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001,now+0.14);
+  oscillator.connect(gain);
+  gain.connect(scanAudioContext.destination);
+  oscillator.start(now);
+  oscillator.stop(now+0.15);
+ }catch(e){}
+}
+
 async function startDeliveryScanner(){
+    prepareScanAudio();
     const status=document.getElementById("deliveryScanStatus");
     if(!window.Html5Qrcode){status.innerText="Scanner library load nahi hui. Internet check karein.";return;}
     try{
@@ -663,6 +1046,7 @@ async function startDeliveryScanner(){
         const back=cameras.find(c=>/back|rear|environment/i.test(c.label))||cameras[cameras.length-1];
         await deliveryScanner.start(back.id,{fps:15,qrbox:{width:250,height:150}},
             async function(decodedText){
+                playScanBeep();
                 document.getElementById("deliveryScanTicket").value=decodedText.trim();
                 status.innerText="Barcode scanned. Vehicle search ho rahi hai...";
                 await deliveryScanner.stop();
@@ -782,7 +1166,7 @@ def home():
         if user and check_password_hash(user["password"], request.form["password"]):
             session["user"] = user["username"]
             session["role"] = user["role"]
-            return redirect("/")
+            return redirect("/?ips_sound=login")
         error = "Incorrect username or password"
 
     con = database()
@@ -791,7 +1175,7 @@ def home():
     ).fetchall()
 
     all_staff = []
-    if is_gm():
+    if has_permission("manage_staff"):
         all_staff = con.execute("""
             SELECT staff.*, users.username
             FROM staff LEFT JOIN users ON staff.user_id=users.id
@@ -799,8 +1183,21 @@ def home():
             ORDER BY staff.id DESC
         """).fetchall()
 
-    archived_staff = []
+    managers = []
     if is_gm():
+        managers = con.execute("""
+            SELECT id, username, role, active, permissions
+            FROM users
+            WHERE role IN (
+                'Operation Manager',
+                'Security Manager',
+                'Valet Parking Area Manager'
+            )
+            ORDER BY id DESC
+        """).fetchall()
+
+    archived_staff = []
+    if has_permission("manage_staff"):
         archived_staff = con.execute("""
             SELECT staff.*, users.username
             FROM staff LEFT JOIN users ON staff.user_id=users.id
@@ -810,7 +1207,7 @@ def home():
 
 
     staff_report = []
-    if is_gm():
+    if has_permission("view_reports") and has_permission("view_all_vehicles"):
         staff_report = con.execute("""
             SELECT s.name, s.focal_id,
             (SELECT COUNT(*) FROM vehicles v
@@ -825,16 +1222,38 @@ def home():
         """).fetchall()
 
     q = request.args.get("q", "").strip()
+
+    scope_sql = ""
+    scope_params = []
+
+    if session.get("role") == "staff":
+        current_staff_id = get_current_staff_id(con)
+        if current_staff_id is None:
+            scope_sql = " AND 1=0"
+        else:
+            scope_sql = " AND received_staff_id=?"
+            scope_params.append(current_staff_id)
+    elif not has_permission("view_all_vehicles"):
+        scope_sql = " AND 1=0"
+
     if q:
         vehicles = con.execute("""
             SELECT * FROM vehicles
-            WHERE ticket_number LIKE ? OR plate_number LIKE ?
-            OR plate_code LIKE ? OR emirate LIKE ? OR guest_name LIKE ? OR room_number LIKE ? OR parking_location LIKE ?
+            WHERE 1=1
+            """ + scope_sql + """
+            AND (
+                ticket_number LIKE ? OR plate_number LIKE ?
+                OR plate_code LIKE ? OR emirate LIKE ?
+                OR guest_name LIKE ? OR room_number LIKE ?
+                OR parking_location LIKE ?
+            )
             ORDER BY id DESC
-        """, tuple(["%" + q + "%"] * 7)).fetchall()
+        """, tuple(scope_params + ["%" + q + "%"] * 7)).fetchall()
     else:
         vehicles = con.execute(
-            "SELECT * FROM vehicles ORDER BY id DESC LIMIT 100"
+            "SELECT * FROM vehicles WHERE 1=1" + scope_sql +
+            " ORDER BY id DESC LIMIT 100",
+            tuple(scope_params)
         ).fetchall()
 
     rows = []
@@ -843,9 +1262,11 @@ def home():
         item["hours"] = ""
         if v["delivery_time"]:
             try:
-                start = datetime.fromisoformat(v["received_time"])
-                end = datetime.fromisoformat(v["delivery_time"])
-                item["hours"] = round((end - start).total_seconds() / 3600, 2)
+                start_time = datetime.fromisoformat(v["received_time"])
+                end_time = datetime.fromisoformat(v["delivery_time"])
+                item["hours"] = round(
+                    (end_time - start_time).total_seconds() / 3600, 2
+                )
             except:
                 item["hours"] = "N/A"
         rows.append(item)
@@ -855,7 +1276,9 @@ def home():
         SUM(CASE WHEN delivery_time IS NULL OR delivery_time='' THEN 1 ELSE 0 END) AS parked,
         SUM(CASE WHEN delivery_time IS NOT NULL AND delivery_time<>'' THEN 1 ELSE 0 END) AS delivered
         FROM vehicles
-    """).fetchone()
+        WHERE 1=1
+    """ + scope_sql, tuple(scope_params)).fetchone()
+
     total_received = stats["total"] or 0
     parked_count = stats["parked"] or 0
     delivered_count = stats["delivered"] or 0
@@ -867,10 +1290,12 @@ def home():
 
     return render_template_string(
         PAGE,
+        has_permission=has_permission,
         error=error,
         message=message,
         staff=staff,
         all_staff=all_staff,
+        managers=managers,
         archived_staff=archived_staff,
         staff_report=staff_report,
         vehicles=rows,
@@ -893,13 +1318,374 @@ def home():
     )
 
 
-@app.route("/add_staff", methods=["POST"])
-def add_staff():
-    if not is_gm():
-        return "Access denied. Admin only.", 403
+
+
+@app.route("/admin_accounts", methods=["GET"])
+def admin_accounts():
+    if session.get("role") != "GM":
+        return "Access denied. Main GM account only.", 403
+
+    con = database()
+    admins = con.execute("""
+        SELECT id, username, active
+        FROM users
+        WHERE role='admin'
+        ORDER BY id
+    """).fetchall()
+    con.close()
+
+    page = """
+    <!doctype html>
+    <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Admin Account Management</title>
+    <style>
+    body{font-family:Arial;background:#f1f5f9;padding:15px;color:#172033}
+    .panel{background:white;padding:16px;border-radius:10px;margin:12px 0}
+    input,button{box-sizing:border-box;width:100%;padding:12px;margin:7px 0}
+    button{background:#075985;color:white;border:0;border-radius:6px}
+    table{width:100%;border-collapse:collapse}
+    td,th{padding:9px;border-bottom:1px solid #ddd;text-align:left}
+    .small{font-size:13px;color:#475569}
+    a{color:#075985}
+    </style></head><body>
+    <h2>Admin Account Management</h2>
+    <p>Existing main GM account is separate. Maximum 3 additional Admin accounts.</p>
+    <div class="panel">
+    <h3>Admin Accounts: {{ admins|length }} / 3</h3>
+    {% if admins|length < 3 %}
+    <form method="POST" action="/add_admin_account">
+    <input name="username" placeholder="New Admin Username" minlength="3" required>
+    <input name="password" type="password" placeholder="New Admin Password (minimum 8 characters)" minlength="8" required>
+    <input name="admin_password" type="password" placeholder="Existing GM password" required>
+    <button type="submit">Create Admin Account</button>
+    </form>
+    {% else %}
+    <p>All 3 additional Admin accounts have been created.</p>
+    {% endif %}
+    </div>
+    <div class="panel">
+    <h3>Existing Admin Accounts</h3>
+    <table><tr><th>Username</th><th>Status</th><th>Actions</th></tr>
+    {% for a in admins %}
+    <tr><td>{{ a['username'] }}</td>
+    <td>{{ 'Active' if a['active'] else 'Disabled' }}</td>
+    <td>
+    <details><summary>Manage</summary>
+    <form method="POST" action="/reset_admin_account/{{a['id']}}">
+    <input type="password" name="password" placeholder="New password (min 8)" minlength="8" required>
+    <input type="password" name="admin_password" placeholder="GM password" required>
+    <button>Reset Password</button></form>
+    <form method="POST" action="/toggle_admin_account/{{a['id']}}">
+    <input type="password" name="admin_password" placeholder="GM password" required>
+    <button>{{ 'Disable Admin' if a['active'] else 'Activate Admin' }}</button>
+    </form></details>
+    </td></tr>
+    {% endfor %}
+    </table>
+    </div>
+    <p><a href="/">Back to Dashboard</a></p>
+    </body></html>
+    """
+    return render_template_string(page, admins=admins)
+
+
+@app.route("/add_admin_account", methods=["POST"])
+def add_admin_account():
+    if session.get("role") != "GM":
+        return "Access denied. Main GM account only.", 403
 
     con = database()
     if not verify_admin_password(con):
+        con.close()
+        return "Incorrect GM password. <a href='/admin_accounts'>Back</a>", 403
+
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
+
+    if len(username) < 3 or len(password) < 8:
+        con.close()
+        return "Username must be 3+ and password 8+ characters.", 400
+
+    count = con.execute(
+        "SELECT COUNT(*) AS total FROM users WHERE role='admin'"
+    ).fetchone()["total"]
+
+    if count >= 3:
+        con.close()
+        return "Maximum 3 additional Admin accounts reached.", 400
+
+    try:
+        con.execute("""
+            INSERT INTO users (username, password, role, active, permissions)
+            VALUES (?, ?, 'admin', 1, ?)
+        """, (username, generate_password_hash(password), json.dumps({})))
+        con.commit()
+    except psycopg.IntegrityError:
+        con.rollback()
+        con.close()
+        return "Username already exists. <a href='/admin_accounts'>Back</a>", 400
+    except Exception:
+        con.rollback()
+        con.close()
+        raise
+
+    con.close()
+    return redirect("/admin_accounts")
+
+
+@app.route("/reset_admin_account/<int:user_id>", methods=["POST"])
+def reset_admin_account(user_id):
+    if session.get("role") != "GM":
+        return "Access denied. Main GM account only.", 403
+
+    password = request.form.get("password", "")
+    if len(password) < 8:
+        return "Password must be at least 8 characters.", 400
+
+    con = database()
+    if not verify_admin_password(con):
+        con.close()
+        return "Incorrect GM password.", 403
+
+    con.execute("""
+        UPDATE users SET password=?
+        WHERE id=? AND role='admin'
+    """, (generate_password_hash(password), user_id))
+    con.commit()
+    con.close()
+    return redirect("/admin_accounts")
+
+
+@app.route("/toggle_admin_account/<int:user_id>", methods=["POST"])
+def toggle_admin_account(user_id):
+    if session.get("role") != "GM":
+        return "Access denied. Main GM account only.", 403
+
+    con = database()
+    if not verify_admin_password(con):
+        con.close()
+        return "Incorrect GM password.", 403
+
+    con.execute("""
+        UPDATE users
+        SET active=CASE WHEN active=1 THEN 0 ELSE 1 END
+        WHERE id=? AND role='admin'
+    """, (user_id,))
+    con.commit()
+    con.close()
+    return redirect("/admin_accounts")
+
+
+MANAGER_ROLES = (
+    "Operation Manager",
+    "Security Manager",
+    "Valet Parking Area Manager",
+)
+
+@app.route("/add_manager", methods=["POST"])
+def add_manager():
+    if not is_gm():
+        return "Access denied. GM only.", 403
+
+    con = database()
+    if not verify_admin_password(con):
+        con.close()
+        return "Incorrect GM password. <a href='/'>Back</a>", 403
+
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
+    role = request.form.get("role", "").strip()
+
+    if len(username) < 3 or len(password) < 8 or role not in MANAGER_ROLES:
+        con.close()
+        return "Invalid details. Username 3+ and password 8+ characters required. <a href='/'>Back</a>", 400
+
+    try:
+        con.execute(
+            """INSERT INTO users (username,password,role,active,permissions)
+               VALUES (?,?,?,1,?)""",
+            (username, generate_password_hash(password), role,
+             json.dumps({"manage_staff": False}))
+        )
+        con.commit()
+    except psycopg.IntegrityError:
+        con.rollback()
+        con.close()
+        return "Username already exists. <a href='/'>Back</a>", 400
+    except Exception:
+        con.rollback()
+        con.close()
+        raise
+
+    con.close()
+    return redirect("/")
+
+
+@app.route("/reset_manager_password/<int:user_id>", methods=["POST"])
+def reset_manager_password(user_id):
+    if not is_gm():
+        return "Access denied. GM only.", 403
+
+    password = request.form.get("password", "")
+    if len(password) < 8:
+        return "Password must be at least 8 characters. <a href='/'>Back</a>", 400
+
+    con = database()
+    if not verify_admin_password(con):
+        con.close()
+        return "Incorrect GM password. <a href='/'>Back</a>", 403
+
+    con.execute(
+        """UPDATE users SET password=?
+           WHERE id=? AND role IN (
+             'Operation Manager','Security Manager',
+             'Valet Parking Area Manager'
+           )""",
+        (generate_password_hash(password), user_id)
+    )
+    con.commit()
+    con.close()
+    return redirect("/")
+
+
+@app.route("/toggle_manager/<int:user_id>", methods=["POST"])
+def toggle_manager(user_id):
+    if not is_gm():
+        return "Access denied. GM only.", 403
+
+    con = database()
+    if not verify_admin_password(con):
+        con.close()
+        return "Incorrect GM password. <a href='/'>Back</a>", 403
+
+    con.execute(
+        """UPDATE users SET active=CASE WHEN active=1 THEN 0 ELSE 1 END
+           WHERE id=? AND role IN (
+             'Operation Manager','Security Manager',
+             'Valet Parking Area Manager'
+           )""",
+        (user_id,)
+    )
+    con.commit()
+    con.close()
+    return redirect("/")
+
+
+@app.route("/toggle_manager_staff/<int:user_id>", methods=["POST"])
+def toggle_manager_staff(user_id):
+    if not is_gm():
+        return "Access denied. GM only.", 403
+
+    con = database()
+    if not verify_admin_password(con):
+        con.close()
+        return "Incorrect GM password. <a href='/'>Back</a>", 403
+
+    manager = con.execute(
+        """SELECT permissions FROM users
+           WHERE id=? AND role IN (
+             'Operation Manager','Security Manager',
+             'Valet Parking Area Manager'
+           )""",
+        (user_id,)
+    ).fetchone()
+
+    if manager:
+        try:
+            permissions = json.loads(manager["permissions"] or "{}")
+            if not isinstance(permissions, dict):
+                permissions = {}
+        except (TypeError, ValueError):
+            permissions = {}
+
+        permissions["manage_staff"] = not (
+            permissions.get("manage_staff") is True
+        )
+        con.execute(
+            "UPDATE users SET permissions=? WHERE id=?",
+            (json.dumps(permissions), user_id)
+        )
+        con.commit()
+
+    con.close()
+    return redirect("/")
+
+
+
+
+@app.route("/toggle_manager_permission/<int:user_id>/<permission>", methods=["POST"])
+def toggle_manager_permission(user_id, permission):
+    if not is_gm():
+        return "Access denied. GM only.", 403
+
+    allowed_permissions = (
+        "operate", "view_all_vehicles",
+        "view_reports", "manage_staff"
+    )
+    if permission not in allowed_permissions:
+        return "Invalid permission.", 400
+
+    con = database()
+    if not verify_admin_password(con):
+        con.close()
+        return "Incorrect GM password. <a href='/'>Back</a>", 403
+
+    manager = con.execute(
+        """SELECT role, permissions FROM users
+           WHERE id=? AND role IN (
+             'Operation Manager','Security Manager',
+             'Valet Parking Area Manager'
+           )""",
+        (user_id,)
+    ).fetchone()
+
+    if not manager:
+        con.close()
+        return "Manager not found.", 404
+
+    defaults = {
+        "Operation Manager": {
+            "operate": True, "view_reports": True,
+            "view_all_vehicles": True, "manage_staff": False
+        },
+        "Security Manager": {
+            "operate": False, "view_reports": True,
+            "view_all_vehicles": True, "manage_staff": False
+        },
+        "Valet Parking Area Manager": {
+            "operate": True, "view_reports": True,
+            "view_all_vehicles": True, "manage_staff": False
+        }
+    }
+
+    try:
+        permissions_data = json.loads(manager["permissions"] or "{}")
+        if not isinstance(permissions_data, dict):
+            permissions_data = {}
+    except (TypeError, ValueError):
+        permissions_data = {}
+
+    current = permissions_data.get(
+        permission,
+        defaults.get(manager["role"], {}).get(permission, False)
+    )
+    permissions_data[permission] = not (current is True)
+
+    con.execute(
+        "UPDATE users SET permissions=? WHERE id=?",
+        (json.dumps(permissions_data), user_id)
+    )
+    con.commit()
+    con.close()
+    return redirect("/")
+
+@app.route("/add_staff", methods=["POST"])
+def add_staff():
+    if not can_manage_staff():
+        return "Access denied. Admin only.", 403
+
+    con = database()
+    if not verify_staff_manager_password(con):
         con.close()
         return "Incorrect Admin password. <a href='/'>Back</a>", 403
 
@@ -937,7 +1723,7 @@ def add_staff():
 
 @app.route("/edit_staff/<int:staff_id>", methods=["POST"])
 def edit_staff(staff_id):
-    if not is_gm():
+    if not can_manage_staff():
         return "Access denied. Admin only.", 403
 
     name = request.form.get("name", "").strip()
@@ -946,7 +1732,7 @@ def edit_staff(staff_id):
         return "Name and Focal ID are required. <a href='/'>Back</a>"
 
     con = database()
-    if not verify_admin_password(con):
+    if not verify_staff_manager_password(con):
         con.close()
         return "Incorrect Admin password. <a href='/'>Back</a>", 403
 
@@ -971,7 +1757,7 @@ def edit_staff(staff_id):
 
 @app.route("/update_staff_username/<int:staff_id>", methods=["POST"])
 def update_staff_username(staff_id):
-    if not is_gm():
+    if not can_manage_staff():
         return "Access denied. Admin only.", 403
 
     username = request.form.get("username", "").strip()
@@ -979,7 +1765,7 @@ def update_staff_username(staff_id):
         return "Username must be 3 to 50 characters. <a href='/'>Back</a>"
 
     con = database()
-    if not verify_admin_password(con):
+    if not verify_staff_manager_password(con):
         con.close()
         return "Incorrect Admin password. <a href='/'>Back</a>", 403
 
@@ -1012,7 +1798,7 @@ def update_staff_username(staff_id):
 
 @app.route("/reset_staff_password/<int:staff_id>", methods=["POST"])
 def reset_staff_password(staff_id):
-    if not is_gm():
+    if not can_manage_staff():
         return "Access denied. Admin only.", 403
 
     password = request.form.get("password", "")
@@ -1020,7 +1806,7 @@ def reset_staff_password(staff_id):
         return "Password must be at least 8 characters. <a href='/'>Back</a>"
 
     con = database()
-    if not verify_admin_password(con):
+    if not verify_staff_manager_password(con):
         con.close()
         return "Incorrect Admin password. <a href='/'>Back</a>", 403
 
@@ -1043,11 +1829,11 @@ def reset_staff_password(staff_id):
 
 @app.route("/toggle_staff/<int:staff_id>", methods=["POST"])
 def toggle_staff(staff_id):
-    if not is_gm():
+    if not can_manage_staff():
         return "Access denied. Admin only.", 403
 
     con = database()
-    if not verify_admin_password(con):
+    if not verify_staff_manager_password(con):
         con.close()
         return "Incorrect Admin password. <a href='/'>Back</a>", 403
 
@@ -1073,11 +1859,11 @@ def toggle_staff(staff_id):
 
 @app.route("/remove_staff/<int:staff_id>", methods=["POST"])
 def remove_staff(staff_id):
-    if not is_gm():
+    if not can_manage_staff():
         return "Access denied. Admin only.", 403
 
     con = database()
-    if not verify_admin_password(con):
+    if not verify_staff_manager_password(con):
         con.close()
         return "Incorrect Admin password. <a href='/'>Back</a>", 403
 
@@ -1105,11 +1891,11 @@ def remove_staff(staff_id):
 
 @app.route("/restore_staff/<int:staff_id>", methods=["POST"])
 def restore_staff(staff_id):
-    if not is_gm():
+    if not can_manage_staff():
         return "Access denied. Admin only.", 403
 
     con = database()
-    if not verify_admin_password(con):
+    if not verify_staff_manager_password(con):
         con.close()
         return "Incorrect Admin password. <a href='/'>Back</a>", 403
 
@@ -1158,8 +1944,18 @@ def receive():
     if not session.get("user"):
         return redirect("/")
 
+    if not has_permission("operate"):
+        return "Access denied. You do not have vehicle receiving permission.", 403
+
     con = database()
     received_by = request.form.get("received_staff_id", "")
+
+    if session.get("role") == "staff":
+        current_staff_id = get_current_staff_id(con)
+        if current_staff_id is None:
+            con.close()
+            return "Staff account is not linked to an active staff record.", 403
+        received_by = str(current_staff_id)
 
     if received_by == "self":
         staff = None
@@ -1235,6 +2031,9 @@ def deliver(vehicle_id):
     if not session.get("user"):
         return redirect("/")
 
+    if not has_permission("operate"):
+        return "Access denied. You do not have vehicle delivery permission.", 403
+
     con = database()
     vehicle = con.execute(
         "SELECT * FROM vehicles WHERE id=?", (vehicle_id,)
@@ -1243,6 +2042,12 @@ def deliver(vehicle_id):
     if not vehicle:
         con.close()
         return "Vehicle not found"
+
+    if session.get("role") == "staff":
+        current_staff_id = get_current_staff_id(con)
+        if current_staff_id is None or vehicle["received_staff_id"] != current_staff_id:
+            con.close()
+            return "Access denied. This vehicle does not belong to your records.", 403
 
     if vehicle["delivery_time"]:
         con.close()
@@ -1330,29 +2135,54 @@ def reports():
     selected_date = request.args.get("date", today)
     selected_month = request.args.get("month", today[:7])
 
+    if not has_permission("view_reports"):
+        con.close()
+        return "Access denied. You do not have report permission.", 403
+
+    vehicle_scope = ""
+    scope_params = []
+
+    if session.get("role") == "staff":
+        staff_id = get_current_staff_id(con)
+        if staff_id is None:
+            con.close()
+            return "Staff account is not linked to an active staff record.", 403
+        vehicle_scope = " AND received_staff_id=?"
+        scope_params = [staff_id]
+
+    elif not has_permission("view_all_vehicles"):
+        vehicle_scope = " AND 1=0"
+
     daily = con.execute("""
         SELECT
         (SELECT COUNT(*) FROM vehicles
-         WHERE substr(received_time,1,10)=?) AS received,
+         WHERE substr(received_time,1,10)=?""" + vehicle_scope + """) AS received,
         (SELECT COUNT(*) FROM vehicles
-         WHERE substr(delivery_time,1,10)=?) AS delivered,
+         WHERE substr(delivery_time,1,10)=?""" + vehicle_scope + """) AS delivered,
         (SELECT COUNT(*) FROM vehicles
          WHERE substr(received_time,1,10)<=?
          AND (delivery_time IS NULL OR delivery_time=''
-              OR substr(delivery_time,1,10)>?)) AS pending
-    """, (selected_date, selected_date,
-          selected_date, selected_date)).fetchone()
+              OR substr(delivery_time,1,10)>?)""" + vehicle_scope + """) AS pending
+    """, (
+        [selected_date] + scope_params +
+        [selected_date] + scope_params +
+        [selected_date, selected_date] + scope_params
+    )).fetchone()
 
     monthly = con.execute("""
         SELECT
         (SELECT COUNT(*) FROM vehicles
-         WHERE substr(received_time,1,7)=?) AS received,
+         WHERE substr(received_time,1,7)=?""" + vehicle_scope + """) AS received,
         (SELECT COUNT(*) FROM vehicles
-         WHERE substr(delivery_time,1,7)=?) AS delivered,
+         WHERE substr(delivery_time,1,7)=?""" + vehicle_scope + """) AS delivered,
         (SELECT COUNT(*) FROM vehicles
          WHERE substr(received_time,1,7)=?
-         AND (delivery_time IS NULL OR delivery_time='')) AS pending
-    """, (selected_month, selected_month, selected_month)).fetchone()
+         AND (delivery_time IS NULL OR delivery_time='')""" + vehicle_scope + """) AS pending
+    """, (
+        [selected_month] + scope_params +
+        [selected_month] + scope_params +
+        [selected_month] + scope_params
+    )).fetchone()
 
     days = con.execute("""
         SELECT day, SUM(received) AS received,
@@ -1361,7 +2191,7 @@ def reports():
             SELECT substr(received_time,1,10) AS day,
                    COUNT(*) AS received, 0 AS delivered
             FROM vehicles
-            WHERE substr(received_time,1,7)=?
+            WHERE substr(received_time,1,7)=?""" + vehicle_scope + """
             GROUP BY substr(received_time,1,10)
 
             UNION ALL
@@ -1371,12 +2201,15 @@ def reports():
             FROM vehicles
             WHERE delivery_time IS NOT NULL
               AND delivery_time!=''
-              AND substr(delivery_time,1,7)=?
+              AND substr(delivery_time,1,7)=?""" + vehicle_scope + """
             GROUP BY substr(delivery_time,1,10)
         )
         GROUP BY day
         ORDER BY day
-    """, (selected_month, selected_month)).fetchall()
+    """, (
+        [selected_month] + scope_params +
+        [selected_month] + scope_params
+    )).fetchall()
 
     con.close()
 
@@ -1462,14 +2295,29 @@ def export_excel():
     import io
     from flask import make_response
 
+    if not has_permission("view_reports"):
+        return "Access denied. You do not have export permission.", 403
+
     con = database()
+    scope_sql = ""
+    scope_params = []
+
+    if session.get("role") == "staff":
+        staff_id = get_current_staff_id(con)
+        if staff_id is None:
+            con.close()
+            return "Staff account is not linked to an active staff record.", 403
+        scope_sql = " WHERE received_staff_id=?"
+        scope_params = [staff_id]
+    elif not has_permission("view_all_vehicles"):
+        scope_sql = " WHERE 1=0"
+
     data = con.execute("""
         SELECT ticket_number, plate_number, plate_code, emirate,
                car_type, color, received_time, received_staff_name,
                delivery_time, delivery_staff_name, guest_status
         FROM vehicles
-        ORDER BY id DESC
-    """).fetchall()
+    """ + scope_sql + " ORDER BY id DESC", tuple(scope_params)).fetchall()
     con.close()
 
     output = io.StringIO()
@@ -1509,14 +2357,29 @@ def export_pdf():
     from reportlab.lib.enums import TA_CENTER
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 
+    if not has_permission("view_reports"):
+        return "Access denied. You do not have export permission.", 403
+
     con = database()
+    scope_sql = ""
+    scope_params = []
+
+    if session.get("role") == "staff":
+        staff_id = get_current_staff_id(con)
+        if staff_id is None:
+            con.close()
+            return "Staff account is not linked to an active staff record.", 403
+        scope_sql = " WHERE received_staff_id=?"
+        scope_params = [staff_id]
+    elif not has_permission("view_all_vehicles"):
+        scope_sql = " WHERE 1=0"
+
     records = con.execute("""
         SELECT ticket_number, plate_number, plate_code, emirate,
                car_type, received_time, received_staff_name,
                delivery_time, delivery_staff_name
         FROM vehicles
-        ORDER BY id DESC
-    """).fetchall()
+    """ + scope_sql + " ORDER BY id DESC", tuple(scope_params)).fetchall()
     con.close()
 
     buffer = BytesIO()
@@ -1606,114 +2469,122 @@ def scan():
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>IPS Central Barcode Scanner</title>
     <style>
-    *{box-sizing:border-box}
-    body{
-        font-family:Arial,sans-serif;
-        background:linear-gradient(135deg,#eaf0f7,#f5f8fc);
-        margin:0;padding:15px;color:#26364a;
-    }
-    .card{
-        background:#fff;
-        padding:25px;
-        border-radius:18px;
-        max-width:650px;
-        margin:25px auto;
-        box-shadow:0 8px 30px rgba(20,43,70,.12);
-        border:1px solid #e5ebf2;
-    }
-    h2{
-        background:#102b4e;
-        color:white;
-        margin:-25px -25px 22px;
-        padding:25px 18px;
-        border-radius:18px 18px 0 0;
-        text-align:center;
-        font-size:22px;
-    }
-    h3{color:#15395f;margin:20px 0 12px}
-    p{line-height:1.6;color:#607086}
-    input{
-        width:100%;
-        padding:16px;
-        margin:12px 0;
-        border:2px solid #d9e2ed;
-        border-radius:10px;
-        font-size:17px;
-        outline:none;
-    }
-    input:focus{
-        border-color:#2580c5;
-        box-shadow:0 0 0 3px rgba(37,128,197,.12);
-    }
-    button{
-        width:100%;
-        padding:15px;
-        margin:8px 0;
-        border:0;
-        border-radius:10px;
-        background:#123b66;
-        color:white;
-        font-size:15px;
-        font-weight:bold;
-        cursor:pointer;
-    }
-    button:hover{filter:brightness(1.12)}
-    .green{background:#16804b}
-    .orange{background:#d97706}
-    #reader{
-        width:100%;
-        margin-top:15px;
-        border:2px dashed #b8c9dc;
-        border-radius:12px;
-        overflow:hidden;
-    }
-    #choices{
-        display:none;
-        margin-top:22px;
-        padding:18px;
-        background:#f1f6fc;
-        border:1px solid #dce8f5;
-        border-radius:13px;
-    }
-    #choices h3{
-        background:white;
-        padding:12px;
-        border-radius:8px;
-        overflow-wrap:anywhere;
-    }
-    #status{
-        background:#eef5fc;
-        padding:10px;
-        border-radius:8px;
-        font-size:13px;
-    }
-    hr{border:0;border-top:1px solid #e5ebf2;margin:25px 0}
-    a{
-        display:inline-block;
-        color:#17649d;
-        font-weight:bold;
-        text-decoration:none;
-        padding:10px 0;
-    }
-    @media(max-width:500px){
-        body{padding:8px}
-        .card{padding:16px;margin:10px auto;border-radius:13px}
-        h2{margin:-16px -16px 18px;padding:21px 12px;font-size:19px}
-        button{font-size:14px}
-    }
-    </style>
+*{box-sizing:border-box}
+:root{
+ --ips-navy:#102b46;
+ --ips-blue:#28669b;
+ --ips-green:#328342;
+ --ips-red:#d9433b;
+}
+body{
+ font-family:Arial,sans-serif;
+ background:linear-gradient(145deg,#edf2f6,#f7f9fb);
+ margin:0;padding:15px;color:#263748;
+}
+.card{
+ background:#fff;padding:25px;border-radius:18px;
+ max-width:650px;margin:25px auto;
+ box-shadow:0 12px 38px rgba(16,43,70,.10);
+ border:1px solid #e1e8ef;
+}
+.brand-header{
+ display:flex;align-items:center;justify-content:center;
+ gap:14px;background:linear-gradient(115deg,#102b46,#173e5c);
+ color:white;margin:-25px -25px 22px;
+ padding:20px 15px;border-radius:18px 18px 0 0;
+ border-bottom:4px solid var(--ips-green);
+}
+.brand-header img{
+ width:auto;height:auto;max-width:155px;
+ max-height:62px;object-fit:contain;
+}
+.brand-title{font-size:19px;font-weight:800}
+.brand-subtitle{
+ margin-top:6px;font-size:9px;letter-spacing:1.3px;
+ color:#d6e4ed;font-weight:bold;
+}
+h2{color:#173e5c}
+h3{
+ color:#173e5c;margin:20px 0 12px;
+ padding:0 0 9px 11px;
+ border-left:4px solid var(--ips-green);
+ border-bottom:1px solid #e1e8ef;
+}
+p{line-height:1.6;color:#607086}
+input{
+ width:100%;padding:16px;margin:12px 0;
+ border:2px solid #d9e2ed;border-radius:10px;
+ font-size:17px;outline:none;
+}
+input:focus{
+ border-color:var(--ips-blue);
+ box-shadow:0 0 0 3px rgba(40,102,155,.12);
+}
+button{
+ width:100%;padding:15px;margin:8px 0;
+ border:0;border-radius:10px;color:white;
+ font-size:15px;font-weight:bold;cursor:pointer;
+ transition:filter .2s,transform .2s;
+}
+button:hover{filter:brightness(1.1);transform:translateY(-1px)}
+button.blue{background:var(--ips-blue)}
+button.green{background:var(--ips-green)}
+button.red{background:var(--ips-red)}
+button.orange{background:var(--ips-red)}
+#reader{
+ width:100%;margin-top:15px;border:2px dashed #b8c9dc;
+ border-radius:12px;overflow:hidden;
+}
+#choices{
+ display:none;margin-top:22px;padding:18px;
+ background:#f4f7f9;border:1px solid #dce8f5;
+ border-radius:13px;
+}
+#choices h3{
+ background:white;padding:12px;border-radius:8px;
+ overflow-wrap:anywhere;
+}
+#status{
+ background:#eef5f0;padding:10px;border-radius:8px;
+ font-size:13px;color:var(--ips-green);font-weight:bold;
+}
+hr{border:0;border-top:1px solid #e5ebf2;margin:25px 0}
+a{
+ display:inline-block;color:var(--ips-red);
+ font-weight:bold;text-decoration:none;padding:10px 0;
+}
+a:hover{text-decoration:underline}
+@media(max-width:500px){
+ body{padding:8px}
+ .card{padding:16px;margin:10px auto;border-radius:13px}
+ .brand-header{
+  margin:-16px -16px 18px;padding:16px 10px;gap:9px;
+ }
+ .brand-header img{max-width:105px;max-height:46px}
+ .brand-title{font-size:16px}
+ .brand-subtitle{font-size:7px;letter-spacing:.8px}
+ h2{font-size:19px}
+ button{font-size:14px}
+}
+</style>
     </head>
     <body>
     <div class="card">
-    <h2>IPS Central Barcode Scanner</h2>
+    <header class="brand-header">
+<img src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo">
+<div>
+<div class="brand-title">Central Barcode Scanner</div>
+<div class="brand-subtitle">INTEGRATED PARKING SERVICES · UAE</div>
+</div>
+</header>
     <p>USB / Bluetooth scanner se ticket scan karein ya number likhein.</p>
     <form onsubmit="event.preventDefault();showChoices();">
     <input id="ticket" placeholder="Scan or enter Ticket Number" autofocus required>
-    <button type="submit">CONTINUE</button>
+    <button class="blue" type="submit">CONTINUE</button>
     </form>
     <hr>
     <h3>Mobile Camera Scanner</h3>
-    <button type="button" onclick="startScanner()">START CAMERA SCANNER</button>
+    <button class="green" type="button" onclick="startScanner()">START CAMERA SCANNER</button>
     <div id="reader"></div>
     <p id="status"></p>
     <div id="choices">
@@ -1722,10 +2593,10 @@ def scan():
     <input type="hidden" name="ticket" id="deliveryTicket">
     <button class="green" type="submit">DELIVERY VEHICLE</button>
     </form>
-    <button class="orange" type="button" onclick="addNewVehicle()">ADD NEW VEHICLE</button>
-<button type="button" onclick="searchVehicle()">SEARCH VEHICLE</button>
+    <button class="red" type="button" onclick="addNewVehicle()">ADD NEW VEHICLE</button>
+<button class="blue" type="button" onclick="searchVehicle()">SEARCH VEHICLE</button>
     </div>
-    <p><a href="/">Back to Dashboard</a></p>
+    <p><a class="red-link" href="/">Back to Dashboard</a></p>
     </div>
     <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
     <script>
@@ -1742,8 +2613,37 @@ def scan():
         const value=document.getElementById("ticket").value.trim();
         if(value) window.location.href="/?new_ticket="+encodeURIComponent(value);
     }
-    function searchVehicle(){window.location.href='/vehicle_search';}
+    function searchVehicle(){window.location.href='/vehicle_search?by=barcode';}
+
+let scanAudioContext;
+function prepareScanAudio(){
+ try{
+  const AudioClass=window.AudioContext||window.webkitAudioContext;
+  if(AudioClass&&!scanAudioContext) scanAudioContext=new AudioClass();
+  if(scanAudioContext&&scanAudioContext.state==="suspended") scanAudioContext.resume();
+ }catch(e){}
+}
+function playScanBeep(){
+ try{
+  if(!scanAudioContext) return;
+  if(scanAudioContext.state==="suspended") scanAudioContext.resume();
+  const now=scanAudioContext.currentTime;
+  const oscillator=scanAudioContext.createOscillator();
+  const gain=scanAudioContext.createGain();
+  oscillator.type="sine";
+  oscillator.frequency.setValueAtTime(880,now);
+  gain.gain.setValueAtTime(0.0001,now);
+  gain.gain.exponentialRampToValueAtTime(0.12,now+0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001,now+0.14);
+  oscillator.connect(gain);
+  gain.connect(scanAudioContext.destination);
+  oscillator.start(now);
+  oscillator.stop(now+0.15);
+ }catch(e){}
+}
+
 async function startScanner(){
+    prepareScanAudio();
         const status=document.getElementById("status");
         if(typeof Html5Qrcode==="undefined"){
             status.innerText="Scanner library load nahi hui. Internet check karein.";return;
@@ -1756,6 +2656,7 @@ async function startScanner(){
             status.innerText="Camera starting...";
             await scanner.start(back.id,{fps:15,qrbox:{width:250,height:150}},
                 async function(decodedText){
+                playScanBeep();
                     document.getElementById("ticket").value=decodedText.trim();
                     status.innerText="Barcode scanned successfully.";
                     await scanner.stop();
@@ -1784,23 +2685,35 @@ def scan_lookup():
 
     con = database()
     vehicle = con.execute(
-        "SELECT id, delivery_time FROM vehicles WHERE ticket_number=?",
+        "SELECT id, delivery_time, received_staff_id FROM vehicles WHERE ticket_number=?",
         (ticket,)
     ).fetchone()
-    con.close()
 
     if not vehicle:
+        con.close()
         return """
         <h2>Ticket not found</h2>
         <p>Please check the ticket number.</p>
         <a href="/scan">Try Again</a>
         """
 
-    if vehicle["delivery_time"]:
+    if session.get("role") == "staff":
+        staff_id = get_current_staff_id(con)
+        if staff_id is None or vehicle["received_staff_id"] != staff_id:
+            con.close()
+            return "Access denied. This vehicle does not belong to your records.", 403
+    elif not has_permission("view_all_vehicles"):
+        con.close()
+        return "Access denied. You cannot view this vehicle.", 403
+
+    vehicle_id = vehicle["id"]
+    delivered = bool(vehicle["delivery_time"])
+    con.close()
+
+    if delivered or not has_permission("operate"):
         return redirect("/?q=" + quote(ticket))
 
-    return redirect("/deliver/" + str(vehicle["id"]))
-
+    return redirect("/deliver/" + str(vehicle_id))
 
 
 @app.route("/vehicle_search", methods=["GET"])
@@ -1814,21 +2727,31 @@ def vehicle_search():
 
     if mode in ("name", "room", "barcode") and term:
         con = database()
+        scope_sql = ""
+        scope_params = []
+
+        if session.get("role") == "staff":
+            staff_id = get_current_staff_id(con)
+            if staff_id is None:
+                con.close()
+                return "Staff account is not linked to an active staff record.", 403
+            scope_sql = " AND received_staff_id=?"
+            scope_params = [staff_id]
+        elif not has_permission("view_all_vehicles"):
+            scope_sql = " AND 1=0"
+
         if mode == "name":
-            results = con.execute(
-                "SELECT * FROM vehicles WHERE guest_name LIKE ? ORDER BY id DESC",
-                ("%" + term + "%",)
-            ).fetchall()
+            field = "guest_name"
         elif mode == "room":
-            results = con.execute(
-                "SELECT * FROM vehicles WHERE room_number LIKE ? ORDER BY id DESC",
-                ("%" + term + "%",)
-            ).fetchall()
+            field = "room_number"
         else:
-            results = con.execute(
-                "SELECT * FROM vehicles WHERE ticket_number LIKE ? ORDER BY id DESC",
-                ("%" + term + "%",)
-            ).fetchall()
+            field = "ticket_number"
+
+        results = con.execute(
+            "SELECT * FROM vehicles WHERE " + field + " LIKE ?" +
+            scope_sql + " ORDER BY id DESC",
+            tuple(["%" + term + "%"] + scope_params)
+        ).fetchall()
         con.close()
 
     page = """
@@ -1898,11 +2821,81 @@ def vehicle_search():
       <div class="panel">
         <h3 class="heading">{{'Barcode / Ticket Search' if mode=='barcode' else ('Guest Name Search' if mode=='name' else 'Room Number Search')}}</h3>
         <p class="sub">Enter details below to search records</p>
-        <form method="GET">
-          <input type="hidden" name="by" value="{{mode}}">
-          <input name="q" value="{{term}}" placeholder="{{'Enter ticket or barcode number' if mode=='barcode' else ('Enter guest name' if mode=='name' else 'Enter room number')}}" required>
-          <button type="submit">SEARCH VEHICLE</button>
-        </form>
+
+<form method="GET">
+  <input type="hidden" name="by" value="{{mode}}">
+  <input name="q" value="{{term}}" placeholder="{{'Enter ticket or barcode number' if mode=='barcode' else ('Enter guest name' if mode=='name' else 'Enter room number')}}" required>
+  <button type="submit">SEARCH VEHICLE</button>
+</form>
+{% if mode == 'barcode' %}
+<button type="button" onclick="startBarcodeSearchScanner()">OPEN SCANNER</button>
+<div id="barcodeSearchReader" style="width:100%;margin-top:12px"></div>
+<p id="barcodeSearchStatus" style="font-size:13px;color:#24527d"></p>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+let barcodeSearchScanner;
+
+let scanAudioContext;
+function prepareScanAudio(){
+ try{
+  const AudioClass=window.AudioContext||window.webkitAudioContext;
+  if(AudioClass&&!scanAudioContext) scanAudioContext=new AudioClass();
+  if(scanAudioContext&&scanAudioContext.state==="suspended") scanAudioContext.resume();
+ }catch(e){}
+}
+function playScanBeep(){
+ try{
+  if(!scanAudioContext) return;
+  if(scanAudioContext.state==="suspended") scanAudioContext.resume();
+  const now=scanAudioContext.currentTime;
+  const oscillator=scanAudioContext.createOscillator();
+  const gain=scanAudioContext.createGain();
+  oscillator.type="sine";
+  oscillator.frequency.setValueAtTime(880,now);
+  gain.gain.setValueAtTime(0.0001,now);
+  gain.gain.exponentialRampToValueAtTime(0.12,now+0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001,now+0.14);
+  oscillator.connect(gain);
+  gain.connect(scanAudioContext.destination);
+  oscillator.start(now);
+  oscillator.stop(now+0.15);
+ }catch(e){}
+}
+
+async function startBarcodeSearchScanner(){
+    prepareScanAudio();
+    const status=document.getElementById("barcodeSearchStatus");
+    if(!window.Html5Qrcode){
+        status.innerText="Scanner library load nahi hui. Internet check karein.";
+        return;
+    }
+    try{
+        barcodeSearchScanner=new Html5Qrcode("barcodeSearchReader");
+        const cameras=await Html5Qrcode.getCameras();
+        if(!cameras.length){
+            status.innerText="Mobile camera nahi mila.";
+            return;
+        }
+        const back=cameras.find(c=>/back|rear|environment/i.test(c.label))||cameras[cameras.length-1];
+        await barcodeSearchScanner.start(
+            back.id,
+            {fps:15,qrbox:{width:250,height:150}},
+            async function(decodedText){
+                playScanBeep();
+                status.innerText="Code scanned. Vehicle details opening...";
+                await barcodeSearchScanner.stop();
+                window.location.href="/vehicle_search?by=barcode&q="+encodeURIComponent(decodedText.trim());
+            },
+            function(error){}
+        );
+        status.innerText="Back camera active. Ticket barcode ya QR code scan karein.";
+    }catch(e){
+        status.innerText="Camera error: "+e;
+    }
+}
+</script>
+{% endif %}
+
       </div>
       {% endif %}
       {% if term %}
@@ -1962,7 +2955,7 @@ def clear_vehicle_data():
         if not admin or not check_password_hash(admin["password"], password):
             message = "Admin password is incorrect."
         elif confirmation != "CLEAR VEHICLES":
-            message = "Please type CLEAR VEHICLES exactly."
+            message = "Please type YES exactly."
         else:
             # Only vehicle records are deleted. Staff, users and settings remain.
             con.execute("DELETE FROM vehicles")
