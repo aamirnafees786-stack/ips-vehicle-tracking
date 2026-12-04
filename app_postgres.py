@@ -128,9 +128,12 @@ def setup():
         con.close()
 
 
+def is_gm():
+    return session.get("role") in ("admin", "GM")
+
 def verify_admin_password(con):
     admin = con.execute(
-        "SELECT password FROM users WHERE username=? AND role='admin' AND active=1",
+        "SELECT password FROM users WHERE username=? AND role IN ('admin','GM') AND active=1",
         (session.get("user"),)
     ).fetchone()
     password = request.form.get("admin_password", "")
@@ -429,7 +432,7 @@ a[href="/scan"] button{
 <button type="submit">Receive Vehicle</button>
 </form>
 
-{% if session['role'] == 'admin' %}
+{% if session['role'] in ['admin', 'GM'] %}
 <hr>
 <h3>Ticket Number Settings</h3>
 <form method="POST" action="/ticket_setting">
@@ -547,7 +550,7 @@ a[href="/scan"] button{
 
 <hr>
 
-{% if session['role'] == 'admin' %}
+{% if session['role'] in ['admin', 'GM'] %}
 <hr>
 <h3>Staff-wise Vehicle Report</h3>
 <div class="tablewrap">
@@ -595,7 +598,7 @@ a[href="/scan"] button{
 <td>{{v['delivery_staff_name'] or '-'}}</td>
 <td>
 {% if v['delivery_time'] %}Delivered{% else %}Pending{% endif %}
-{% if session['role']=='admin' %}<br>Guest: {{v['guest_status']}}{% endif %}
+{% if session['role'] in ['admin', 'GM'] %}<br>Guest: {{v['guest_status']}}{% endif %}
 </td>
 <td>
 {% if not v['delivery_time'] %}
@@ -788,7 +791,7 @@ def home():
     ).fetchall()
 
     all_staff = []
-    if session.get("role") == "admin":
+    if is_gm():
         all_staff = con.execute("""
             SELECT staff.*, users.username
             FROM staff LEFT JOIN users ON staff.user_id=users.id
@@ -797,7 +800,7 @@ def home():
         """).fetchall()
 
     archived_staff = []
-    if session.get("role") == "admin":
+    if is_gm():
         archived_staff = con.execute("""
             SELECT staff.*, users.username
             FROM staff LEFT JOIN users ON staff.user_id=users.id
@@ -807,7 +810,7 @@ def home():
 
 
     staff_report = []
-    if session.get("role") == "admin":
+    if is_gm():
         staff_report = con.execute("""
             SELECT s.name, s.focal_id,
             (SELECT COUNT(*) FROM vehicles v
@@ -892,7 +895,7 @@ def home():
 
 @app.route("/add_staff", methods=["POST"])
 def add_staff():
-    if session.get("role") != "admin":
+    if not is_gm():
         return "Access denied. Admin only.", 403
 
     con = database()
@@ -934,7 +937,7 @@ def add_staff():
 
 @app.route("/edit_staff/<int:staff_id>", methods=["POST"])
 def edit_staff(staff_id):
-    if session.get("role") != "admin":
+    if not is_gm():
         return "Access denied. Admin only.", 403
 
     name = request.form.get("name", "").strip()
@@ -968,7 +971,7 @@ def edit_staff(staff_id):
 
 @app.route("/update_staff_username/<int:staff_id>", methods=["POST"])
 def update_staff_username(staff_id):
-    if session.get("role") != "admin":
+    if not is_gm():
         return "Access denied. Admin only.", 403
 
     username = request.form.get("username", "").strip()
@@ -1009,7 +1012,7 @@ def update_staff_username(staff_id):
 
 @app.route("/reset_staff_password/<int:staff_id>", methods=["POST"])
 def reset_staff_password(staff_id):
-    if session.get("role") != "admin":
+    if not is_gm():
         return "Access denied. Admin only.", 403
 
     password = request.form.get("password", "")
@@ -1040,7 +1043,7 @@ def reset_staff_password(staff_id):
 
 @app.route("/toggle_staff/<int:staff_id>", methods=["POST"])
 def toggle_staff(staff_id):
-    if session.get("role") != "admin":
+    if not is_gm():
         return "Access denied. Admin only.", 403
 
     con = database()
@@ -1070,7 +1073,7 @@ def toggle_staff(staff_id):
 
 @app.route("/remove_staff/<int:staff_id>", methods=["POST"])
 def remove_staff(staff_id):
-    if session.get("role") != "admin":
+    if not is_gm():
         return "Access denied. Admin only.", 403
 
     con = database()
@@ -1102,7 +1105,7 @@ def remove_staff(staff_id):
 
 @app.route("/restore_staff/<int:staff_id>", methods=["POST"])
 def restore_staff(staff_id):
-    if session.get("role") != "admin":
+    if not is_gm():
         return "Access denied. Admin only.", 403
 
     con = database()
@@ -1134,7 +1137,7 @@ def restore_staff(staff_id):
 
 @app.route("/ticket_setting", methods=["POST"])
 def ticket_setting():
-    if session.get("role") != "admin":
+    if not is_gm():
         return redirect("/")
 
     number = request.form["next_ticket"].strip()
@@ -1942,14 +1945,14 @@ def vehicle_search():
 
 @app.route("/clear_vehicle_data", methods=["GET", "POST"])
 def clear_vehicle_data():
-    if session.get("role") != "admin":
+    if not is_gm():
         return "Access denied. Admin only.", 403
 
     message = ""
     if request.method == "POST":
         con = database()
         admin = con.execute(
-            "SELECT * FROM users WHERE username=? AND role='admin' AND active=1",
+            "SELECT * FROM users WHERE username=? AND role IN ('admin','GM') AND active=1",
             (session.get("user"),)
         ).fetchone()
 
