@@ -84,9 +84,28 @@ def automatic_daily_backup(response):
 def run_automatic_backup(response):
     return automatic_daily_backup(response)
 
+
+@app.before_request
+def verify_logged_in_account():
+    username = session.get("user")
+    if not username:
+        return None
+
+    con = database()
+    user = con.execute(
+        "SELECT active FROM users WHERE username=?", (username,)
+    ).fetchone()
+    con.close()
+
+    if not user or not user["active"]:
+        session.clear()
+        return redirect("/")
+    return None
+
 def setup():
     con = database()
     try:
+        con.execute("ALTER TABLE staff ADD COLUMN IF NOT EXISTS archived INTEGER NOT NULL DEFAULT 0")
         con.execute(
             """INSERT INTO users (username, password, role, active)
                VALUES (?, ?, ?, 1)
@@ -107,6 +126,15 @@ def setup():
         raise
     finally:
         con.close()
+
+
+def verify_admin_password(con):
+    admin = con.execute(
+        "SELECT password FROM users WHERE username=? AND role='admin' AND active=1",
+        (session.get("user"),)
+    ).fetchone()
+    password = request.form.get("admin_password", "")
+    return bool(admin and check_password_hash(admin["password"], password))
 
 PAGE = """
 <!DOCTYPE html>
@@ -413,27 +441,108 @@ a[href="/scan"] button{
 <hr>
 <h3>Staff Management</h3>
 <p><a href="/clear_vehicle_data">ADMIN: CLEAR OLD VEHICLE DATA</a></p>
+
 <form method="POST" action="/add_staff">
 <input name="name" placeholder="Staff Full Name" required>
 <input name="focal_id" placeholder="Focal ID" required>
 <input name="username" placeholder="Staff Username" required>
-<input name="password" type="password" placeholder="Staff Password" required>
+<input name="password" type="password" placeholder="Staff Password (min 8 characters)" minlength="8" required>
+<input name="admin_password" type="password" placeholder="Your Admin password" required>
 <button>Add Staff</button>
 </form>
+
 
 <div class="tablewrap">
 <table>
 <tr><th>Staff</th><th>Username</th><th>Status</th><th>Action</th></tr>
 {% for s in all_staff %}
 <tr>
-<td>{{s['name']}}<br>{{s['focal_id']}}</td>
+<td>
+<strong>{{s['name']}}</strong><br>
+<small>Focal ID: {{s['focal_id']}}</small>
+</td>
 <td>{{s['username'] or ''}}</td>
 <td>{{'Active' if s['active'] else 'Inactive'}}</td>
-<td><a href="/toggle_staff/{{s['id']}}">Change Status</a></td>
+<td>
+<details>
+<summary style="cursor:pointer;background:#0284c7;color:white;padding:9px;border-radius:6px;text-align:center">Manage / Change Status</summary>
+
+<div style="padding:10px;min-width:210px">
+
+<form method="POST" action="/edit_staff/{{s['id']}}">
+<strong>Edit Staff Details</strong>
+<input name="name" value="{{s['name']}}" placeholder="Staff Full Name" required>
+<input name="focal_id" value="{{s['focal_id']}}" placeholder="Focal ID" required>
+<input type="password" name="admin_password" placeholder="Admin password" required>
+<button type="submit">Save Name / Focal ID</button>
+</form>
+
+<hr>
+
+<form method="POST" action="/update_staff_username/{{s['id']}}">
+<strong>Change Username</strong>
+<input name="username" placeholder="New username" required>
+<input type="password" name="admin_password" placeholder="Admin password" required>
+<button type="submit">Update Username</button>
+</form>
+
+<hr>
+
+<form method="POST" action="/reset_staff_password/{{s['id']}}">
+<strong>Reset Password</strong>
+<input type="password" name="password" placeholder="New password (min 8)" minlength="8" required>
+<input type="password" name="admin_password" placeholder="Admin password" required>
+<button type="submit">Reset Password</button>
+</form>
+
+<hr>
+
+<form method="POST" action="/toggle_staff/{{s['id']}}">
+<strong>Change Staff Status</strong>
+<input type="password" name="admin_password" placeholder="Admin password" required>
+<button type="submit">{{'Deactivate Staff' if s['active'] else 'Activate Staff'}}</button>
+</form>
+
+<hr>
+
+<form method="POST" action="/remove_staff/{{s['id']}}" onsubmit="return confirm('Archive this staff? Vehicle history will be kept.');">
+<strong>Archive Staff</strong>
+<input type="password" name="admin_password" placeholder="Admin password" required>
+<button type="submit" style="background:#a52b2b">Archive Staff (keep history)</button>
+</form>
+
+</div>
+</details>
+</td>
 </tr>
 {% endfor %}
 </table>
 </div>
+
+<h3>Archived Staff</h3>
+<p>Archived staff are hidden from normal staff selection. Their vehicle history and reports are preserved.</p>
+
+<div class="tablewrap">
+<table>
+<tr><th>Staff</th><th>Username</th><th>Action</th></tr>
+{% for s in archived_staff %}
+<tr>
+<td>{{s['name']}}<br><small>Focal ID: {{s['focal_id']}}</small></td>
+<td>{{s['username'] or ''}}</td>
+<td>
+<details>
+<summary style="cursor:pointer">Restore</summary>
+<form method="POST" action="/restore_staff/{{s['id']}}">
+<input type="password" name="admin_password" placeholder="Admin password" required>
+<button type="submit">Restore Staff</button>
+</form>
+</details>
+</td>
+</tr>
+{% endfor %}
+</table>
+</div>
+
 {% endif %}
 
 <hr>
@@ -683,6 +792,16 @@ def home():
         all_staff = con.execute("""
             SELECT staff.*, users.username
             FROM staff LEFT JOIN users ON staff.user_id=users.id
+            WHERE COALESCE(staff.archived,0)=0
+            ORDER BY staff.id DESC
+        """).fetchall()
+
+    archived_staff = []
+    if session.get("role") == "admin":
+        archived_staff = con.execute("""
+            SELECT staff.*, users.username
+            FROM staff LEFT JOIN users ON staff.user_id=users.id
+            WHERE COALESCE(staff.archived,0)=1
             ORDER BY staff.id DESC
         """).fetchall()
 
@@ -749,6 +868,7 @@ def home():
         message=message,
         staff=staff,
         all_staff=all_staff,
+        archived_staff=archived_staff,
         staff_report=staff_report,
         vehicles=rows,
         next_ticket=next_ticket,
@@ -773,21 +893,29 @@ def home():
 @app.route("/add_staff", methods=["POST"])
 def add_staff():
     if session.get("role") != "admin":
-        return redirect("/")
-
-    name = request.form["name"].strip()
-    focal_id = request.form["focal_id"].strip()
-    username = request.form["username"].strip()
-    password = request.form["password"]
+        return "Access denied. Admin only.", 403
 
     con = database()
+    if not verify_admin_password(con):
+        con.close()
+        return "Incorrect Admin password. <a href='/'>Back</a>", 403
+
+    name = request.form.get("name", "").strip()
+    focal_id = request.form.get("focal_id", "").strip()
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
+
+    if not name or not focal_id or len(username) < 3 or len(password) < 8:
+        con.close()
+        return "Check staff details. Username must be 3+ and password 8+ characters. <a href='/'>Back</a>"
+
     try:
         cur = con.execute(
             "INSERT INTO users (username,password,role,active) VALUES (?,?,?,1)",
             (username, generate_password_hash(password), "staff")
         )
         con.execute(
-            "INSERT INTO staff (focal_id,name,active,user_id) VALUES (?,?,1,?)",
+            "INSERT INTO staff (focal_id,name,active,user_id,archived) VALUES (?,?,1,?,0)",
             (focal_id, name, cur.lastrowid)
         )
         con.commit()
@@ -795,24 +923,211 @@ def add_staff():
         con.rollback()
         con.close()
         return "Username or Focal ID already exists. <a href='/'>Back</a>"
+    except Exception:
+        con.rollback()
+        con.close()
+        raise
 
     con.close()
     return redirect("/")
 
 
-@app.route("/toggle_staff/<int:staff_id>")
-def toggle_staff(staff_id):
+@app.route("/edit_staff/<int:staff_id>", methods=["POST"])
+def edit_staff(staff_id):
     if session.get("role") != "admin":
-        return redirect("/")
+        return "Access denied. Admin only.", 403
+
+    name = request.form.get("name", "").strip()
+    focal_id = request.form.get("focal_id", "").strip()
+    if not name or not focal_id:
+        return "Name and Focal ID are required. <a href='/'>Back</a>"
 
     con = database()
-    s = con.execute("SELECT * FROM staff WHERE id=?", (staff_id,)).fetchone()
-    if s:
-        status = 0 if s["active"] else 1
-        con.execute("UPDATE staff SET active=? WHERE id=?", (status, staff_id))
-        if s["user_id"]:
-            con.execute("UPDATE users SET active=? WHERE id=?", (status, s["user_id"]))
+    if not verify_admin_password(con):
+        con.close()
+        return "Incorrect Admin password. <a href='/'>Back</a>", 403
+
+    try:
+        con.execute(
+            "UPDATE staff SET name=?, focal_id=? WHERE id=? AND archived=0",
+            (name, focal_id, staff_id)
+        )
         con.commit()
+    except psycopg.IntegrityError:
+        con.rollback()
+        con.close()
+        return "This Focal ID is already in use. <a href='/'>Back</a>"
+    except Exception:
+        con.rollback()
+        con.close()
+        raise
+
+    con.close()
+    return redirect("/")
+
+
+@app.route("/update_staff_username/<int:staff_id>", methods=["POST"])
+def update_staff_username(staff_id):
+    if session.get("role") != "admin":
+        return "Access denied. Admin only.", 403
+
+    username = request.form.get("username", "").strip()
+    if len(username) < 3 or len(username) > 50:
+        return "Username must be 3 to 50 characters. <a href='/'>Back</a>"
+
+    con = database()
+    if not verify_admin_password(con):
+        con.close()
+        return "Incorrect Admin password. <a href='/'>Back</a>", 403
+
+    try:
+        staff = con.execute(
+            "SELECT user_id FROM staff WHERE id=? AND archived=0",
+            (staff_id,)
+        ).fetchone()
+        if not staff or not staff["user_id"]:
+            con.close()
+            return "Staff account not found. <a href='/'>Back</a>"
+
+        con.execute(
+            "UPDATE users SET username=? WHERE id=? AND role='staff'",
+            (username, staff["user_id"])
+        )
+        con.commit()
+    except psycopg.IntegrityError:
+        con.rollback()
+        con.close()
+        return "This username is already in use. <a href='/'>Back</a>"
+    except Exception:
+        con.rollback()
+        con.close()
+        raise
+
+    con.close()
+    return redirect("/")
+
+
+@app.route("/reset_staff_password/<int:staff_id>", methods=["POST"])
+def reset_staff_password(staff_id):
+    if session.get("role") != "admin":
+        return "Access denied. Admin only.", 403
+
+    password = request.form.get("password", "")
+    if len(password) < 8:
+        return "Password must be at least 8 characters. <a href='/'>Back</a>"
+
+    con = database()
+    if not verify_admin_password(con):
+        con.close()
+        return "Incorrect Admin password. <a href='/'>Back</a>", 403
+
+    staff = con.execute(
+        "SELECT user_id FROM staff WHERE id=? AND archived=0",
+        (staff_id,)
+    ).fetchone()
+    if not staff or not staff["user_id"]:
+        con.close()
+        return "Staff account not found. <a href='/'>Back</a>"
+
+    con.execute(
+        "UPDATE users SET password=? WHERE id=? AND role='staff'",
+        (generate_password_hash(password), staff["user_id"])
+    )
+    con.commit()
+    con.close()
+    return redirect("/")
+
+
+@app.route("/toggle_staff/<int:staff_id>", methods=["POST"])
+def toggle_staff(staff_id):
+    if session.get("role") != "admin":
+        return "Access denied. Admin only.", 403
+
+    con = database()
+    if not verify_admin_password(con):
+        con.close()
+        return "Incorrect Admin password. <a href='/'>Back</a>", 403
+
+    staff = con.execute(
+        "SELECT * FROM staff WHERE id=? AND archived=0",
+        (staff_id,)
+    ).fetchone()
+    if not staff:
+        con.close()
+        return "Staff account not found. <a href='/'>Back</a>"
+
+    status = 0 if staff["active"] else 1
+    con.execute("UPDATE staff SET active=? WHERE id=?", (status, staff_id))
+    if staff["user_id"]:
+        con.execute(
+            "UPDATE users SET active=? WHERE id=? AND role='staff'",
+            (status, staff["user_id"])
+        )
+    con.commit()
+    con.close()
+    return redirect("/")
+
+
+@app.route("/remove_staff/<int:staff_id>", methods=["POST"])
+def remove_staff(staff_id):
+    if session.get("role") != "admin":
+        return "Access denied. Admin only.", 403
+
+    con = database()
+    if not verify_admin_password(con):
+        con.close()
+        return "Incorrect Admin password. <a href='/'>Back</a>", 403
+
+    staff = con.execute(
+        "SELECT user_id FROM staff WHERE id=? AND archived=0",
+        (staff_id,)
+    ).fetchone()
+    if not staff:
+        con.close()
+        return "Staff account not found. <a href='/'>Back</a>"
+
+    con.execute(
+        "UPDATE staff SET active=0, archived=1 WHERE id=?",
+        (staff_id,)
+    )
+    if staff["user_id"]:
+        con.execute(
+            "UPDATE users SET active=0 WHERE id=? AND role='staff'",
+            (staff["user_id"],)
+        )
+    con.commit()
+    con.close()
+    return redirect("/")
+
+
+@app.route("/restore_staff/<int:staff_id>", methods=["POST"])
+def restore_staff(staff_id):
+    if session.get("role") != "admin":
+        return "Access denied. Admin only.", 403
+
+    con = database()
+    if not verify_admin_password(con):
+        con.close()
+        return "Incorrect Admin password. <a href='/'>Back</a>", 403
+
+    staff = con.execute(
+        "SELECT user_id FROM staff WHERE id=? AND archived=1",
+        (staff_id,)
+    ).fetchone()
+    if not staff:
+        con.close()
+        return "Archived staff not found. <a href='/'>Back</a>"
+
+    con.execute(
+        "UPDATE staff SET active=1, archived=0 WHERE id=?",
+        (staff_id,)
+    )
+    if staff["user_id"]:
+        con.execute(
+            "UPDATE users SET active=1 WHERE id=? AND role='staff'",
+            (staff["user_id"],)
+        )
+    con.commit()
     con.close()
     return redirect("/")
 
