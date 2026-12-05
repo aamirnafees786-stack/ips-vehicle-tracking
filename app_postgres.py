@@ -42,6 +42,10 @@ class CursorCompat:
         row = self.cursor.fetchone()
         return row["id"] if row else None
 
+    @property
+    def rowcount(self):
+        return self.cursor.rowcount
+
 class DatabaseCompat:
     def __init__(self):
         self.conn = psycopg.connect(
@@ -93,6 +97,10 @@ def run_automatic_backup(response):
 
 @app.before_request
 def verify_logged_in_account():
+    # Static assets do not need a database login check.
+    if request.endpoint == "static":
+        return None
+
     username = session.get("user")
     if not username:
         return None
@@ -424,6 +432,873 @@ a[href="/scan"] button{background:var(--ips-green)}
  .grid{grid-template-columns:1fr;gap:5px}
  h3{font-size:17px}
 }
+
+/* IPS FINAL CORPORATE DESIGN V1 */
+body{
+  background:
+    radial-gradient(circle at 8% 0%,rgba(40,102,155,.10),transparent 30%),
+    linear-gradient(145deg,#eaf0f5,#f7f9fc 55%,#edf3f7);
+  line-height:1.5;
+}
+.box{
+  max-width:1280px;
+  border:1px solid #dce6ee;
+  border-radius:20px;
+  box-shadow:0 16px 42px rgba(16,43,70,.10),0 3px 9px rgba(16,43,70,.04);
+}
+.brand-header{
+  background:linear-gradient(120deg,#102b46 0%,#173e5c 58%,#28669b 100%);
+  box-shadow:0 8px 20px rgba(16,43,70,.16);
+}
+.brand-title{font-size:25px;letter-spacing:.6px}
+.brand-subtitle{opacity:.9}
+h3{
+  margin-top:30px;
+  padding:12px 14px;
+  border:1px solid #e1eaf1;
+  border-left:5px solid var(--ips-green);
+  border-radius:9px;
+  background:linear-gradient(100deg,#f0f6fa,#fff);
+  box-shadow:0 3px 10px rgba(16,43,70,.035);
+}
+label{margin-top:12px;font-size:13px;letter-spacing:.15px}
+input,select,textarea{
+  min-height:44px;
+  border:1px solid #d5e0e9;
+  border-radius:10px;
+  background:#fbfdff;
+  transition:border-color .18s,box-shadow .18s,background .18s;
+}
+input:focus,select:focus,textarea:focus{
+  background:#fff;
+  border-color:#28669b;
+  box-shadow:0 0 0 4px rgba(40,102,155,.12);
+}
+button{
+  min-height:44px;
+  border-radius:10px;
+  letter-spacing:.2px;
+  box-shadow:0 5px 13px rgba(23,62,92,.15);
+}
+button:active{transform:translateY(1px)}
+#loginForm{
+  max-width:460px;
+  margin:28px auto;
+  padding:22px;
+  border:1px solid #e0e9f0;
+  border-radius:15px;
+  background:linear-gradient(145deg,#f8fbfd,#fff);
+  box-shadow:0 8px 24px rgba(16,43,70,.07);
+}
+.user-welcome{
+  border-radius:13px;
+  box-shadow:0 4px 13px rgba(16,43,70,.05);
+}
+.stats{gap:16px}
+.stat{
+  min-height:112px;
+  border-radius:16px;
+  box-shadow:0 7px 18px rgba(16,43,70,.07),inset 0 1px 0 #fff;
+  transition:transform .18s,box-shadow .18s;
+}
+.stat:hover{
+  transform:translateY(-3px);
+  box-shadow:0 12px 23px rgba(16,43,70,.11);
+}
+.stat strong{font-size:32px}
+.tablewrap{
+  border:1px solid #dce6ee;
+  border-radius:13px;
+  box-shadow:0 5px 16px rgba(16,43,70,.045);
+}
+table{font-size:13px}
+th{
+  background:linear-gradient(110deg,#102b46,#28669b);
+  padding:13px 10px;
+}
+td,th{padding:12px 10px}
+tr:nth-child(even){background:#f5f8fb}
+tr:hover{background:#eaf3f8}
+details{
+  padding:7px;
+  border:1px solid #e1e9ef;
+  border-radius:9px;
+  background:#f8fbfd;
+}
+summary{color:#173e5c;font-weight:700;padding:7px}
+.box > a[href="/guest_checkout"],
+.box > a[href="/guest_checkout_history"],
+.box > a[href="/reports"],
+.box > a[href="/export_excel"],
+.box > a[href="/export_pdf"]{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-height:42px;
+  padding:10px 14px;
+  margin:5px 5px 5px 0;
+  border:1px solid #d8e5ee;
+  border-radius:10px;
+  background:linear-gradient(145deg,#fff,#edf4f8);
+  color:#173e5c;
+  box-shadow:0 3px 9px rgba(16,43,70,.055);
+}
+.box > a[href="/guest_checkout"]:hover,
+.box > a[href="/guest_checkout_history"]:hover,
+.box > a[href="/reports"]:hover,
+.box > a[href="/export_excel"]:hover,
+.box > a[href="/export_pdf"]:hover{
+  background:#e7f1f7;
+  text-decoration:none;
+  transform:translateY(-1px);
+}
+@media(max-width:650px){
+  body{padding:7px}
+  .box{padding:13px;margin:7px auto;border-radius:14px}
+  .brand-header{border-radius:13px 13px 0 0}
+  .brand-title{font-size:18px}
+  .stats{gap:9px}
+  .stat{min-height:96px;border-radius:12px}
+  .stat strong{font-size:26px}
+  #loginForm{padding:16px;margin:20px auto}
+  .box > a[href="/guest_checkout"],
+  .box > a[href="/guest_checkout_history"],
+  .box > a[href="/reports"],
+  .box > a[href="/export_excel"],
+  .box > a[href="/export_pdf"]{
+    width:100%;
+    margin:4px 0;
+  }
+}
+/* END IPS FINAL CORPORATE DESIGN V1 */
+
+
+/* IPS VEHICLE RECEIVING PREMIUM DESIGN V1 */
+form[action="/receive"]{
+ background:linear-gradient(145deg,#ffffff,#f8fbfd);
+ border:1px solid #dce6ee;
+ border-radius:17px;
+ padding:20px;
+ margin:12px 0 24px;
+ box-shadow:0 10px 26px rgba(16,43,70,.065),0 2px 7px rgba(16,43,70,.035);
+}
+form[action="/receive"] .grid{
+ gap:15px;
+}
+form[action="/receive"] .grid>div{
+ min-width:0;
+ padding:12px;
+ border:1px solid #e5edf3;
+ border-radius:12px;
+ background:linear-gradient(145deg,#f8fbfd,#fff);
+ transition:border-color .18s,box-shadow .18s;
+}
+form[action="/receive"] .grid>div:focus-within{
+ border-color:#9bbbd2;
+ box-shadow:0 4px 13px rgba(40,102,155,.07);
+}
+form[action="/receive"] label{
+ color:#173e5c;
+ font-size:13px;
+ margin-top:5px;
+}
+form[action="/receive"] input,
+form[action="/receive"] select,
+form[action="/receive"] textarea{
+ min-height:45px;
+ border:1px solid #d5e0e9;
+ border-radius:9px;
+ background:#fff;
+}
+form[action="/receive"] input:focus,
+form[action="/receive"] select:focus,
+form[action="/receive"] textarea:focus{
+ border-color:#28669b;
+ box-shadow:0 0 0 4px rgba(40,102,155,.11);
+}
+form[action="/receive"] .small{
+ display:block;
+ padding:7px 9px;
+ border-radius:7px;
+ background:#edf4f8;
+ line-height:1.5;
+}
+form[action="/receive"] textarea{
+ min-height:85px;
+ resize:vertical;
+}
+form[action="/receive"] button[type="submit"]{
+ min-height:50px;
+ margin-top:15px;
+ background:linear-gradient(120deg,#246b37,#328342);
+ border-radius:11px;
+ font-size:16px;
+ letter-spacing:.3px;
+ box-shadow:0 6px 15px rgba(50,131,66,.17);
+}
+form[action="/receive"] button[type="submit"]:hover{
+ background:linear-gradient(120deg,#328342,#246b37);
+ box-shadow:0 9px 19px rgba(50,131,66,.22);
+}
+@media(max-width:650px){
+ form[action="/receive"]{
+  padding:12px;
+  border-radius:14px;
+ }
+ form[action="/receive"] .grid{
+  gap:7px;
+ }
+ form[action="/receive"] .grid>div{
+  padding:10px;
+ }
+ form[action="/receive"] button[type="submit"]{
+  min-height:49px;
+ }
+}
+/* END IPS VEHICLE RECEIVING PREMIUM DESIGN V1 */
+
+
+/* IPS STAFF MANAGEMENT PREMIUM DESIGN V1 */
+
+form[action="/add_staff"]{
+ display:grid;
+ grid-template-columns:repeat(2,minmax(0,1fr));
+ gap:9px;
+ padding:20px;
+ margin:14px 0 20px;
+ border:1px solid #dce6ee;
+ border-radius:16px;
+ background:linear-gradient(145deg,#f5f9fc,#fff);
+ box-shadow:0 8px 22px rgba(16,43,70,.06);
+}
+form[action="/add_staff"] input{
+ min-width:0;
+ min-height:47px;
+ border-radius:10px;
+}
+form[action="/add_staff"] input[name="admin_password"]{
+ grid-column:1/-1;
+}
+form[action="/add_staff"] button{
+ grid-column:1/-1;
+ min-height:49px;
+ background:linear-gradient(120deg,#246b37,#328342);
+}
+form[action="/add_staff"] + .tablewrap{
+ border-radius:14px;
+ box-shadow:0 7px 19px rgba(16,43,70,.06);
+}
+form[action="/add_staff"] + .tablewrap table{
+ min-width:540px;
+}
+form[action="/add_staff"] + .tablewrap th{
+ background:linear-gradient(110deg,#102b46,#28669b);
+}
+form[action="/add_staff"] + .tablewrap td{
+ vertical-align:middle;
+}
+form[action="/add_staff"] + .tablewrap details{
+ padding:5px;
+ border:1px solid #dce6ee;
+ border-radius:10px;
+ background:#f7fafc;
+}
+form[action="/add_staff"] + .tablewrap summary{
+ cursor:pointer;
+ padding:10px;
+ border-radius:8px;
+ color:white;
+ text-align:center;
+ background:linear-gradient(120deg,#173e5c,#28669b)!important;
+}
+form[action^="/edit_staff/"],
+form[action^="/update_staff_username/"],
+form[action^="/reset_staff_password/"],
+form[action^="/toggle_staff/"],
+form[action^="/remove_staff/"],
+form[action^="/restore_staff/"]{
+ padding:13px;
+ margin:9px 0;
+ border:1px solid #e1eaf1;
+ border-radius:11px;
+ background:linear-gradient(145deg,#fff,#f5f9fc);
+}
+form[action^="/edit_staff/"] strong,
+form[action^="/update_staff_username/"] strong,
+form[action^="/reset_staff_password/"] strong,
+form[action^="/toggle_staff/"] strong,
+form[action^="/remove_staff/"] strong{
+ display:block;
+ margin:3px 0 9px;
+ color:#173e5c;
+ font-size:14px;
+}
+form[action^="/edit_staff/"] input,
+form[action^="/update_staff_username/"] input,
+form[action^="/reset_staff_password/"] input,
+form[action^="/toggle_staff/"] input,
+form[action^="/remove_staff/"] input,
+form[action^="/restore_staff/"] input{
+ min-height:43px;
+ font-size:14px;
+}
+form[action^="/edit_staff/"] button,
+form[action^="/update_staff_username/"] button,
+form[action^="/reset_staff_password/"] button,
+form[action^="/toggle_staff/"] button,
+form[action^="/restore_staff/"] button{
+ min-height:43px;
+}
+form[action^="/remove_staff/"] button{
+ min-height:43px;
+ background:linear-gradient(120deg,#a52b2b,#d9433b)!important;
+}
+form[action="/add_staff"] + .tablewrap + h3{
+ margin-top:28px;
+}
+form[action="/add_staff"] + .tablewrap + h3 + p{
+ padding:12px 14px;
+ border:1px solid #dce6ee;
+ border-left:4px solid #328342;
+ border-radius:9px;
+ background:#f3f8fb;
+ line-height:1.6;
+}
+form[action="/add_staff"] + .tablewrap + h3 + p + .tablewrap{
+ border-radius:14px;
+ box-shadow:0 7px 19px rgba(16,43,70,.06);
+}
+form[action="/add_staff"] + .tablewrap + h3 + p + .tablewrap summary{
+ display:block;
+ padding:10px;
+ border-radius:8px;
+ color:white;
+ text-align:center;
+ background:linear-gradient(120deg,#246b37,#328342);
+}
+@media(max-width:650px){
+ form[action="/add_staff"]{
+  grid-template-columns:1fr;
+  padding:13px;
+  gap:5px;
+ }
+ form[action="/add_staff"] input[name="admin_password"],
+ form[action="/add_staff"] button{
+  grid-column:auto;
+ }
+ form[action="/add_staff"] + .tablewrap table{
+  min-width:490px;
+ }
+ form[action^="/edit_staff/"],
+ form[action^="/update_staff_username/"],
+ form[action^="/reset_staff_password/"],
+ form[action^="/toggle_staff/"],
+ form[action^="/remove_staff/"],
+ form[action^="/restore_staff/"]{
+  padding:10px;
+ }
+}
+/* END IPS STAFF MANAGEMENT PREMIUM DESIGN V1 */
+
+
+/* IPS MANAGER MANAGEMENT PREMIUM DESIGN V1 */
+
+form[action="/add_manager"]{
+ display:grid;
+ grid-template-columns:repeat(2,minmax(0,1fr));
+ gap:11px;
+ padding:20px;
+ margin:15px 0 22px;
+ border:1px solid #dce6ee;
+ border-radius:16px;
+ background:linear-gradient(145deg,#f5f9fc,#fff);
+ box-shadow:0 9px 24px rgba(16,43,70,.065);
+}
+form[action="/add_manager"] input,
+form[action="/add_manager"] select{
+ min-width:0;
+ min-height:47px;
+ border:1px solid #d5e0e9;
+ border-radius:10px;
+ background:#fff;
+}
+form[action="/add_manager"] input[name="admin_password"]{
+ grid-column:1/-1;
+}
+form[action="/add_manager"] button{
+ grid-column:1/-1;
+ min-height:50px;
+ background:linear-gradient(120deg,#246b37,#328342);
+ border-radius:11px;
+}
+form[action="/add_manager"] + .tablewrap{
+ border-radius:15px;
+ box-shadow:0 8px 22px rgba(16,43,70,.065);
+}
+form[action="/add_manager"] + .tablewrap table{
+ min-width:760px;
+}
+form[action="/add_manager"] + .tablewrap th{
+ background:linear-gradient(110deg,#102b46,#28669b);
+}
+form[action="/add_manager"] + .tablewrap td{
+ vertical-align:middle;
+}
+form[action="/add_manager"] + .tablewrap details{
+ padding:5px;
+ border:1px solid #dce6ee;
+ border-radius:11px;
+ background:#f7fafc;
+}
+form[action="/add_manager"] + .tablewrap summary{
+ cursor:pointer;
+ padding:11px;
+ border-radius:8px;
+ color:white;
+ text-align:center;
+ font-weight:600;
+ background:linear-gradient(120deg,#173e5c,#28669b)!important;
+}
+form[action="/add_manager"] + .tablewrap details > div{
+ padding:12px!important;
+}
+form[action^="/reset_manager_password/"],
+form[action^="/toggle_manager/"],
+form[action^="/toggle_manager_permission/"]{
+ display:grid;
+ gap:9px;
+ padding:13px;
+ margin:10px 0;
+ border:1px solid #e1eaf1;
+ border-radius:11px;
+ background:linear-gradient(145deg,#fff,#f5f9fc);
+}
+form[action^="/reset_manager_password/"] strong{
+ color:#173e5c;
+ font-size:14px;
+}
+form[action^="/reset_manager_password/"] input,
+form[action^="/toggle_manager/"] input,
+form[action^="/toggle_manager_permission/"] input{
+ min-height:43px;
+ border:1px solid #d5e0e9;
+ border-radius:9px;
+}
+form[action^="/reset_manager_password/"] button,
+form[action^="/toggle_manager/"] button,
+form[action^="/toggle_manager_permission/"] button{
+ min-height:44px;
+ border-radius:9px;
+ background:linear-gradient(120deg,#173e5c,#28669b);
+}
+form[action^="/toggle_manager/"] button{
+ background:linear-gradient(120deg,#a52b2b,#d9433b);
+}
+form[action^="/toggle_manager_permission/"] button{
+ background:linear-gradient(120deg,#246b37,#328342);
+}
+form[action="/add_manager"] + .tablewrap hr{
+ border:0;
+ border-top:1px solid #e2eaf0;
+ margin:13px 0;
+}
+@media(max-width:650px){
+ form[action="/add_manager"]{
+  grid-template-columns:1fr;
+  padding:13px;
+  gap:8px;
+ }
+ form[action="/add_manager"] input[name="admin_password"],
+ form[action="/add_manager"] button{
+  grid-column:auto;
+ }
+ form[action="/add_manager"] + .tablewrap table{
+  min-width:700px;
+ }
+ form[action="/add_manager"] + .tablewrap details > div{
+  padding:9px!important;
+ }
+ form[action^="/reset_manager_password/"],
+ form[action^="/toggle_manager/"],
+ form[action^="/toggle_manager_permission/"]{
+  padding:10px;
+ }
+}
+/* END IPS MANAGER MANAGEMENT PREMIUM DESIGN V1 */
+
+
+/* IPS STAFF-WISE VEHICLE REPORT PREMIUM DESIGN V1 */
+.ips-staff-report{
+ margin:24px 0;
+ padding:18px;
+ border:1px solid #dce6ee;
+ border-radius:17px;
+ background:linear-gradient(145deg,#f5f9fc,#fff);
+ box-shadow:0 9px 24px rgba(16,43,70,.065);
+}
+.ips-staff-report h3{
+ margin:0 0 15px;
+ padding:13px 15px;
+ border-left:5px solid #328342;
+ border-radius:9px;
+ color:#173e5c;
+ background:linear-gradient(110deg,#eaf2f8,#fff);
+}
+.ips-staff-report-table{
+ overflow-x:auto;
+ border:1px solid #dce6ee;
+ border-radius:12px;
+ background:#fff;
+}
+.ips-staff-report-table table{
+ width:100%;
+ min-width:590px;
+ border-collapse:separate;
+ border-spacing:0;
+}
+.ips-staff-report-table th{
+ padding:13px 12px;
+ color:#fff;
+ text-align:left;
+ white-space:nowrap;
+ background:linear-gradient(110deg,#102b46,#28669b);
+}
+.ips-staff-report-table td{
+ padding:13px 12px;
+ border-bottom:1px solid #e8eef3;
+ color:#29465d;
+ font-weight:500;
+}
+.ips-staff-report-table tr:last-child td{
+ border-bottom:0;
+}
+.ips-staff-report-table tbody tr:nth-child(even){
+ background:#f6f9fc;
+}
+.ips-staff-report-table tbody tr:hover{
+ background:#edf5fa;
+}
+.ips-staff-report-table td:nth-child(3){
+ color:#28669b;
+ font-weight:700;
+}
+.ips-staff-report-table td:nth-child(4){
+ color:#328342;
+ font-weight:700;
+}
+.ips-staff-report-table td:nth-child(5){
+ color:#b7791f;
+ font-weight:700;
+}
+@media(max-width:650px){
+ .ips-staff-report{
+  padding:11px;
+  border-radius:14px;
+ }
+ .ips-staff-report h3{
+  padding:11px;
+ }
+ .ips-staff-report-table table{
+  min-width:560px;
+ }
+}
+/* END IPS STAFF-WISE VEHICLE REPORT PREMIUM DESIGN V1 */
+
+
+/* IPS QUICK LINKS & DOWNLOAD CENTER PREMIUM DESIGN V1 */
+.ips-quick-links{
+ margin:24px 0;
+ padding:18px;
+ border:1px solid #dce6ee;
+ border-radius:18px;
+ background:linear-gradient(145deg,#f4f8fb,#fff);
+ box-shadow:0 10px 26px rgba(16,43,70,.065);
+}
+.ips-quick-links h3{
+ margin:0 0 15px;
+ padding:12px 14px;
+ border-left:5px solid #328342;
+ border-radius:9px;
+ color:#173e5c;
+ background:linear-gradient(110deg,#eaf2f8,#fff);
+}
+.ips-quick-grid{
+ display:grid;
+ grid-template-columns:repeat(2,minmax(0,1fr));
+ gap:12px;
+}
+.ips-quick-card{
+ display:flex;
+ align-items:center;
+ gap:12px;
+ min-width:0;
+ min-height:76px;
+ padding:13px;
+ border:1px solid #dce6ee;
+ border-radius:13px;
+ color:#173e5c!important;
+ text-decoration:none!important;
+ background:linear-gradient(145deg,#fff,#f5f9fc);
+ box-shadow:0 5px 14px rgba(16,43,70,.045);
+ transition:transform .18s,box-shadow .18s,border-color .18s;
+}
+.ips-quick-card:hover{
+ transform:translateY(-2px);
+ border-color:#a9c3d6;
+ box-shadow:0 9px 20px rgba(16,43,70,.10);
+}
+.ips-quick-card>span:nth-child(2){
+ display:flex;
+ flex:1;
+ flex-direction:column;
+ gap:5px;
+ min-width:0;
+}
+.ips-quick-card b{
+ font-size:13px;
+ line-height:1.4;
+}
+.ips-quick-card small{
+ color:#718398;
+ font-size:11px;
+}
+.ips-quick-icon{
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ flex:0 0 42px;
+ width:42px;
+ height:42px;
+ border-radius:11px;
+ color:#fff;
+ font-size:20px;
+ background:linear-gradient(145deg,#173e5c,#28669b);
+ box-shadow:0 4px 10px rgba(16,43,70,.14);
+}
+.ips-quick-arrow{
+ color:#28669b;
+ font-size:24px;
+ font-weight:700;
+}
+.ips-download-excel{
+ border-color:#c9e2d0;
+ background:linear-gradient(145deg,#f5fbf6,#fff);
+}
+.ips-download-excel .ips-quick-icon{
+ background:linear-gradient(145deg,#246b37,#328342);
+}
+.ips-download-excel .ips-quick-arrow{
+ color:#328342;
+}
+.ips-download-pdf{
+ border-color:#efd5d5;
+ background:linear-gradient(145deg,#fff8f7,#fff);
+}
+.ips-download-pdf .ips-quick-icon{
+ background:linear-gradient(145deg,#a52b2b,#d9433b);
+}
+.ips-download-pdf .ips-quick-arrow{
+ color:#b52f2f;
+}
+@media(max-width:650px){
+ .ips-quick-links{
+  padding:12px;
+  border-radius:14px;
+ }
+ .ips-quick-grid{
+  grid-template-columns:1fr;
+  gap:9px;
+ }
+ .ips-quick-card{
+  min-height:68px;
+  padding:11px;
+ }
+}
+/* END IPS QUICK LINKS & DOWNLOAD CENTER PREMIUM DESIGN V1 */
+
+
+/* IPS DASHBOARD VEHICLE SEARCH PREMIUM DESIGN V1 */
+.ips-dashboard-search{
+ margin:24px 0;
+ padding:19px;
+ border:1px solid #dce6ee;
+ border-radius:17px;
+ background:linear-gradient(145deg,#f4f8fb,#fff);
+ box-shadow:0 9px 24px rgba(16,43,70,.065);
+}
+.ips-dashboard-search h3{
+ margin:0 0 7px;
+ padding:12px 14px;
+ border-left:5px solid #328342;
+ border-radius:9px;
+ color:#173e5c;
+ background:linear-gradient(110deg,#eaf2f8,#fff);
+}
+.ips-dashboard-search p{
+ margin:9px 2px 14px;
+ color:#718398;
+ font-size:13px;
+ line-height:1.6;
+}
+.ips-search-form{
+ display:flex;
+ align-items:stretch;
+ gap:10px;
+ padding:10px;
+ border:1px solid #dce6ee;
+ border-radius:13px;
+ background:#fff;
+ box-shadow:inset 0 1px 3px rgba(16,43,70,.035);
+}
+.ips-search-form input{
+ flex:1;
+ min-width:0;
+ min-height:49px;
+ padding:12px 14px;
+ border:1px solid #d5e0e9;
+ border-radius:9px;
+ background:#f9fbfd;
+ font-size:14px;
+}
+.ips-search-form input:focus{
+ border-color:#28669b;
+ background:#fff;
+ box-shadow:0 0 0 4px rgba(40,102,155,.10);
+ outline:none;
+}
+.ips-search-form button{
+ flex:0 0 auto;
+ min-width:145px;
+ min-height:49px;
+ padding:10px 17px;
+ border:0;
+ border-radius:9px;
+ color:#fff;
+ font-weight:700;
+ letter-spacing:.4px;
+ background:linear-gradient(120deg,#173e5c,#28669b);
+ box-shadow:0 5px 13px rgba(23,62,92,.16);
+}
+.ips-search-form button:hover{
+ background:linear-gradient(120deg,#28669b,#173e5c);
+}
+@media(max-width:650px){
+ .ips-dashboard-search{
+  padding:12px;
+  border-radius:14px;
+ }
+ .ips-search-form{
+  flex-direction:column;
+  padding:9px;
+ }
+ .ips-search-form input,
+ .ips-search-form button{
+  width:100%;
+  min-height:48px;
+ }
+}
+/* END IPS DASHBOARD VEHICLE SEARCH PREMIUM DESIGN V1 */
+
+
+/* IPS VEHICLE RECORDS PREMIUM DESIGN V1 */
+.ips-vehicle-records{
+ margin:24px 0;
+ padding:18px;
+ border:1px solid #dce6ee;
+ border-radius:18px;
+ background:linear-gradient(145deg,#f4f8fb,#fff);
+ box-shadow:0 10px 26px rgba(16,43,70,.065);
+}
+.ips-vehicle-records h3{
+ margin:0 0 15px;
+ padding:13px 15px;
+ border-left:5px solid #328342;
+ border-radius:9px;
+ color:#173e5c;
+ background:linear-gradient(110deg,#eaf2f8,#fff);
+}
+.ips-vehicle-records-table{
+ overflow-x:auto;
+ border:1px solid #dce6ee;
+ border-radius:12px;
+ background:#fff;
+}
+.ips-vehicle-records-table table{
+ width:100%;
+ min-width:1120px;
+ border-collapse:separate;
+ border-spacing:0;
+}
+.ips-vehicle-records-table th{
+ padding:13px 12px;
+ color:#fff;
+ text-align:left;
+ white-space:nowrap;
+ background:linear-gradient(110deg,#102b46,#28669b);
+}
+.ips-vehicle-records-table td{
+ padding:13px 12px;
+ border-bottom:1px solid #e8eef3;
+ color:#29465d;
+ vertical-align:top;
+ line-height:1.65;
+}
+.ips-vehicle-records-table tr:last-child td{
+ border-bottom:0;
+}
+.ips-vehicle-records-table tbody tr:nth-child(even){
+ background:#f6f9fc;
+}
+.ips-vehicle-records-table tbody tr:hover{
+ background:#edf5fa;
+}
+.ips-status{
+ display:inline-block;
+ padding:5px 11px;
+ border-radius:20px;
+ font-size:12px;
+ font-weight:700;
+ white-space:nowrap;
+}
+.ips-status-delivered{
+ color:#246b37;
+ border:1px solid #c9e2d0;
+ background:#eaf6ed;
+}
+.ips-status-pending{
+ color:#986515;
+ border:1px solid #f0dfb9;
+ background:#fff6df;
+}
+.ips-deliver-action{
+ display:inline-block;
+ padding:9px 13px;
+ border-radius:8px;
+ color:#fff!important;
+ font-size:13px;
+ font-weight:700;
+ text-decoration:none!important;
+ white-space:nowrap;
+ background:linear-gradient(120deg,#246b37,#328342);
+ box-shadow:0 4px 10px rgba(50,131,66,.15);
+}
+.ips-deliver-action:hover{
+ background:linear-gradient(120deg,#328342,#246b37);
+}
+.ips-vehicle-records td b{
+ color:#173e5c;
+}
+@media(max-width:650px){
+ .ips-vehicle-records{
+  padding:11px;
+  border-radius:14px;
+ }
+ .ips-vehicle-records-table table{
+  min-width:1050px;
+ }
+}
+/* END IPS VEHICLE RECORDS PREMIUM DESIGN V1 */
+
 </style>
 
 </head>
@@ -466,7 +1341,21 @@ a[href="/scan"] button{background:var(--ips-green)}
 <div class="grid">
 <div>
 <label>Ticket Number</label>
+<label>Receiving Type</label>
+<select name="received_ticket_type" id="receivedTicketType" onchange="toggleReceiveTicket()">
+<option value="with_ticket">With Ticket</option>
+<option value="without_ticket">Without Ticket</option>
+</select>
+<label>Ticket Number</label>
 <input name="ticket_number" id="receiveTicket" value="{{scanned_ticket or next_ticket}}" required>
+<script>
+function toggleReceiveTicket(){
+    const type = document.getElementById("receivedTicketType").value;
+    const ticket = document.getElementById("receiveTicket");
+    ticket.required = (type === "with_ticket");
+    ticket.disabled = (type === "without_ticket");
+}
+</script>
 <p class="small">Scanned ticket number ya next suggested number.</p>
 </div>
 <div>
@@ -572,7 +1461,7 @@ a[href="/scan"] button{background:var(--ips-green)}
 </form>
 
 
-<div class="tablewrap">
+<div class="tablewrap ips-vehicle-records-table">
 <table>
 <tr><th>Staff</th><th>Username</th><th>Status</th><th>Action</th></tr>
 {% for s in all_staff %}
@@ -745,8 +1634,9 @@ a[href="/scan"] button{background:var(--ips-green)}
 {% endif %}
 
 {% if has_permission('view_reports') and has_permission('view_all_vehicles') %}
+<section class="ips-staff-report">
 <h3>Staff-wise Vehicle Report</h3>
-<div class="tablewrap">
+<div class="tablewrap ips-staff-report-table">
 <table>
 <tr>
 <th>Staff Name</th>
@@ -766,14 +1656,30 @@ a[href="/scan"] button{background:var(--ips-green)}
 {% endfor %}
 </table>
 </div>
+</section>
 {% endif %}
-<a href="/scan">Ticket Barcode / QR Scanner</a><br><a href="/reports">Daily & Monthly Reports</a><br><a href="/export_excel">Download Excel Report</a><br><a href="/export_pdf">Download PDF Report</a><hr>
+<section class="ips-quick-links">
+<h3>Quick Links &amp; Download Center</h3>
+<div class="ips-quick-grid">
+<a class="ips-quick-card" href="/guest_checkout"><span class="ips-quick-icon">👤</span><span><b>GUEST CHECK-OUT</b><small>Hotel guest checkout</small></span><span class="ips-quick-arrow">›</span></a>
+<a class="ips-quick-card" href="/guest_checkout_history"><span class="ips-quick-icon">📋</span><span><b>GUEST CHECK-OUT HISTORY</b><small>Previous checkout records</small></span><span class="ips-quick-arrow">›</span></a>
+<a class="ips-quick-card" href="/scan"><span class="ips-quick-icon">▦</span><span><b>BARCODE / QR SCANNER</b><small>Scan vehicle ticket</small></span><span class="ips-quick-arrow">›</span></a>
+<a class="ips-quick-card" href="/reports"><span class="ips-quick-icon">📊</span><span><b>DAILY &amp; MONTHLY REPORTS</b><small>View vehicle reports</small></span><span class="ips-quick-arrow">›</span></a>
+<a class="ips-quick-card ips-download-excel" href="/export_excel"><span class="ips-quick-icon">📗</span><span><b>DOWNLOAD EXCEL REPORT</b><small>Export spreadsheet</small></span><span class="ips-quick-arrow">↓</span></a>
+<a class="ips-quick-card ips-download-pdf" href="/export_pdf"><span class="ips-quick-icon">📕</span><span><b>DOWNLOAD PDF REPORT</b><small>Export PDF document</small></span><span class="ips-quick-arrow">↓</span></a>
+</div>
+</section>
+<hr>
+<section class="ips-dashboard-search">
 <h3>Vehicle Search</h3>
-<form method="GET" action="/">
-<input name="q" value="{{q}}" placeholder="Search Ticket, Plate Number, Plate Code or Emirate">
-<button>Search</button>
+<p>Find vehicles quickly using ticket number, plate number, plate code or emirate</p>
+<form method="GET" action="/" class="ips-search-form">
+<input name="q" value="{{q}}" placeholder="Enter Ticket, Plate Number, Plate Code or Emirate">
+<button type="submit">SEARCH VEHICLE</button>
 </form>
+</section>
 
+<section class="ips-vehicle-records">
 <h3>Vehicle Records</h3>
 <div class="tablewrap">
 <table>
@@ -783,19 +1689,29 @@ a[href="/scan"] button{background:var(--ips-green)}
 </tr>
 {% for v in vehicles %}
 <tr>
-<td>{{v['ticket_number']}}</td>
-<td>{{v['plate_number']}} {{v['plate_code']}}<br>{{v['emirate']}}<br>{{v['car_type']}} / {{v['color']}}<br>Guest: {{v['guest_name'] or '-'}}<br>Room: {{v['room_number'] or '-'}}<br>Parking: {{v['parking_location'] or '-'}}</td>
+<td>{{'WITHOUT TICKET' if v['received_ticket_type'] == 'without_ticket' else v['ticket_number']}}</td>
+<td>{{v['plate_number']}} {{v['plate_code']}}<br>{{v['emirate']}}<br>{{v['car_type']}} / {{v['color']}}<br>Guest: {{v['guest_name'] or '-'}}<br>Room: {{v['room_number'] or '-'}}<br>Parking: {{v['parking_location'] or '-'}}
+{% if v['delivery_reason'] and v['delivery_reason'] != 'normal_ticket' %}
+<br><b>Delivery Type:</b> {{'Missing / Forgot Ticket' if v['delivery_reason'] == 'missing_ticket' else 'Without Ticket'}}
+<br><b>Verification:</b> {{'Emirates ID' if v['delivery_identity_type'] == 'emirates_id' else 'Passport' if v['delivery_identity_type'] == 'passport' else 'Driving Licence' if v['delivery_identity_type'] == 'driving_licence' else 'Mobile Number' if v['delivery_identity_type'] == 'mobile' else '-'}}
+<br><b>Number:</b> {{'****' + v['delivery_identity_number'][-4:] if v['delivery_identity_number'] else '-'}}
+<br><b>Remarks:</b> {{v['delivery_remarks'] or '-'}}
+{% endif %}
+</td>
 <td>{{v['received_time'].replace('T', ' ')[:16] if v['received_time'] else '-'}}</td>
 <td>{{v['received_staff_name']}}<br>{{v['received_focal_id']}}</td>
 <td>{{v['delivery_time'].replace('T', ' ')[:16] if v['delivery_time'] else 'Pending'}}</td>
 <td>{{v['delivery_staff_name'] or '-'}}</td>
 <td>
-{% if v['delivery_time'] %}Delivered{% else %}Pending{% endif %}
+{% if v['delivery_time'] %}<span class="ips-status ips-status-delivered">Delivered</span>{% else %}<span class="ips-status ips-status-pending">Pending</span>{% endif %}
+{% if v['guest_checkout_id'] and not v['delivery_time'] %}
+<br><b style="color:#b45309">VEHICLE PENDING - GUEST CHECKED OUT</b>
+{% endif %}
 {% if session['role'] in ['admin', 'GM'] %}<br>Guest: {{v['guest_status']}}{% endif %}
 </td>
 <td>
 {% if not v['delivery_time'] %}
-<a href="/deliver/{{v['id']}}">Deliver</a>
+<a class="ips-deliver-action" href="/deliver/{{v['id']}}">Deliver Vehicle</a>
 {% else %}
 {{v['hours']}} hours
 {% endif %}
@@ -804,6 +1720,7 @@ a[href="/scan"] button{background:var(--ips-green)}
 {% endfor %}
 </table>
 </div>
+</section>
 
 {% endif %}
 </div>
@@ -985,6 +1902,96 @@ a{color:var(--ips-blue);font-weight:bold}
  .grid{grid-template-columns:1fr}
  h3{font-size:16px}
 }
+
+/* IPS DELIVERY PREMIUM DESIGN V1 */
+body{
+ background:
+ radial-gradient(circle at 8% 0%,rgba(40,102,155,.10),transparent 32%),
+ linear-gradient(145deg,#eaf0f5,#f7f9fc 58%,#edf3f7);
+ line-height:1.5;
+}
+.box{
+ max-width:760px;
+ border:1px solid #dce6ee;
+ border-radius:20px;
+ box-shadow:0 16px 42px rgba(16,43,70,.10),0 3px 9px rgba(16,43,70,.04);
+}
+.brand-header{
+ background:linear-gradient(120deg,#102b46,#173e5c 58%,#28669b);
+ box-shadow:0 8px 20px rgba(16,43,70,.16);
+}
+.brand-title{font-size:24px;letter-spacing:.4px}
+h3{
+ margin-top:28px;
+ padding:12px 14px;
+ border:1px solid #e1eaf1;
+ border-left:5px solid var(--ips-green);
+ border-radius:9px;
+ background:linear-gradient(100deg,#f0f6fa,#fff);
+}
+.detail{
+ background:linear-gradient(145deg,#f7fafc,#fff);
+ border:1px solid #dce6ee;
+ border-radius:12px;
+ padding:14px;
+ box-shadow:0 4px 12px rgba(16,43,70,.045);
+}
+label{display:block;margin-top:13px;letter-spacing:.1px}
+input,select{
+ min-height:45px;
+ border:1px solid #d5e0e9;
+ border-radius:10px;
+ background:#fbfdff;
+ transition:border-color .18s,box-shadow .18s;
+}
+input:focus,select:focus{
+ outline:none;
+ border-color:#28669b;
+ box-shadow:0 0 0 4px rgba(40,102,155,.12);
+}
+button{
+ min-height:46px;
+ border-radius:10px;
+ background:linear-gradient(120deg,#173e5c,#28669b);
+ box-shadow:0 5px 13px rgba(23,62,92,.15);
+ transition:transform .18s,box-shadow .18s;
+}
+button:hover{
+ background:linear-gradient(120deg,#28669b,#328342);
+ transform:translateY(-1px);
+ box-shadow:0 8px 17px rgba(23,62,92,.18);
+}
+#deliveryIdentityBox{
+ background:linear-gradient(145deg,#fff8e9,#fff)!important;
+ border:1px solid #ecd49e!important;
+ border-radius:13px!important;
+ padding:15px!important;
+ box-shadow:0 5px 15px rgba(150,105,30,.07);
+}
+#deliveryReader{
+ border:1px dashed #b9cbd8;
+ background:#f7fafc;
+ padding:8px;
+ min-height:20px;
+}
+#deliveryScanStatus{
+ display:block;
+ padding:9px 11px;
+ background:#edf7f0;
+ border-radius:8px;
+}
+hr{border-top:1px solid #e1e9ef}
+@media(max-width:520px){
+ body{padding:7px}
+ .box{padding:13px;margin:7px auto;border-radius:14px}
+ .brand-header{border-radius:13px 13px 0 0}
+ .brand-title{font-size:18px}
+ .detail{padding:12px}
+ h3{font-size:16px}
+ button{min-height:46px}
+}
+/* END IPS DELIVERY PREMIUM DESIGN V1 */
+
 </style>
 </head>
 <body>
@@ -1058,7 +2065,7 @@ async function startDeliveryScanner(){
 </script>
 <h3>Vehicle Details</h3>
 <div class="grid">
-<div class="detail"><b>Ticket Number</b><br>{{v['ticket_number']}}</div>
+<div class="detail"><b>Ticket Number</b><br>{{'WITHOUT TICKET' if v['received_ticket_type'] == 'without_ticket' else v['ticket_number']}}</div>
 <div class="detail"><b>Plate Number</b><br>{{v['plate_number']}}</div>
 <div class="detail"><b>Plate Code</b><br>{{v['plate_code'] or '-'}}</div>
 <div class="detail"><b>Emirate / Country</b><br>{{v['emirate']}}</div>
@@ -1072,6 +2079,42 @@ async function startDeliveryScanner(){
 <hr>
 <h3>Delivery Details</h3>
 <form method="POST">
+<label>Ticket Status</label>
+<select name="delivery_reason" id="deliveryReason" onchange="changeDeliveryReason()" required>
+<option value="normal_ticket">Normal Ticket</option>
+<option value="missing_ticket">Missing / Forgot Ticket</option>
+<option value="without_ticket">Delivery Without Ticket</option>
+</select>
+<div id="deliveryIdentityBox" style="display:none;background:#fff8e8;border:1px solid #f0d59a;padding:12px;border-radius:10px;margin:10px 0">
+<h3 style="margin-top:5px">Identity Verification</h3>
+<label>Identity Type</label>
+<select name="delivery_identity_type" id="deliveryIdentityType" onchange="changeIdentityType()">
+<option value="">Select Identity Type</option>
+<option value="emirates_id">Emirates ID</option>
+<option value="passport">Passport</option>
+<option value="driving_licence">Driving Licence</option>
+<option value="mobile">Mobile Number</option>
+</select>
+<div id="deliveryCountryBox" style="display:none">
+<label>Mobile Country Code</label>
+<select name="delivery_country_code" id="deliveryCountryCode">
+<option value="+971" selected>UAE (+971)</option>
+<option value="+92">Pakistan (+92)</option>
+<option value="+966">Saudi Arabia (+966)</option>
+<option value="+91">India (+91)</option>
+<option value="+968">Oman (+968)</option>
+<option value="+973">Bahrain (+973)</option>
+<option value="+974">Qatar (+974)</option>
+<option value="+965">Kuwait (+965)</option>
+<option value="+44">United Kingdom (+44)</option>
+<option value="+1">USA / Canada (+1)</option>
+</select>
+</div>
+<label id="deliveryIdentityLabel">Identity Number</label>
+<input type="text" name="delivery_identity_number" id="deliveryIdentityNumber" placeholder="Enter ID / Passport / Licence Number">
+<label>Remarks</label>
+<input type="text" name="delivery_remarks" id="deliveryRemarks" placeholder="Reason or additional details">
+</div>
 <label>Delivery Date & Time</label>
 <input type="date" name="delivery_date" lang="en-GB" value="{{now[:10]}}" required>
 <div>Hour
@@ -1108,6 +2151,95 @@ async function startDeliveryScanner(){
 </div>
 
 <script>
+function playDeliveryErrorBeep(){
+ try{
+  const AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC)return;
+  const ctx=new AC();
+  [260,190,260].forEach((frequency,index)=>{
+   const osc=ctx.createOscillator();
+   const gain=ctx.createGain();
+   const t=ctx.currentTime+index*0.19;
+   osc.type="square";
+   osc.frequency.setValueAtTime(frequency,t);
+   gain.gain.setValueAtTime(0.0001,t);
+   gain.gain.exponentialRampToValueAtTime(0.12,t+0.02);
+   gain.gain.exponentialRampToValueAtTime(0.0001,t+0.14);
+   osc.connect(gain);
+   gain.connect(ctx.destination);
+   osc.start(t);
+   osc.stop(t+0.15);
+  });
+ }catch(e){}
+}
+function validateDeliveryForm(event){
+ const reason=document.getElementById("deliveryReason").value;
+ const identityType=document.getElementById("deliveryIdentityType").value;
+ const identityNumber=document.getElementById("deliveryIdentityNumber").value.trim();
+ const receiver=document.getElementById("receiverType").value;
+ const staff=document.getElementById("deliveryStaff").value;
+ const guest=document.getElementById("guestReceiver").value.trim();
+ let message="";
+ let focus=null;
+
+ if(reason!=="normal_ticket" && !identityType){
+  message="Missing details: Identity Type select karein.";
+  focus=document.getElementById("deliveryIdentityType");
+ }else if(reason!=="normal_ticket" && !identityNumber){
+  message="Missing details: Emirates ID, Passport, Licence ya Mobile Number enter karein.";
+  focus=document.getElementById("deliveryIdentityNumber");
+ }else if(!receiver){
+  message="Please select who is receiving the vehicle.";
+  focus=document.getElementById("receiverType");
+ }else if(receiver==="staff" && !staff){
+  message="Please select the receiving staff member.";
+  focus=document.getElementById("deliveryStaff");
+ }else if(receiver==="guest" && !guest){
+  message="Please enter the guest's full name.";
+  focus=document.getElementById("guestReceiver");
+ }
+
+ if(message){
+  event.preventDefault();
+  playDeliveryErrorBeep();
+  alert(message);
+  if(focus)focus.focus();
+  return false;
+ }
+ return true;
+}
+function changeDeliveryReason(){
+ const reason=document.getElementById("deliveryReason").value;
+ const box=document.getElementById("deliveryIdentityBox");
+ const type=document.getElementById("deliveryIdentityType");
+ const number=document.getElementById("deliveryIdentityNumber");
+ const required=reason!=="normal_ticket";
+ box.style.display=required?"block":"none";
+ type.required=required;
+ number.required=required;
+ if(!required){
+  type.value="";
+  number.value="";
+  document.getElementById("deliveryRemarks").value="";
+ }
+ changeIdentityType();
+}
+function changeIdentityType(){
+ const type=document.getElementById("deliveryIdentityType").value;
+ const label=document.getElementById("deliveryIdentityLabel");
+ const number=document.getElementById("deliveryIdentityNumber");
+ const countryBox=document.getElementById("deliveryCountryBox");
+ countryBox.style.display=type==="mobile"?"block":"none";
+ const labels={
+  mobile:["Mobile Number (local number)","Enter number without country code"],
+  emirates_id:["Emirates ID Number","Enter Emirates ID Number"],
+  passport:["Passport Number","Enter Passport Number"],
+  driving_licence:["Driving Licence Number","Enter Driving Licence Number"]
+ };
+ const item=labels[type]||["Identity Number","Enter ID / Passport / Licence Number"];
+ label.innerText=item[0];
+ number.placeholder=item[1];
+}
 function changeReceiver(){
  const type=document.getElementById("receiverType").value;
  const staff=document.getElementById("staffBox");
@@ -1943,87 +3075,133 @@ def ticket_setting():
 def receive():
     if not session.get("user"):
         return redirect("/")
-
     if not has_permission("operate"):
         return "Access denied. You do not have vehicle receiving permission.", 403
 
     con = database()
-    received_by = request.form.get("received_staff_id", "")
+    try:
+        received_by = request.form.get("received_staff_id", "")
 
-    if session.get("role") == "staff":
-        current_staff_id = get_current_staff_id(con)
-        if current_staff_id is None:
-            con.close()
-            return "Staff account is not linked to an active staff record.", 403
-        received_by = str(current_staff_id)
+        if session.get("role") == "staff":
+            current_staff_id = get_current_staff_id(con)
+            if current_staff_id is None:
+                return "Staff account is not linked to an active staff record.", 403
+            received_by = str(current_staff_id)
 
-    if received_by == "self":
-        staff = None
-    else:
-        staff = con.execute(
-            "SELECT * FROM staff WHERE id=? AND active=1",
-            (received_by,)
+        if received_by == "self":
+            staff = None
+        else:
+            staff = con.execute(
+                "SELECT * FROM staff WHERE id=? AND active=1",
+                (received_by,)
+            ).fetchone()
+
+        if not staff and received_by != "self":
+            return "Please select an active staff member. <a href='/'>Back</a>"
+
+        ticket_type = request.form.get("received_ticket_type", "with_ticket")
+        if ticket_type not in ("with_ticket", "without_ticket"):
+            return "Invalid receiving type. <a href='/'>Back</a>"
+
+        ticket = request.form.get("ticket_number", "").strip()
+        suggested = get_next_ticket(con)
+
+        if ticket_type == "with_ticket":
+            if not ticket:
+                return "Ticket number required. <a href='/'>Back</a>"
+
+            exists = con.execute(
+                "SELECT id FROM vehicles WHERE ticket_number=?",
+                (ticket,)
+            ).fetchone()
+            if exists:
+                return "This ticket number already exists. <a href='/'>Back</a>"
+        else:
+            ticket = "WT-" + datetime.now().strftime("%Y%m%d%H%M%S%f")
+            while con.execute(
+                "SELECT id FROM vehicles WHERE ticket_number=?",
+                (ticket,)
+            ).fetchone():
+                ticket = "WT-" + datetime.now().strftime("%Y%m%d%H%M%S%f")
+
+        received_time = datetime.now().strftime("%Y-%m-%dT%H:%M")
+        staff_name = staff["name"] if staff else "Self-Parked by Guest"
+        received_by_type = "staff" if staff else "self"
+
+        con.execute("""
+            INSERT INTO vehicles (
+                ticket_number, plate_number, plate_code, emirate,
+                plate_category, car_type, color, shift, guest_type,
+                received_time, received_staff_id, received_staff_name,
+                received_focal_id, remarks, guest_name, room_number,
+                parking_location, received_ticket_type, received_by_type
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """, (
+            ticket,
+            request.form.get("plate_number", "").strip(),
+            request.form.get("plate_code", "").strip(),
+            request.form.get("emirate", ""),
+            request.form.get("plate_category", ""),
+            request.form.get("car_type", "").strip(),
+            request.form.get("color", ""),
+            request.form.get("shift", "Morning"),
+            request.form.get("guest_type", ""),
+            received_time,
+            staff["id"] if staff else None,
+            staff_name,
+            staff["focal_id"] if staff else None,
+            request.form.get("remarks", "").strip(),
+            request.form.get("guest_name", "").strip(),
+            request.form.get("room_number", "").strip(),
+            request.form.get("parking_location", "").strip(),
+            ticket_type,
+            received_by_type
+        ))
+
+        if ticket_type == "with_ticket" and ticket == suggested and ticket.isdigit():
+            con.execute(
+                "UPDATE settings SET value=? WHERE name='next_ticket'",
+                (str(int(ticket) + 1),)
+            )
+
+        vehicle = con.execute(
+            "SELECT id FROM vehicles WHERE ticket_number=?",
+            (ticket,)
         ).fetchone()
 
-    if not staff and received_by != "self":
+        if vehicle:
+            event_type = (
+                "received_without_ticket"
+                if ticket_type == "without_ticket"
+                else "received_with_ticket"
+            )
+            con.execute("""
+                INSERT INTO vehicle_events (
+                    vehicle_id, event_type, event_time, staff_name,
+                    details, created_by
+                )
+                VALUES (
+                    ?, ?, ?, ?,
+                    jsonb_build_object('ticket_type', ?, 'plate_number', ?),
+                    ?
+                )
+            """, (
+                vehicle["id"],
+                event_type,
+                received_time,
+                staff_name,
+                ticket_type,
+                request.form.get("plate_number", "").strip(),
+                session.get("user", "")
+            ))
+
+        con.commit()
+        return redirect("/")
+    except Exception:
+        con.rollback()
+        raise
+    finally:
         con.close()
-        return "Please select an active staff member. <a href='/'>Back</a>"
-
-    ticket = request.form.get("ticket_number", "").strip()
-    if not ticket:
-        con.close()
-        return "Ticket number required. <a href='/'>Back</a>"
-
-    exists = con.execute(
-        "SELECT id FROM vehicles WHERE ticket_number=?",
-        (ticket,)
-    ).fetchone()
-    if exists:
-        con.close()
-        return "This ticket number already exists. <a href='/'>Back</a>"
-
-    suggested = get_next_ticket(con)
-    received_time = datetime.now().strftime("%Y-%m-%dT%H:%M")
-
-    con.execute("""
-        INSERT INTO vehicles (
-            ticket_number, plate_number, plate_code, emirate,
-            plate_category, car_type, color, shift, guest_type,
-            received_time, received_staff_id, received_staff_name,
-            received_focal_id, remarks, guest_name, room_number,
-            parking_location
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-    """, (
-        ticket,
-        request.form.get("plate_number", "").strip(),
-        request.form.get("plate_code", "").strip(),
-        request.form.get("emirate", ""),
-        request.form.get("plate_category", ""),
-        request.form.get("car_type", "").strip(),
-        request.form.get("color", ""),
-        request.form.get("shift", "Morning"),
-        request.form.get("guest_type", ""),
-        received_time,
-        staff["id"] if staff else None,
-        staff["name"] if staff else "Self-Parked by Guest",
-        staff["focal_id"] if staff else None,
-        request.form.get("remarks", "").strip(),
-        request.form.get("guest_name", "").strip(),
-        request.form.get("room_number", "").strip(),
-        request.form.get("parking_location", "").strip()
-    ))
-
-    # Only advance the automatic sequence when its suggested number was used.
-    # Scanning an unrelated ticket will not change the sequence.
-    if ticket == suggested and ticket.isdigit():
-        con.execute(
-            "UPDATE settings SET value=? WHERE name='next_ticket'",
-            (str(int(ticket) + 1),)
-        )
-
-    con.commit()
-    con.close()
-    return redirect("/")
 
 
 @app.route("/deliver/<int:vehicle_id>", methods=["GET", "POST"])
@@ -2059,6 +3237,46 @@ def deliver(vehicle_id):
 
     if request.method == "POST":
         receiver_type = request.form.get("receiver_type", "")
+        delivery_reason = request.form.get("delivery_reason", "")
+        identity_type = request.form.get("delivery_identity_type", "")
+        identity_number = request.form.get("delivery_identity_number", "").strip()
+        delivery_mobile = ""
+        country_code = request.form.get("delivery_country_code", "+971").strip()
+        delivery_remarks = request.form.get("delivery_remarks", "").strip()
+
+        if delivery_reason not in ("normal_ticket", "missing_ticket", "without_ticket"):
+            con.close()
+            return "Please select a valid ticket status. <a href='/'>Back</a>"
+
+        if delivery_reason != "normal_ticket":
+            if identity_type not in ("emirates_id", "passport", "driving_licence", "mobile"):
+                con.close()
+                return "Please select an identity type. <a href='/'>Back</a>"
+            if not identity_number:
+                con.close()
+                return "Identity number or mobile number is required. <a href='/'>Back</a>"
+            if identity_type == "mobile":
+                allowed_codes = ("+971", "+92", "+966", "+91", "+968", "+973", "+974", "+965", "+44", "+1")
+                if country_code not in allowed_codes:
+                    con.close()
+                    return "Please select a valid mobile country code. <a href='/'>Back</a>"
+                digits = "".join(ch for ch in identity_number if ch.isdigit())
+                if identity_number.startswith("+"):
+                    delivery_mobile = "+" + digits
+                elif digits.startswith("00"):
+                    delivery_mobile = "+" + digits[2:]
+                else:
+                    code_digits = country_code[1:]
+                    if digits.startswith(code_digits):
+                        delivery_mobile = "+" + digits
+                    else:
+                        if digits.startswith("0"):
+                            digits = digits[1:]
+                        delivery_mobile = country_code + digits
+                if len(delivery_mobile) < 8 or len(delivery_mobile) > 16:
+                    con.close()
+                    return "Please enter a valid mobile number. <a href='/'>Back</a>"
+                identity_number = delivery_mobile
 
         selected = None
         receiver_name = ""
@@ -2071,11 +3289,9 @@ def deliver(vehicle_id):
                 "SELECT * FROM staff WHERE id=? AND active=1",
                 (staff_id,)
             ).fetchone()
-
             if not selected:
                 con.close()
                 return "Please select an active staff member. <a href='/'>Back</a>"
-
             receiver_name = selected["name"]
             focal_id = selected["focal_id"]
 
@@ -2092,13 +3308,18 @@ def deliver(vehicle_id):
             con.close()
             return "Please select Staff, Guest or Self. <a href='/'>Back</a>"
 
-        con.execute("""
+        cur = con.execute("""
             UPDATE vehicles SET
                 delivery_time=?,
                 delivery_staff_id=?,
                 delivery_staff_name=?,
                 delivery_focal_id=?,
-                delivery_receiver_type=?
+                delivery_receiver_type=?,
+                delivery_reason=?,
+                delivery_identity_type=?,
+                delivery_identity_number=?,
+                delivery_mobile=?,
+                delivery_remarks=?
             WHERE id=? AND delivery_time IS NULL
         """, (
             request.form["delivery_date"] + "T" +
@@ -2108,13 +3329,67 @@ def deliver(vehicle_id):
             receiver_name,
             focal_id,
             receiver_type,
+            delivery_reason,
+            identity_type if delivery_reason != "normal_ticket" else None,
+            identity_number if delivery_reason != "normal_ticket" else None,
+            delivery_mobile,
+            delivery_remarks,
             vehicle_id
+        ))
+
+        if cur.rowcount != 1:
+            con.rollback()
+            con.close()
+            return "Delivery could not be completed. Please refresh and check the vehicle status. <a href='/'>Back</a>", 409
+
+        delivery_time = (
+            request.form["delivery_date"] + "T" +
+            request.form["delivery_hour"] + ":" +
+            request.form["delivery_minute"]
+        )
+
+        event_type = (
+            "delivered_with_ticket"
+            if delivery_reason == "normal_ticket"
+            else "delivered_without_ticket"
+        )
+
+        con.execute("""
+            INSERT INTO vehicle_events (
+                vehicle_id, event_type, event_time, staff_name,
+                details, created_by
+            )
+            VALUES (
+                ?, ?, ?, ?,
+                jsonb_build_object(
+                    'ticket_status', ?,
+                    'identity_type', ?,
+                    'identity_number', ?,
+                    'mobile', ?,
+                    'receiver_type', ?,
+                    'receiver_name', ?,
+                    'remarks', ?
+                ),
+                ?
+            )
+        """, (
+            vehicle_id,
+            event_type,
+            delivery_time,
+            receiver_name,
+            delivery_reason,
+            identity_type if delivery_reason != "normal_ticket" else None,
+            identity_number if delivery_reason != "normal_ticket" else None,
+            delivery_mobile,
+            receiver_type,
+            receiver_name,
+            delivery_remarks,
+            session.get("user", "")
         ))
 
         con.commit()
         con.close()
         return redirect("/")
-
     con.close()
     return render_template_string(
         DELIVERY_PAGE,
@@ -2123,6 +3398,507 @@ def deliver(vehicle_id):
         now=datetime.now().strftime("%Y-%m-%dT%H:%M")
     )
 
+
+
+
+@app.route("/guest_checkout", methods=["GET", "POST"])
+def guest_checkout():
+    if not session.get("user"):
+        return redirect("/")
+
+    con = database()
+
+    if request.method == "POST":
+        guest_name = request.form.get("guest_name", "").strip()
+        room = request.form.get("room_number", "").strip()
+        remarks = request.form.get("remarks", "").strip()
+
+        if not guest_name and not room:
+            con.close()
+            return "Guest Name or Room Number required. <a href='/guest_checkout'>Back</a>", 400
+
+        match_name = bool(guest_name)
+        if not guest_name:
+            guest_name = "Guest in Room " + room
+
+        date = request.form.get("checkout_date", "").strip()
+        time_value = request.form.get("checkout_time", "").strip()
+        hour, minute = time_value.split(":", 1) if ":" in time_value else ("", "")
+
+        if not date or not hour or not minute:
+            con.close()
+            return "Check-Out date and time required. <a href='/guest_checkout'>Back</a>", 400
+
+        staff_name = session.get("user", "Unknown")
+        if session.get("role") == "staff":
+            staff_id = get_current_staff_id(con)
+            if staff_id is None:
+                con.close()
+                return "Staff account is not linked to an active staff record.", 403
+            staff = con.execute(
+                "SELECT name FROM staff WHERE id=?", (staff_id,)
+            ).fetchone()
+            staff_name = staff["name"] if staff else staff_name
+
+        checkout_time = date + "T" + hour + ":" + minute
+
+        saved = con.execute("""
+            INSERT INTO hotel_guest_checkouts
+            (guest_name, room_number, checkout_time,
+             checkout_staff_name, checkout_by, remarks)
+            VALUES (?, ?, ?, ?, ?, ?)
+            RETURNING id
+        """, (
+            guest_name, room or None, checkout_time,
+            staff_name, session.get("user"), remarks or None
+        )).fetchone()
+
+        checkout_id = saved["id"]
+
+        sql = """
+            UPDATE vehicles SET guest_checkout_id=?
+            WHERE guest_checkout_id IS NULL
+            AND (delivery_time IS NULL OR delivery_time='')
+        """
+        params = [checkout_id]
+
+        if room:
+            sql += " AND room_number=?"
+            params.append(room)
+        if match_name:
+            sql += " AND guest_name=?"
+            params.append(guest_name)
+
+        con.execute(sql, tuple(params))
+        con.commit()
+        con.close()
+        return redirect("/guest_checkout?done=1")
+
+    q = request.args.get("q", "").strip()
+    by = request.args.get("by", "name")
+    results = []
+
+    if q:
+        if by == "room":
+            field = "room_number"
+        else:
+            by = "name"
+            field = "guest_name"
+
+        results = con.execute("""
+            SELECT COALESCE(guest_name,'') AS guest_name,
+                   COALESCE(room_number,'') AS room_number,
+                   COUNT(*) AS vehicle_count,
+                   SUM(CASE WHEN delivery_time IS NULL OR delivery_time=''
+                       THEN 1 ELSE 0 END) AS pending_count
+            FROM vehicles
+            WHERE COALESCE(""" + field + """,'') ILIKE ?
+            GROUP BY COALESCE(guest_name,''), COALESCE(room_number,'')
+            ORDER BY MAX(id) DESC
+            LIMIT 50
+        """, ("%" + q + "%",)).fetchall()
+
+    con.close()
+
+    page = """
+    <!DOCTYPE html>
+    <html><head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Hotel Guest Check-Out</title>
+    <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#eef2f7;font-family:Arial;color:#17243a}
+    header{background:linear-gradient(135deg,#102b46,#28669b);color:white;text-align:center;padding:22px;border-bottom:4px solid #328342}
+    .wrap{max-width:700px;margin:20px auto;padding:0 12px}
+    .panel{background:white;padding:18px;border-radius:13px;margin-bottom:15px;box-shadow:0 3px 15px #0001}
+    input,select,textarea{width:100%;padding:13px;margin:7px 0;border:1px solid #cbd5e1;border-radius:8px;font-size:15px}
+    textarea{min-height:65px}
+    button{width:100%;padding:14px;background:#28669b;color:white;border:0;border-radius:8px;font-weight:bold;margin-top:8px}
+    .item{border:1px solid #dce5ef;padding:13px;border-radius:9px;margin-top:12px;line-height:1.8}
+    .pending{color:#8a5a00;font-weight:bold}
+    .success{background:#e7f7ec;color:#176534;padding:12px;border-radius:8px;margin-bottom:12px}
+    a{display:block;text-align:center;padding:13px;color:#24527d;text-decoration:none}
+
+/* IPS GUEST CHECKOUT PREMIUM DESIGN V1 */
+body{
+ margin:0;
+ padding:0;
+ color:#263748;
+ font-family:Arial,sans-serif;
+ background:
+ radial-gradient(circle at 8% 0%,rgba(40,102,155,.10),transparent 32%),
+ linear-gradient(145deg,#eaf0f5,#f7f9fc 58%,#edf3f7);
+ line-height:1.5;
+}
+header{
+ background:linear-gradient(120deg,#102b46,#173e5c 58%,#28669b);
+ color:white;
+ text-align:center;
+ padding:25px 14px;
+ border-bottom:4px solid #328342;
+ box-shadow:0 8px 20px rgba(16,43,70,.16);
+}
+header h2{margin:0 0 7px;font-size:23px;letter-spacing:.5px}
+header div{font-size:13px;opacity:.9}
+.wrap{max-width:780px;margin:22px auto;padding:0 13px}
+.panel{
+ background:linear-gradient(145deg,#fff,#fbfdff);
+ padding:20px;
+ border:1px solid #dce6ee;
+ border-radius:17px;
+ margin-bottom:16px;
+ box-shadow:0 10px 28px rgba(16,43,70,.075),0 2px 7px rgba(16,43,70,.035);
+}
+.panel h3{
+ margin:0 0 15px;
+ padding:11px 13px;
+ color:#173e5c;
+ border:1px solid #e1eaf1;
+ border-left:5px solid #328342;
+ border-radius:9px;
+ background:linear-gradient(100deg,#f0f6fa,#fff);
+}
+.panel p{color:#64788a;font-size:13px}
+input,select,textarea{
+ width:100%;
+ min-height:45px;
+ padding:12px;
+ margin:7px 0;
+ border:1px solid #d5e0e9;
+ border-radius:10px;
+ font-size:15px;
+ color:#263748;
+ background:#fbfdff;
+ transition:border-color .18s,box-shadow .18s;
+}
+textarea{min-height:85px;resize:vertical}
+input:focus,select:focus,textarea:focus{
+ outline:none;
+ border-color:#28669b;
+ background:#fff;
+ box-shadow:0 0 0 4px rgba(40,102,155,.12);
+}
+button{
+ width:100%;
+ min-height:46px;
+ padding:12px 15px;
+ margin-top:9px;
+ background:linear-gradient(120deg,#173e5c,#28669b);
+ color:white;
+ border:0;
+ border-radius:10px;
+ font-weight:bold;
+ letter-spacing:.2px;
+ box-shadow:0 5px 13px rgba(23,62,92,.15);
+ cursor:pointer;
+ transition:transform .18s,box-shadow .18s;
+}
+button:hover{
+ background:linear-gradient(120deg,#28669b,#328342);
+ transform:translateY(-1px);
+ box-shadow:0 8px 17px rgba(23,62,92,.18);
+}
+.item{
+ border:1px solid #dce6ee;
+ padding:15px;
+ border-radius:13px;
+ margin-top:13px;
+ line-height:1.8;
+ background:linear-gradient(145deg,#f7fafc,#fff);
+ box-shadow:0 4px 12px rgba(16,43,70,.045);
+ overflow-wrap:anywhere;
+}
+.pending{
+ display:inline-block;
+ color:#895900;
+ font-weight:bold;
+ background:#fff5df;
+ border:1px solid #f0dfb8;
+ border-radius:7px;
+ padding:5px 9px;
+ margin:5px 0 9px;
+}
+.success{
+ background:linear-gradient(120deg,#e8f7ed,#f5fcf7);
+ color:#176534;
+ padding:14px;
+ border:1px solid #c9e8d2;
+ border-left:5px solid #328342;
+ border-radius:11px;
+ margin-bottom:15px;
+ box-shadow:0 4px 12px rgba(30,110,60,.06);
+}
+a{
+ display:block;
+ text-align:center;
+ padding:13px;
+ margin:7px 0;
+ color:#24527d;
+ text-decoration:none;
+ font-weight:bold;
+ background:linear-gradient(145deg,#fff,#edf4f8);
+ border:1px solid #d8e5ee;
+ border-radius:10px;
+ box-shadow:0 3px 9px rgba(16,43,70,.05);
+}
+a:hover{background:#e7f1f7}
+@media(max-width:520px){
+ header{padding:20px 12px}
+ header h2{font-size:19px}
+ .wrap{margin:12px auto;padding:0 9px}
+ .panel{padding:14px;border-radius:14px}
+ .panel h3{font-size:16px}
+ .item{padding:12px}
+ input,select,textarea,button{font-size:15px}
+}
+/* END IPS GUEST CHECKOUT PREMIUM DESIGN V1 */
+
+    </style></head><body>
+    <header><h2>HOTEL GUEST CHECK-OUT</h2>
+    <div>Separate from IPS Vehicle Delivery</div></header>
+    <div class="wrap">
+
+    {% if request.args.get('done') %}
+    <div class="success"><b>Guest Check-Out saved successfully.</b>
+    Parked vehicles remain pending until separately delivered.</div>
+    {% endif %}
+
+    <div class="panel">
+    <h3>Find Guest</h3>
+    <form method="GET">
+    <select name="by">
+    <option value="name" {{'selected' if by=='name' else ''}}>Guest Name</option>
+    <option value="room" {{'selected' if by=='room' else ''}}>Room Number</option>
+    </select>
+    <input name="q" value="{{q}}" placeholder="Enter Guest Name or Room Number" required>
+    <button>SEARCH GUEST</button>
+    </form></div>
+
+    {% if q %}
+    <div class="panel"><h3>Search Results</h3>
+    {% for g in results %}
+    <div class="item">
+    <b>Guest:</b> {{g['guest_name'] or 'Not provided'}}<br>
+    <b>Room:</b> {{g['room_number'] or '-'}}<br>
+    <b>Vehicle Records:</b> {{g['vehicle_count']}}<br>
+    <span class="pending">Parked Vehicles: {{g['pending_count'] or 0}}</span>
+    <form method="POST">
+    <input type="hidden" name="guest_name" value="{{g['guest_name']}}">
+    <input type="hidden" name="room_number" value="{{g['room_number']}}">
+    <input type="date" name="checkout_date" value="{{now.strftime('%Y-%m-%d')}}" required>
+    <input type="time" name="checkout_time" value="{{now.strftime('%H:%M')}}" required>
+    <textarea name="remarks" placeholder="Remarks (optional)"></textarea>
+    <button type="submit">CONFIRM GUEST CHECK-OUT</button>
+    </form></div>
+    {% else %}
+    <p>No matching vehicle guest found. Use Manual Guest Check-Out below.</p>
+    {% endfor %}
+    </div>{% endif %}
+
+    <div class="panel">
+    <h3>Manual Guest Check-Out</h3>
+    <p>For hotel guests without a vehicle record</p>
+    <form method="POST">
+    <input name="guest_name" placeholder="Guest Name" required>
+    <input name="room_number" placeholder="Room Number (optional)">
+    <input type="date" name="checkout_date" value="{{now.strftime('%Y-%m-%d')}}" required>
+    <input type="time" name="checkout_time" value="{{now.strftime('%H:%M')}}" required>
+    <textarea name="remarks" placeholder="Remarks (optional)"></textarea>
+    <button>SAVE GUEST CHECK-OUT</button>
+    </form></div>
+    <a href="/guest_checkout_history"><b>GUEST CHECK-OUT HISTORY</b></a>
+    <a href="/">← Back to IPS Dashboard</a>
+    </div></body></html>
+    """
+
+    return render_template_string(
+        page, q=q, by=by, results=results, now=datetime.now()
+    )
+
+
+
+
+@app.route("/guest_checkout_history")
+def guest_checkout_history():
+    if not session.get("user"):
+        return redirect("/")
+
+    con = database()
+
+    sql = """
+        SELECT h.id, h.guest_name, h.room_number,
+               h.checkout_time, h.checkout_staff_name,
+               h.checkout_by, h.remarks,
+               COUNT(v.id) AS vehicle_count,
+               COALESCE(SUM(
+                   CASE WHEN v.id IS NOT NULL
+                     AND (v.delivery_time IS NULL OR v.delivery_time='')
+                   THEN 1 ELSE 0 END
+               ), 0) AS pending_count
+        FROM hotel_guest_checkouts h
+        LEFT JOIN vehicles v ON v.guest_checkout_id = h.id
+    """
+    params = ()
+
+    if session.get("role") == "staff":
+        sql += " WHERE h.checkout_by = ?"
+        params = (session.get("user"),)
+
+    sql += """
+        GROUP BY h.id
+        ORDER BY h.id DESC
+        LIMIT 500
+    """
+
+    records = con.execute(sql, params).fetchall()
+    con.close()
+
+    page = """
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Guest Check-Out History</title>
+    <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#eef2f7;font-family:Arial;color:#17243a}
+    header{background:linear-gradient(135deg,#102b46,#28669b);color:white;text-align:center;padding:20px}
+    .wrap{max-width:850px;margin:18px auto;padding:0 12px}
+    .panel{background:white;padding:15px;border-radius:12px;margin-bottom:14px;box-shadow:0 3px 15px #0001}
+    .item{border:1px solid #dce5ef;padding:13px;border-radius:9px;margin:12px 0;line-height:1.8}
+    .pending{color:#9a6200;font-weight:bold}
+    .clear{color:#176534;font-weight:bold}
+    a{display:block;text-align:center;padding:12px;color:#24527d;text-decoration:none}
+
+    /* IPS GUEST HISTORY PREMIUM DESIGN V1 */
+    body{
+      margin:0;
+      padding:0;
+      color:#263748;
+      font-family:Arial,sans-serif;
+      background:
+        radial-gradient(circle at 8% 0%,rgba(40,102,155,.10),transparent 32%),
+        linear-gradient(145deg,#eaf0f5,#f7f9fc 58%,#edf3f7);
+      line-height:1.5;
+    }
+    header{
+      background:linear-gradient(120deg,#102b46,#173e5c 58%,#28669b);
+      color:white;
+      text-align:center;
+      padding:25px 14px;
+      border-bottom:4px solid #328342;
+      box-shadow:0 8px 20px rgba(16,43,70,.16);
+    }
+    header h2{margin:0 0 7px;font-size:23px;letter-spacing:.5px}
+    header div{font-size:13px;opacity:.9}
+    .wrap{max-width:900px;margin:22px auto;padding:0 13px}
+    .panel{
+      background:linear-gradient(145deg,#fff,#fbfdff);
+      padding:20px;
+      border:1px solid #dce6ee;
+      border-radius:17px;
+      margin-bottom:16px;
+      box-shadow:0 10px 28px rgba(16,43,70,.075),0 2px 7px rgba(16,43,70,.035);
+    }
+    .total{
+      display:block;
+      padding:13px 15px;
+      color:#173e5c;
+      background:linear-gradient(100deg,#edf4f9,#fff);
+      border:1px solid #dce6ee;
+      border-left:5px solid #328342;
+      border-radius:10px;
+      margin-bottom:16px;
+      font-size:16px;
+    }
+    .item{
+      border:1px solid #dce6ee;
+      padding:16px;
+      border-radius:13px;
+      margin:13px 0;
+      line-height:1.9;
+      background:linear-gradient(145deg,#f7fafc,#fff);
+      box-shadow:0 4px 12px rgba(16,43,70,.045);
+      overflow-wrap:anywhere;
+    }
+    .item b{color:#173e5c}
+    .pending{
+      display:inline-block;
+      color:#895900;
+      font-weight:bold;
+      background:#fff5df;
+      border:1px solid #f0dfb8;
+      border-radius:7px;
+      padding:6px 10px;
+      margin:7px 0;
+    }
+    .clear{
+      display:inline-block;
+      color:#176534;
+      font-weight:bold;
+      background:#eaf7ee;
+      border:1px solid #cce8d4;
+      border-radius:7px;
+      padding:6px 10px;
+      margin:7px 0;
+    }
+    a{
+      display:block;
+      text-align:center;
+      padding:13px;
+      margin:8px 0;
+      color:#24527d;
+      text-decoration:none;
+      font-weight:bold;
+      background:linear-gradient(145deg,#fff,#edf4f8);
+      border:1px solid #d8e5ee;
+      border-radius:10px;
+      box-shadow:0 3px 9px rgba(16,43,70,.05);
+    }
+    a:hover{background:#e7f1f7}
+    @media(max-width:520px){
+      header{padding:20px 12px}
+      header h2{font-size:19px}
+      .wrap{margin:12px auto;padding:0 9px}
+      .panel{padding:14px;border-radius:14px}
+      .item{padding:12px}
+    }
+    /* END IPS GUEST HISTORY PREMIUM DESIGN V1 */
+
+    </style>
+    </head>
+    <body>
+    <header><h2>GUEST CHECK-OUT HISTORY</h2>
+    <div>Hotel Guest Check-Out Records</div></header>
+    <div class="wrap">
+    <div class="panel">
+    <b>Total Records:</b> {{records|length}}
+    {% for r in records %}
+    <div class="item">
+    <b>Guest:</b> {{r['guest_name'] or '-'}}<br>
+    <b>Room:</b> {{r['room_number'] or '-'}}<br>
+    <b>Check-Out:</b> {{r['checkout_time'] or '-'}}<br>
+    <b>Staff:</b> {{r['checkout_staff_name'] or '-'}}<br>
+    <b>Vehicles Linked:</b> {{r['vehicle_count']}}<br>
+    {% if r['pending_count']|int > 0 %}
+    <span class="pending">VEHICLE PENDING: {{r['pending_count']}}</span>
+    {% else %}
+    <span class="clear">No linked vehicle pending</span>
+    {% endif %}
+    <br><b>Remarks:</b> {{r['remarks'] or '-'}}
+    </div>
+    {% else %}
+    <p>No Guest Check-Out records found.</p>
+    {% endfor %}
+    </div>
+    <a href="/guest_checkout">← New Guest Check-Out</a>
+    <a href="/">← Back to IPS Dashboard</a>
+    </div>
+    </body>
+    </html>
+    """
+
+    return render_template_string(page, records=records)
 
 
 @app.route("/reports")
@@ -2231,6 +4007,159 @@ def reports():
     th,td{padding:10px;border-bottom:1px solid #ddd;text-align:center}
     .tablewrap{overflow-x:auto}
     a{color:#0284c7}
+
+    /* IPS REPORTS PREMIUM DESIGN V1 */
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      padding:18px;
+      color:#263748;
+      font-family:Arial,sans-serif;
+      background:
+        radial-gradient(circle at 8% 0%,rgba(40,102,155,.10),transparent 32%),
+        linear-gradient(145deg,#eaf0f5,#f7f9fc 58%,#edf3f7);
+      line-height:1.5;
+    }
+    h2{
+      max-width:1050px;
+      margin:10px auto 8px;
+      padding:20px;
+      color:white;
+      font-size:23px;
+      letter-spacing:.4px;
+      border-radius:15px;
+      border-bottom:4px solid #328342;
+      background:linear-gradient(120deg,#102b46,#173e5c 58%,#28669b);
+      box-shadow:0 8px 20px rgba(16,43,70,.16);
+    }
+    body>p{
+      max-width:1050px;
+      margin:10px auto 16px;
+    }
+    a{
+      color:#24527d;
+      font-weight:bold;
+      text-decoration:none;
+    }
+    body>p a{
+      display:inline-block;
+      padding:10px 15px;
+      border:1px solid #d8e5ee;
+      border-radius:9px;
+      background:linear-gradient(145deg,#fff,#edf4f8);
+      box-shadow:0 3px 9px rgba(16,43,70,.05);
+    }
+    .card{
+      max-width:1050px;
+      margin:15px auto;
+      padding:20px;
+      border:1px solid #dce6ee;
+      border-radius:17px;
+      background:linear-gradient(145deg,#fff,#fbfdff);
+      box-shadow:0 10px 28px rgba(16,43,70,.075),0 2px 7px rgba(16,43,70,.035);
+    }
+    h3{
+      margin:0 0 15px;
+      padding:11px 13px;
+      color:#173e5c;
+      border:1px solid #e1eaf1;
+      border-left:5px solid #328342;
+      border-radius:9px;
+      background:linear-gradient(100deg,#f0f6fa,#fff);
+    }
+    label{display:inline-block;margin:7px 0;color:#344b63;font-weight:bold}
+    input{
+      width:100%;
+      max-width:340px;
+      min-height:45px;
+      padding:11px 12px;
+      margin:6px 0;
+      border:1px solid #d5e0e9;
+      border-radius:10px;
+      color:#263748;
+      background:#fbfdff;
+      font-size:15px;
+    }
+    input:focus{
+      outline:none;
+      border-color:#28669b;
+      background:#fff;
+      box-shadow:0 0 0 4px rgba(40,102,155,.12);
+    }
+    button{
+      min-height:44px;
+      padding:11px 17px;
+      margin:6px 0;
+      border:0;
+      border-radius:10px;
+      color:white;
+      font-weight:bold;
+      background:linear-gradient(120deg,#173e5c,#28669b);
+      box-shadow:0 5px 13px rgba(23,62,92,.15);
+      cursor:pointer;
+    }
+    button:hover{background:linear-gradient(120deg,#28669b,#328342)}
+    .stats{
+      display:grid;
+      grid-template-columns:repeat(3,minmax(0,1fr));
+      gap:13px;
+      margin-top:16px;
+    }
+    .stat{
+      min-height:105px;
+      display:flex;
+      flex-direction:column;
+      justify-content:center;
+      padding:15px 10px;
+      color:#173e5c;
+      text-align:center;
+      border:1px solid #dce6ee;
+      border-radius:14px;
+      background:linear-gradient(145deg,#f3f8fb,#fff);
+      box-shadow:0 6px 16px rgba(16,43,70,.06),inset 0 1px 0 #fff;
+    }
+    .stat b{display:block;font-size:29px;margin-top:7px;color:#28669b}
+    .stats .stat:last-child b{color:#328342}
+    .tablewrap{
+      width:100%;
+      overflow-x:auto;
+      border:1px solid #dce6ee;
+      border-radius:12px;
+      box-shadow:0 5px 16px rgba(16,43,70,.045);
+    }
+    table{
+      width:100%;
+      min-width:440px;
+      border-collapse:collapse;
+      background:white;
+      font-size:14px;
+    }
+    th{
+      padding:13px 10px;
+      color:white;
+      background:linear-gradient(110deg,#102b46,#28669b);
+      white-space:nowrap;
+    }
+    td{
+      padding:12px 10px;
+      text-align:center;
+      border-bottom:1px solid #e5edf3;
+    }
+    tr:nth-child(even){background:#f5f8fb}
+    tr:hover{background:#eaf3f8}
+    @media(max-width:600px){
+      body{padding:9px}
+      h2{font-size:19px;padding:16px 12px;border-radius:12px}
+      .card{padding:13px;border-radius:14px}
+      .stats{gap:7px}
+      .stat{min-height:90px;padding:10px 5px;font-size:13px}
+      .stat b{font-size:24px}
+      input{max-width:100%}
+      button{width:100%}
+      table{font-size:13px}
+    }
+    /* END IPS REPORTS PREMIUM DESIGN V1 */
+
     </style>
     </head>
     <body>
@@ -2317,7 +4246,7 @@ def export_excel():
                car_type, color, received_time, received_staff_name,
                delivery_time, delivery_staff_name, guest_status
         FROM vehicles
-    """ + scope_sql + " ORDER BY id DESC", tuple(scope_params)).fetchall()
+    """ + scope_sql + " ORDER BY CASE WHEN delivery_time IS NULL OR delivery_time = '' THEN 0 ELSE 1 END, id DESC", tuple(scope_params)).fetchall()
     con.close()
 
     output = io.StringIO()
@@ -2566,6 +4495,167 @@ a:hover{text-decoration:underline}
  h2{font-size:19px}
  button{font-size:14px}
 }
+
+/* IPS CENTRAL SCANNER PREMIUM DESIGN V1 */
+*{box-sizing:border-box}
+body{
+ font-family:Arial,sans-serif;
+ background:
+ radial-gradient(circle at 8% 0%,rgba(40,102,155,.12),transparent 32%),
+ linear-gradient(145deg,#eaf0f5,#f7f9fc 58%,#edf3f7);
+ margin:0;
+ padding:18px;
+ color:#263748;
+ line-height:1.5;
+}
+.card{
+ background:linear-gradient(145deg,#fff,#fbfdff);
+ padding:25px;
+ border-radius:19px;
+ max-width:680px;
+ margin:25px auto;
+ border:1px solid #dce6ee;
+ box-shadow:0 16px 42px rgba(16,43,70,.10),0 3px 9px rgba(16,43,70,.04);
+}
+.brand-header{
+ background:linear-gradient(120deg,#102b46,#173e5c 58%,#28669b);
+ box-shadow:0 8px 20px rgba(16,43,70,.16);
+}
+.brand-header img{
+ background:white;
+ padding:6px;
+ border-radius:9px;
+}
+.brand-title{font-size:21px;letter-spacing:.3px}
+.brand-subtitle{font-size:9px;letter-spacing:1.2px}
+h2{color:#173e5c}
+h3{
+ color:#173e5c;
+ margin:23px 0 13px;
+ padding:11px 13px;
+ border:1px solid #e1eaf1;
+ border-left:5px solid #328342;
+ border-radius:9px;
+ background:linear-gradient(100deg,#f0f6fa,#fff);
+}
+p{line-height:1.7;color:#607086}
+input{
+ width:100%;
+ min-height:49px;
+ padding:14px;
+ margin:12px 0;
+ border:1px solid #d5e0e9;
+ border-radius:11px;
+ background:#fbfdff;
+ color:#263748;
+ font-size:17px;
+ transition:border-color .18s,box-shadow .18s;
+}
+input:focus{
+ outline:none;
+ border-color:#28669b;
+ background:#fff;
+ box-shadow:0 0 0 4px rgba(40,102,155,.12);
+}
+button{
+ width:100%;
+ min-height:48px;
+ padding:14px;
+ margin:8px 0;
+ border:0;
+ border-radius:11px;
+ color:white;
+ font-size:15px;
+ font-weight:bold;
+ letter-spacing:.3px;
+ cursor:pointer;
+ box-shadow:0 5px 13px rgba(23,62,92,.14);
+ transition:transform .18s,box-shadow .18s,filter .18s;
+}
+button:hover{
+ filter:brightness(1.07);
+ transform:translateY(-2px);
+ box-shadow:0 9px 19px rgba(23,62,92,.19);
+}
+button:active{transform:translateY(0)}
+button.blue{background:linear-gradient(120deg,#173e5c,#28669b)}
+button.green{background:linear-gradient(120deg,#246b37,#328342)}
+button.red{background:linear-gradient(120deg,#b83232,#d9433b)}
+button.orange{background:linear-gradient(120deg,#b83232,#d9433b)}
+#reader{
+ width:100%;
+ min-height:80px;
+ margin-top:15px;
+ border:2px dashed #a9bfd0;
+ border-radius:13px;
+ overflow:hidden;
+ background:linear-gradient(145deg,#f4f8fb,#fff);
+ box-shadow:inset 0 2px 8px rgba(16,43,70,.035);
+}
+#reader video{
+ border-radius:10px;
+}
+#choices{
+ margin-top:22px;
+ padding:17px;
+ background:linear-gradient(145deg,#f0f6fa,#fff);
+ border:1px solid #dce6ee;
+ border-radius:14px;
+ box-shadow:0 6px 17px rgba(16,43,70,.055);
+}
+#choices h3{
+ background:white;
+ overflow-wrap:anywhere;
+}
+#status{
+ padding:12px;
+ border:1px solid #cfe3d5;
+ border-left:4px solid #328342;
+ border-radius:9px;
+ background:#edf7f0;
+ color:#246b37;
+ font-size:13px;
+ font-weight:bold;
+ overflow-wrap:anywhere;
+}
+hr{
+ border:0;
+ border-top:1px solid #e1eaf1;
+ margin:25px 0;
+}
+a{
+ display:inline-block;
+ color:#24527d;
+ font-weight:bold;
+ text-decoration:none;
+ padding:11px 14px;
+ border:1px solid #d8e5ee;
+ border-radius:9px;
+ background:linear-gradient(145deg,#fff,#edf4f8);
+}
+a:hover{background:#e7f1f7;text-decoration:none}
+@media(max-width:500px){
+ body{padding:8px}
+ .card{
+  padding:16px;
+  margin:10px auto;
+  border-radius:14px;
+ }
+ .brand-header{
+  margin:-16px -16px 18px;
+  padding:16px 10px;
+  gap:9px;
+  border-radius:13px 13px 0 0;
+ }
+ .brand-header img{max-width:105px;max-height:46px}
+ .brand-title{font-size:16px}
+ .brand-subtitle{font-size:7px;letter-spacing:.8px}
+ h2{font-size:19px}
+ button{font-size:14px}
+ #choices{padding:12px}
+}
+/* END IPS CENTRAL SCANNER PREMIUM DESIGN V1 */
+
 </style>
     </head>
     <body>
@@ -2579,7 +4669,7 @@ a:hover{text-decoration:underline}
 </header>
     <p>USB / Bluetooth scanner se ticket scan karein ya number likhein.</p>
     <form onsubmit="event.preventDefault();showChoices();">
-    <input id="ticket" placeholder="Scan or enter Ticket Number" autofocus required>
+    <input id="ticket" placeholder="Scan Ticket or enter Number Plate" autofocus required>
     <button class="blue" type="submit">CONTINUE</button>
     </form>
     <hr>
@@ -2613,7 +4703,11 @@ a:hover{text-decoration:underline}
         const value=document.getElementById("ticket").value.trim();
         if(value) window.location.href="/?new_ticket="+encodeURIComponent(value);
     }
-    function searchVehicle(){window.location.href='/vehicle_search?by=barcode';}
+    function searchVehicle(){
+    const value=document.getElementById("ticket").value.trim();
+    if(!value){alert("Ticket number ya number plate enter karein.");return;}
+    window.location.href="/vehicle_search?by=plate&q="+encodeURIComponent(value);
+}
 
 let scanAudioContext;
 function prepareScanAudio(){
@@ -2684,36 +4778,128 @@ def scan_lookup():
         return redirect("/scan")
 
     con = database()
-    vehicle = con.execute(
-        "SELECT id, delivery_time, received_staff_id FROM vehicles WHERE ticket_number=?",
-        (ticket,)
-    ).fetchone()
-
-    if not vehicle:
-        con.close()
-        return """
-        <h2>Ticket not found</h2>
-        <p>Please check the ticket number.</p>
-        <a href="/scan">Try Again</a>
-        """
+    scope_sql = ""
+    scope_params = []
 
     if session.get("role") == "staff":
         staff_id = get_current_staff_id(con)
-        if staff_id is None or vehicle["received_staff_id"] != staff_id:
+        if staff_id is None:
             con.close()
-            return "Access denied. This vehicle does not belong to your records.", 403
+            return "Staff account is not linked to an active staff record.", 403
+        scope_sql = " AND received_staff_id=?"
+        scope_params = [staff_id]
     elif not has_permission("view_all_vehicles"):
         con.close()
         return "Access denied. You cannot view this vehicle.", 403
 
-    vehicle_id = vehicle["id"]
-    delivered = bool(vehicle["delivery_time"])
+    # Pehle exact ticket number check karein.
+    vehicle = con.execute(
+        "SELECT id, ticket_number, delivery_time FROM vehicles "
+        "WHERE ticket_number=?" + scope_sql,
+        tuple([ticket] + scope_params)
+    ).fetchone()
+
+    if vehicle:
+        vehicle_id = vehicle["id"]
+        delivered = bool(vehicle["delivery_time"])
+        con.close()
+
+        if delivered:
+            return """
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta name="viewport" content="width=device-width,initial-scale=1">
+              <title>Vehicle Already Delivered</title>
+            </head>
+            <body style="font-family:Arial,sans-serif;text-align:center;padding:30px;background:#fff7f7">
+              <div style="max-width:430px;margin:35px auto;padding:25px;border:2px solid #dc2626;border-radius:14px;background:white">
+                <h2 style="color:#b42318">VEHICLE ALREADY DELIVERED</h2>
+                <p style="font-size:17px">This vehicle has already been delivered.</p>
+                <p>Please check the ticket number and vehicle record.</p>
+                <button onclick="playErrorSound()" style="padding:12px 20px;background:#b42318;color:white;border:0;border-radius:8px;font-weight:bold">PLAY ERROR SOUND</button>
+                <br><br><a href="/scan">Scan Another Ticket</a>
+                <br><br><a href="/">Back to Dashboard</a>
+              </div>
+              <script>
+                function playErrorSound(){
+                  try {
+                    const AC=window.AudioContext||window.webkitAudioContext;
+                    if(!AC)return;
+                    const ctx=new AC();
+                    if(ctx.state==="suspended")ctx.resume();
+                    [240,170,240].forEach((f,i)=>{
+                      const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+i*.2;
+                      o.type="square";
+                      o.frequency.setValueAtTime(f,t);
+                      g.gain.setValueAtTime(.0001,t);
+                      g.gain.exponentialRampToValueAtTime(.12,t+.02);
+                      g.gain.exponentialRampToValueAtTime(.0001,t+.15);
+                      o.connect(g);g.connect(ctx.destination);
+                      o.start(t);o.stop(t+.16);
+                    });
+                  } catch(e) {}
+                }
+                window.addEventListener("load",()=>setTimeout(playErrorSound,200));
+              </script>
+            </body>
+            </html>
+            """
+
+        if not has_permission("operate"):
+            return redirect("/?q=" + quote(ticket))
+
+        return redirect("/deliver/" + str(vehicle_id))
+
+    # Ticket na mile to number plate / plate code se parked gaari dhoondein.
+    plate_results = con.execute(
+        "SELECT id, ticket_number, delivery_time FROM vehicles "
+        "WHERE (plate_number LIKE ? OR plate_code LIKE ?)"
+        " AND (delivery_time IS NULL OR delivery_time='')"
+        + scope_sql + " ORDER BY id DESC",
+        tuple(["%" + ticket + "%", "%" + ticket + "%"] + scope_params)
+    ).fetchall()
+
     con.close()
 
-    if delivered or not has_permission("operate"):
-        return redirect("/?q=" + quote(ticket))
+    if len(plate_results) == 1:
+        if not has_permission("operate"):
+            return redirect("/vehicle_search?by=plate&q=" + quote(ticket))
+        return redirect("/deliver/" + str(plate_results[0]["id"]))
 
-    return redirect("/deliver/" + str(vehicle_id))
+    # Multiple matches hon to user ko sahi gaari select karne dein.
+    if plate_results:
+        return redirect("/vehicle_search?by=plate&q=" + quote(ticket))
+
+    return """
+    <!DOCTYPE html>
+    <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Vehicle Not Found</title></head>
+    <body style="font-family:Arial;padding:25px;text-align:center">
+    <h2 style="color:#b42318">Ticket or Number Plate Not Found</h2>
+    <p>Ticket number ya number plate check karein.</p>
+    <button onclick="playErrorSound()">PLAY ERROR SOUND</button><br><br>
+    <a href="/scan">Try Again</a><br><br>
+    <a href="/vehicle_search?by=plate">Search by Number Plate</a>
+    <script>
+    function playErrorSound(){
+     try{
+      const AC=window.AudioContext||window.webkitAudioContext;
+      if(!AC)return;
+      const ctx=new AC();
+      [240,170,240].forEach((f,i)=>{
+       const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+i*.2;
+       o.type="square";o.frequency.setValueAtTime(f,t);
+       g.gain.setValueAtTime(.0001,t);
+       g.gain.exponentialRampToValueAtTime(.12,t+.02);
+       g.gain.exponentialRampToValueAtTime(.0001,t+.15);
+       o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+.16);
+      });
+     }catch(e){}
+    }
+    window.addEventListener("load",()=>setTimeout(playErrorSound,150));
+    </script></body></html>
+    """
 
 
 @app.route("/vehicle_search", methods=["GET"])
@@ -2725,7 +4911,7 @@ def vehicle_search():
     term = request.args.get("q", "").strip()
     results = []
 
-    if mode in ("name", "room", "barcode") and term:
+    if mode in ("name", "room", "barcode", "plate") and term:
         con = database()
         scope_sql = ""
         scope_params = []
@@ -2741,16 +4927,22 @@ def vehicle_search():
             scope_sql = " AND 1=0"
 
         if mode == "name":
-            field = "guest_name"
+            where_sql = "guest_name LIKE ?"
+            search_params = ["%" + term + "%"]
         elif mode == "room":
-            field = "room_number"
+            where_sql = "room_number LIKE ?"
+            search_params = ["%" + term + "%"]
+        elif mode == "plate":
+            where_sql = "(plate_number LIKE ? OR plate_code LIKE ?)"
+            search_params = ["%" + term + "%", "%" + term + "%"]
         else:
-            field = "ticket_number"
+            where_sql = "ticket_number LIKE ?"
+            search_params = ["%" + term + "%"]
 
         results = con.execute(
-            "SELECT * FROM vehicles WHERE " + field + " LIKE ?" +
+            "SELECT * FROM vehicles WHERE " + where_sql +
             scope_sql + " ORDER BY id DESC",
-            tuple(["%" + term + "%"] + scope_params)
+            tuple(search_params + scope_params)
         ).fetchall()
         con.close()
 
@@ -2791,6 +4983,159 @@ button:hover,.action:hover{background:#102b46}
     .empty{text-align:center;color:#718096;padding:22px 8px}
     .footer{text-align:center;color:#8795a7;font-size:11px;padding:12px}
     @media(min-width:520px){.options{grid-template-columns:1fr 1fr}.option:first-child{grid-column:span 2}}
+
+/* IPS VEHICLE SEARCH PREMIUM DESIGN V1 */
+*{box-sizing:border-box}
+body{
+ margin:0;
+ color:#263748;
+ font-family:Arial,sans-serif;
+ line-height:1.5;
+ background:
+ radial-gradient(circle at 8% 0%,rgba(40,102,155,.10),transparent 32%),
+ linear-gradient(145deg,#eaf0f5,#f7f9fc 58%,#edf3f7);
+}
+.header{
+ background:linear-gradient(120deg,#102b46,#173e5c 58%,#28669b);
+ border-bottom:4px solid #328342;
+ box-shadow:0 8px 20px rgba(16,43,70,.16);
+ padding:27px 15px;
+}
+.header-logo{
+ border:1px solid #e4edf4;
+ box-shadow:0 4px 12px rgba(0,0,0,.10);
+}
+.header h2{font-size:24px;letter-spacing:.7px}
+.container{max-width:760px;margin:24px auto;padding:0 13px}
+.panel{
+ background:linear-gradient(145deg,#fff,#fbfdff);
+ border:1px solid #dce6ee;
+ border-radius:17px;
+ padding:20px;
+ margin-bottom:17px;
+ box-shadow:0 10px 28px rgba(16,43,70,.075),0 2px 7px rgba(16,43,70,.035);
+}
+.heading{
+ color:#173e5c;
+ padding:11px 13px;
+ border:1px solid #e1eaf1;
+ border-left:5px solid #328342;
+ border-radius:9px;
+ background:linear-gradient(100deg,#f0f6fa,#fff);
+}
+.options{gap:12px}
+.option{
+ min-height:78px;
+ border:1px solid #dce6ee;
+ border-radius:13px;
+ background:linear-gradient(145deg,#fff,#f4f8fb);
+ box-shadow:0 4px 12px rgba(16,43,70,.045);
+ transition:transform .18s,box-shadow .18s,border-color .18s;
+}
+.option:hover{
+ transform:translateY(-2px);
+ border-color:#9bbbd2;
+ box-shadow:0 9px 19px rgba(16,43,70,.09);
+ background:#fff;
+}
+.symbol{
+ flex:0 0 45px;
+ background:linear-gradient(145deg,#e5f0f8,#dceaf4);
+ color:#173e5c;
+}
+.option strong{color:#173e5c}
+input{
+ min-height:47px;
+ border:1px solid #d5e0e9;
+ border-radius:10px;
+ background:#fbfdff;
+ transition:border-color .18s,box-shadow .18s;
+}
+input:focus{
+ outline:none;
+ border-color:#28669b;
+ background:#fff;
+ box-shadow:0 0 0 4px rgba(40,102,155,.12);
+}
+button{
+ min-height:46px;
+ border-radius:10px;
+ background:linear-gradient(120deg,#173e5c,#28669b);
+ box-shadow:0 5px 13px rgba(23,62,92,.15);
+ cursor:pointer;
+ transition:transform .18s,box-shadow .18s;
+}
+button:hover{
+ background:linear-gradient(120deg,#28669b,#328342);
+ transform:translateY(-1px);
+ box-shadow:0 8px 18px rgba(23,62,92,.18);
+}
+#barcodeSearchReader{
+ overflow:hidden;
+ border:1px solid #dce6ee;
+ border-radius:12px;
+ background:#f7fafc;
+ box-shadow:0 5px 16px rgba(16,43,70,.06);
+}
+#barcodeSearchStatus{
+ padding:10px 12px;
+ border-radius:9px;
+ background:#edf4f9;
+}
+.item{
+ border:1px solid #dce6ee;
+ border-radius:13px;
+ padding:16px;
+ margin-top:13px;
+ background:linear-gradient(145deg,#f7fafc,#fff);
+ box-shadow:0 5px 14px rgba(16,43,70,.05);
+ overflow-wrap:anywhere;
+}
+.ticket{color:#173e5c;font-size:19px}
+.details{line-height:1.9}
+.status{
+ padding:6px 11px;
+ border-radius:8px;
+ background:#fff5df;
+ border:1px solid #f0dfb8;
+}
+.delivered{
+ background:#eaf7ee;
+ color:#176534;
+ border-color:#cce8d4;
+}
+.action{
+ border-radius:10px;
+ background:linear-gradient(120deg,#173e5c,#28669b);
+ box-shadow:0 4px 11px rgba(23,62,92,.13);
+}
+.action:hover{background:linear-gradient(120deg,#28669b,#328342)}
+.empty{
+ padding:25px 12px;
+ border:1px dashed #cbd9e4;
+ border-radius:12px;
+ background:#f7fafc;
+}
+.back{
+ border:1px solid #d8e5ee;
+ border-radius:10px;
+ margin:7px 0;
+ background:linear-gradient(145deg,#fff,#edf4f8);
+ font-weight:bold;
+}
+.back:hover{background:#e7f1f7}
+.footer{padding:17px}
+@media(max-width:600px){
+ .header{padding:21px 12px}
+ .header h2{font-size:19px}
+ .container{margin:13px auto;padding:0 9px}
+ .panel{padding:14px;border-radius:14px}
+ .option{padding:13px}
+ .ticket{font-size:17px}
+ .item{padding:13px}
+}
+ /* END IPS VEHICLE SEARCH PREMIUM DESIGN V1 */
+
     </style>
     </head>
     <body>
@@ -2814,6 +5159,11 @@ button:hover,.action:hover{background:#102b46}
             <span><strong>Search by Guest Name</strong><small>Find vehicle using guest name</small></span>
             <span class="arrow">›</span>
           </a>
+          <a class="option" href="/vehicle_search?by=plate">
+            <span class="symbol">🚘</span>
+            <span><strong>Search by Number Plate</strong><small>Find vehicle using plate number or code</small></span>
+            <span class="arrow">›</span>
+          </a>
           <a class="option" href="/vehicle_search?by=room">
             <span class="symbol">⌂</span>
             <span><strong>Search by Room</strong><small>Find vehicle using room number</small></span>
@@ -2823,12 +5173,12 @@ button:hover,.action:hover{background:#102b46}
       </div>
       {% if mode %}
       <div class="panel">
-        <h3 class="heading">{{'Barcode / Ticket Search' if mode=='barcode' else ('Guest Name Search' if mode=='name' else 'Room Number Search')}}</h3>
+        <h3 class="heading">{{'Barcode / Ticket Search' if mode=='barcode' else ('Guest Name Search' if mode=='name' else ('Number Plate Search' if mode=='plate' else 'Room Number Search'))}}</h3>
         <p class="sub">Enter details below to search records</p>
 
 <form method="GET">
   <input type="hidden" name="by" value="{{mode}}">
-  <input name="q" value="{{term}}" placeholder="{{'Enter ticket or barcode number' if mode=='barcode' else ('Enter guest name' if mode=='name' else 'Enter room number')}}" required>
+  <input name="q" value="{{term}}" placeholder="{{'Enter ticket or barcode number' if mode=='barcode' else ('Enter guest name' if mode=='name' else ('Enter number plate or plate code' if mode=='plate' else 'Enter room number'))}}" required>
   <button type="submit">SEARCH VEHICLE</button>
 </form>
 {% if mode == 'barcode' %}
@@ -2909,19 +5259,26 @@ async function startBarcodeSearchScanner(){
         {% if results %}
           {% for v in results %}
           <div class="item">
-            <div class="ticket">Ticket # {{v['ticket_number']}}</div>
+            <div class="ticket">Ticket # {{'WITHOUT TICKET' if v['received_ticket_type'] == 'without_ticket' else v['ticket_number']}}</div>
             <div class="details">
               <b>Guest:</b> {{v['guest_name'] or '-'}}<br>
               <b>Room:</b> {{v['room_number'] or '-'}}<br>
               <b>Plate:</b> {{v['plate_number']}} {{v['plate_code']}}<br>
               <b>Car:</b> {{v['car_type'] or '-'}}<br>
               <b>Parking:</b> {{v['parking_location'] or '-'}}
+{% if v['delivery_reason'] and v['delivery_reason'] != 'normal_ticket' %}
+<br><b>Delivery Type:</b> {{'Missing / Forgot Ticket' if v['delivery_reason'] == 'missing_ticket' else 'Without Ticket'}}
+<br><b>Verification:</b> {{'Emirates ID' if v['delivery_identity_type'] == 'emirates_id' else 'Passport' if v['delivery_identity_type'] == 'passport' else 'Driving Licence' if v['delivery_identity_type'] == 'driving_licence' else 'Mobile Number' if v['delivery_identity_type'] == 'mobile' else '-'}}
+<br><b>Number:</b> {{'****' + v['delivery_identity_number'][-4:] if v['delivery_identity_number'] else '-'}}
+<br><b>Remarks:</b> {{v['delivery_remarks'] or '-'}}
+{% endif %}
+
             </div>
             <span class="status {{'delivered' if v['delivery_time'] else ''}}">{{'DELIVERED' if v['delivery_time'] else 'PENDING / PARKED'}}</span>
             {% if not v['delivery_time'] %}
               <a class="action" href="/deliver/{{v['id']}}">OPEN DELIVERY</a>
             {% else %}
-              <a class="action" href="/?q={{v['ticket_number']}}">VIEW RECORD</a>
+              <a class="action" href="/?q={{'WITHOUT TICKET' if v['received_ticket_type'] == 'without_ticket' else v['ticket_number']}}">VIEW RECORD</a>
             {% endif %}
           </div>
           {% endfor %}
