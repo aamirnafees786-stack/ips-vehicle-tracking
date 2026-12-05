@@ -2409,14 +2409,7 @@ def home():
     scope_sql = ""
     scope_params = []
 
-    if session.get("role") == "staff":
-        current_staff_id = get_current_staff_id(con)
-        if current_staff_id is None:
-            scope_sql = " AND 1=0"
-        else:
-            scope_sql = " AND received_staff_id=?"
-            scope_params.append(current_staff_id)
-    elif not has_permission("view_all_vehicles"):
+    if session.get("role") != "staff" and not has_permission("view_all_vehicles"):
         scope_sql = " AND 1=0"
 
     if q:
@@ -3272,11 +3265,7 @@ def deliver(vehicle_id):
         con.close()
         return "Vehicle not found"
 
-    if session.get("role") == "staff":
-        current_staff_id = get_current_staff_id(con)
-        if current_staff_id is None or vehicle["received_staff_id"] != current_staff_id:
-            con.close()
-            return "Access denied. This vehicle does not belong to your records.", 403
+
 
     if vehicle["delivery_time"]:
         con.close()
