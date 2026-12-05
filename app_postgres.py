@@ -4821,14 +4821,7 @@ def scan_lookup():
     scope_sql = ""
     scope_params = []
 
-    if session.get("role") == "staff":
-        staff_id = get_current_staff_id(con)
-        if staff_id is None:
-            con.close()
-            return "Staff account is not linked to an active staff record.", 403
-        scope_sql = " AND received_staff_id=?"
-        scope_params = [staff_id]
-    elif not has_permission("view_all_vehicles"):
+    if session.get("role") != "staff" and not has_permission("view_all_vehicles"):
         con.close()
         return "Access denied. You cannot view this vehicle.", 403
 
@@ -4913,32 +4906,87 @@ def scan_lookup():
 
     return """
     <!DOCTYPE html>
-    <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Vehicle Not Found</title></head>
-    <body style="font-family:Arial;padding:25px;text-align:center">
-    <h2 style="color:#b42318">Ticket or Number Plate Not Found</h2>
-    <p>Ticket number ya number plate check karein.</p>
-    <button onclick="playErrorSound()">PLAY ERROR SOUND</button><br><br>
-    <a href="/scan">Try Again</a><br><br>
-    <a href="/vehicle_search?by=plate">Search by Number Plate</a>
-    <script>
-    function playErrorSound(){
-     try{
-      const AC=window.AudioContext||window.webkitAudioContext;
-      if(!AC)return;
-      const ctx=new AC();
-      [240,170,240].forEach((f,i)=>{
-       const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+i*.2;
-       o.type="square";o.frequency.setValueAtTime(f,t);
-       g.gain.setValueAtTime(.0001,t);
-       g.gain.exponentialRampToValueAtTime(.12,t+.02);
-       g.gain.exponentialRampToValueAtTime(.0001,t+.15);
-       o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+.16);
-      });
-     }catch(e){}
-    }
-    window.addEventListener("load",()=>setTimeout(playErrorSound,150));
-    </script></body></html>
+    <html lang="en">
+    <head>
+      <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+      <meta name="theme-color" content="#102b46">
+      <title>IPS | Vehicle Not Found</title>
+      <style>
+        *{box-sizing:border-box}
+        body{margin:0;min-height:100vh;padding:22px 14px;display:flex;align-items:center;
+        justify-content:center;font-family:Arial,sans-serif;color:#172b43;
+        background:linear-gradient(145deg,#eaf0f7,#f7f9fc 55%,#e8eef5)}
+        .wrap{width:100%;max-width:460px}
+        .brand{background:linear-gradient(135deg,#102b46,#245b87);
+        border-bottom:5px solid #328342;border-radius:20px 20px 0 0;
+        padding:22px 18px 19px;text-align:center;color:white}
+        .logo{display:block;max-width:180px;height:66px;max-height:66px;
+        object-fit:contain;background:white;border-radius:10px;padding:6px 12px;
+        margin:0 auto 12px}
+        .brand-title{font-size:14px;font-weight:800;letter-spacing:2px;margin:0}
+        .brand-sub{font-size:11px;color:#d6e4f1;margin:6px 0 0;letter-spacing:1px}
+        .card{background:white;padding:26px 22px 22px;border-radius:0 0 20px 20px;
+        box-shadow:0 14px 34px #102b461c;text-align:center}
+        .error-icon{width:68px;height:68px;margin:0 auto 15px;border-radius:50%;
+        display:grid;place-items:center;color:#b42318;background:#fff0ef;
+        border:1px solid #ffd3cf;font-size:38px;font-weight:700}
+        h1{font-size:21px;line-height:1.25;color:#9f241d;margin:0 0 10px}
+        .message{font-size:14px;line-height:1.6;color:#64748b;
+        margin:0 auto 20px;max-width:310px}
+        .sound{width:100%;padding:14px;border:1px solid #e2a29d;
+        border-radius:11px;background:#fff7f6;color:#a52b24;
+        font-size:14px;font-weight:800;cursor:pointer;margin-bottom:12px}
+        .primary{display:block;width:100%;padding:15px;border-radius:11px;
+        background:linear-gradient(135deg,#173f66,#28669b);color:white;
+        text-decoration:none;font-size:15px;font-weight:800;margin-bottom:11px}
+        .secondary{display:block;width:100%;padding:14px;border:1px solid #cbd8e6;
+        border-radius:11px;background:#f8fafc;color:#173f66;
+        text-decoration:none;font-size:14px;font-weight:700;margin-bottom:10px}
+        .footer{font-size:10px;color:#94a3b8;letter-spacing:1.4px;margin:20px 0 0}
+      </style>
+    </head>
+    <body>
+      <main class="wrap">
+        <header class="brand">
+          <img class="logo" src="/static/ips_logo.png" alt="IPS Logo"
+          onerror="this.style.display='none'">
+          <p class="brand-title">VEHICLE TRACKING SYSTEM</p>
+          <p class="brand-sub">INTEGRATED PARKING SERVICE</p>
+        </header>
+        <section class="card">
+          <div class="error-icon">!</div>
+          <h1>Ticket or Number Plate Not Found</h1>
+          <p class="message">Ticket number ya number plate check karein.
+          Barcode dobara scan karein ya number plate se search karein.</p>
+          <button class="sound" type="button" onclick="playErrorSound()">
+          &#9654; &nbsp; PLAY ERROR SOUND</button>
+          <a class="primary" href="/scan">&#8635; &nbsp; TRY AGAIN</a>
+          <a class="secondary" href="/vehicle_search?by=plate">SEARCH BY NUMBER PLATE</a>
+          <a class="secondary" href="/">BACK TO DASHBOARD</a>
+          <p class="footer">IPS &bull; SECURE VALET OPERATIONS</p>
+        </section>
+      </main>
+      <script>
+        function playErrorSound(){
+          try{
+            const AC=window.AudioContext||window.webkitAudioContext;
+            if(!AC)return;
+            const ctx=new AC();
+            if(ctx.state==="suspended")ctx.resume();
+            [240,170,240].forEach((f,i)=>{
+              const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+i*.2;
+              o.type="square";o.frequency.setValueAtTime(f,t);
+              g.gain.setValueAtTime(.0001,t);
+              g.gain.exponentialRampToValueAtTime(.12,t+.02);
+              g.gain.exponentialRampToValueAtTime(.0001,t+.15);
+              o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+.16);
+            });
+          }catch(e){}
+        }
+        window.addEventListener("load",()=>setTimeout(playErrorSound,180));
+      </script>
+    </body>
+    </html>
     """
 
 
@@ -4956,14 +5004,7 @@ def vehicle_search():
         scope_sql = ""
         scope_params = []
 
-        if session.get("role") == "staff":
-            staff_id = get_current_staff_id(con)
-            if staff_id is None:
-                con.close()
-                return "Staff account is not linked to an active staff record.", 403
-            scope_sql = " AND received_staff_id=?"
-            scope_params = [staff_id]
-        elif not has_permission("view_all_vehicles"):
+        if session.get("role") != "staff" and not has_permission("view_all_vehicles"):
             scope_sql = " AND 1=0"
 
         if mode == "name":
