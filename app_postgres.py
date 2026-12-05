@@ -3233,7 +3233,7 @@ def receive():
                 )
                 VALUES (
                     ?, ?, ?, ?,
-                    jsonb_build_object('ticket_type', ?, 'plate_number', ?),
+                    jsonb_build_object('ticket_type', CAST(? AS text), 'plate_number', CAST(? AS text)),
                     ?
                 )
             """, (
