@@ -4901,7 +4901,7 @@ h1{font-size:20px;line-height:1.25;margin:0 0 10px;color:#102b46}
 <h1>VEHICLE ALREADY DELIVERED</h1>
 <p class="message">This vehicle has already been delivered. Please check the ticket number and vehicle record.</p>
 
-<button class="sound" type="button" onclick="playErrorSound()">&#9654; &nbsp; PLAY ERROR SOUND</button>
+
 <a class="action main-action" href="/scan">SCAN ANOTHER TICKET</a>
 <a class="action alt-action" href="/">BACK TO DASHBOARD</a>
 </section>
@@ -5016,7 +5016,7 @@ h1{font-size:20px;line-height:1.25;margin:0 0 10px;color:#102b46}
 <h1>Ticket or Number Plate Not Found</h1>
 <p class="message">Ticket number ya number plate check karein. Barcode dobara scan karein ya number plate se search karein.</p>
 
-<button class="sound" type="button" onclick="playErrorSound()">&#9654; &nbsp; PLAY ERROR SOUND</button>
+
 <a class="action main-action" href="/scan">&#8635; &nbsp; TRY AGAIN</a>
 <a class="action alt-action" href="/vehicle_search?by=plate">SEARCH BY NUMBER PLATE</a>
 <a class="action alt-action" href="/">BACK TO DASHBOARD</a>
