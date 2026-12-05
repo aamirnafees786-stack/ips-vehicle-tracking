@@ -1,0 +1,43 @@
+{
+  "name": "ips-vehicle-tracking",
+  "version": "1.0.0",
+  "description": "IPS Vehicle Tracking System for Windows",
+  "main": "main.js",
+  "author": "IPS",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.ips.vehicletracking",
+    "productName": "IPS Vehicle Tracking",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "assets/ips-512.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/ips.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "IPS Vehicle Tracking"
+    },
+    "artifactName": "IPS-Vehicle-Tracking-Setup-${version}.${ext}"
+  }
+}
