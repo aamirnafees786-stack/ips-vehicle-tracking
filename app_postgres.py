@@ -4839,44 +4839,93 @@ def scan_lookup():
 
         if delivered:
             return """
-            <!DOCTYPE html>
-            <html>
-            <head>
-              <meta name="viewport" content="width=device-width,initial-scale=1">
-              <title>Vehicle Already Delivered</title>
-            </head>
-            <body style="font-family:Arial,sans-serif;text-align:center;padding:30px;background:#fff7f7">
-              <div style="max-width:430px;margin:35px auto;padding:25px;border:2px solid #dc2626;border-radius:14px;background:white">
-                <h2 style="color:#b42318">VEHICLE ALREADY DELIVERED</h2>
-                <p style="font-size:17px">This vehicle has already been delivered.</p>
-                <p>Please check the ticket number and vehicle record.</p>
-                <button onclick="playErrorSound()" style="padding:12px 20px;background:#b42318;color:white;border:0;border-radius:8px;font-weight:bold">PLAY ERROR SOUND</button>
-                <br><br><a href="/scan">Scan Another Ticket</a>
-                <br><br><a href="/">Back to Dashboard</a>
-              </div>
-              <script>
-                function playErrorSound(){
-                  try {
-                    const AC=window.AudioContext||window.webkitAudioContext;
-                    if(!AC)return;
-                    const ctx=new AC();
-                    if(ctx.state==="suspended")ctx.resume();
-                    [240,170,240].forEach((f,i)=>{
-                      const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+i*.2;
-                      o.type="square";
-                      o.frequency.setValueAtTime(f,t);
-                      g.gain.setValueAtTime(.0001,t);
-                      g.gain.exponentialRampToValueAtTime(.12,t+.02);
-                      g.gain.exponentialRampToValueAtTime(.0001,t+.15);
-                      o.connect(g);g.connect(ctx.destination);
-                      o.start(t);o.stop(t+.16);
-                    });
-                  } catch(e) {}
-                }
-                window.addEventListener("load",()=>setTimeout(playErrorSound,200));
-              </script>
-            </body>
-            </html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#071d32">
+<title>IPS | VEHICLE ALREADY DELIVERED</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;padding:20px 13px;display:flex;align-items:center;justify-content:center;font-family:Arial,sans-serif;background:radial-gradient(ellipse at 50% 0%,#315d7b,#102b46 55%,#061626);color:white}
+.shell{width:100%;max-width:490px;overflow:hidden;border:1px solid #ffffff35;border-radius:24px;background:linear-gradient(145deg,#173c5b,#0b2035 70%,#081a2b);box-shadow:0 25px 65px #0009}
+.green{height:4px;background:linear-gradient(90deg,#328342,#a4db83,#328342)}
+.top{text-align:center;padding:22px 15px 9px}
+.logo{width:185px;height:66px;object-fit:contain;background:white;border-radius:11px;padding:6px 12px;box-shadow:0 7px 20px #0005}
+.brand{font-size:12px;font-weight:900;letter-spacing:2px;margin:11px 0 4px}
+.sub{font-size:9px;color:#c1d5e4;letter-spacing:2px;margin:0}
+.visual{height:153px;display:flex;justify-content:center;align-items:center;filter:drop-shadow(0 15px 12px #0009)}
+.car{width:min(95%,340px);height:150px}
+.content{margin:0 13px 13px;padding:23px 19px 20px;background:linear-gradient(145deg,#fff,#e7eff6);color:#142d45;border-radius:18px;text-align:center;box-shadow:0 15px 35px #0005}
+.status{width:58px;height:58px;margin:-50px auto 13px;border-radius:50%;display:grid;place-items:center;font-size:32px;font-weight:900;color:var(--accent);background:var(--soft);border:3px solid white;box-shadow:0 5px 18px #102b4630,0 0 0 5px var(--soft)}
+h1{font-size:20px;line-height:1.25;margin:0 0 10px;color:#102b46}
+.message{font-size:13px;line-height:1.6;color:#60758a;margin:0 auto 18px;max-width:340px}
+.sound,.action{display:block;width:100%;padding:14px 12px;margin-top:10px;border-radius:11px;font-size:13px;font-weight:900;letter-spacing:.4px}
+.sound{border:1px solid #e6b7b3;background:#fff5f4;color:#a52b24}
+.action{text-decoration:none}
+.main-action{color:white;background:linear-gradient(110deg,#123b5e,#2875a8);box-shadow:0 6px 14px #153f642e;border:1px solid #ffffff50}
+.alt-action{color:#173c5c;background:#f4f7fa;border:1px solid #cbd8e3}
+.footer{text-align:center;padding:0 10px 16px;font-size:9px;letter-spacing:2px;color:#b4c9d9}
+</style>
+</head>
+<body>
+<main class="shell">
+<div class="green"></div>
+<header class="top">
+<img class="logo" src="/static/ips_logo.png" alt="IPS Logo" onerror="this.style.display='none'">
+<p class="brand">VEHICLE TRACKING SYSTEM</p>
+<p class="sub">INTEGRATED PARKING SERVICE</p>
+</header>
+<div class="visual">
+<svg class="car" viewBox="0 0 360 170" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="body" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff"/><stop offset=".35" stop-color="#a8c2d3"/><stop offset=".7" stop-color="#426983"/><stop offset="1" stop-color="#e3f0f6"/></linearGradient>
+<linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#b9eaff"/><stop offset="1" stop-color="#173a57"/></linearGradient>
+</defs>
+<ellipse cx="180" cy="140" rx="130" ry="12" fill="#000" opacity=".4"/>
+<path d="M43 111L58 88Q65 80 87 76L124 43Q137 31 157 31L225 38Q242 40 256 57L281 82L310 91Q324 96 326 111L321 126L38 126Z" fill="url(#body)" stroke="#d9efff" stroke-width="2"/>
+<path d="M91 75L131 43Q140 37 158 38L177 39L177 76Z" fill="url(#glass)" stroke="#d6e8f3" stroke-width="2"/>
+<path d="M185 39L222 43Q238 45 248 59L263 77L185 77Z" fill="url(#glass)" stroke="#d6e8f3" stroke-width="2"/>
+<path d="M180 39V78" stroke="#496b83" stroke-width="4"/>
+<path d="M43 111L65 109L62 119L39 119Z" fill="#fffbd6"/>
+<path d="M302 103L323 107L321 117L300 116Z" fill="#ff6c61"/>
+<path d="M85 126H278" stroke="#dff4ff" stroke-width="3"/>
+<circle cx="103" cy="124" r="23" fill="#101d2b"/><circle cx="103" cy="124" r="14" fill="#526f82" stroke="#d3e0e9" stroke-width="3"/><circle cx="103" cy="124" r="5" fill="#d9e6ed"/>
+<circle cx="267" cy="124" r="23" fill="#101d2b"/><circle cx="267" cy="124" r="14" fill="#526f82" stroke="#d3e0e9" stroke-width="3"/><circle cx="267" cy="124" r="5" fill="#d9e6ed"/>
+<path d="M28 145H332" stroke="#64b7df" stroke-width="2" opacity=".5"/>
+<path d="M49 151H90M270 151H311" stroke="#80c86b" stroke-width="3" stroke-linecap="round"/>
+</svg>
+</div>
+<section class="content" style="--accent:#b42318;--soft:#fff0ef">
+<div class="status">!</div>
+<h1>VEHICLE ALREADY DELIVERED</h1>
+<p class="message">This vehicle has already been delivered. Please check the ticket number and vehicle record.</p>
+
+<button class="sound" type="button" onclick="playErrorSound()">&#9654; &nbsp; PLAY ERROR SOUND</button>
+<a class="action main-action" href="/scan">SCAN ANOTHER TICKET</a>
+<a class="action alt-action" href="/">BACK TO DASHBOARD</a>
+</section>
+<footer class="footer">IPS &bull; PROFESSIONAL VALET OPERATIONS</footer>
+<div class="green"></div>
+</main>
+<script>
+function playErrorSound(){
+ try{
+  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
+  const ctx=new AC();if(ctx.state==="suspended")ctx.resume();
+  [240,170,240].forEach((f,i)=>{
+   const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+i*.2;
+   o.type="square";o.frequency.setValueAtTime(f,t);
+   g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.12,t+.02);
+   g.gain.exponentialRampToValueAtTime(.0001,t+.15);
+   o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+.16);
+  });
+ }catch(e){}
+}
+window.addEventListener("load",()=>setTimeout(playErrorSound,180));
+</script>
+</body>
+</html>
             """
 
         if not has_permission("operate"):
@@ -4905,88 +4954,94 @@ def scan_lookup():
         return redirect("/vehicle_search?by=plate&q=" + quote(ticket))
 
     return """
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-      <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-      <meta name="theme-color" content="#102b46">
-      <title>IPS | Vehicle Not Found</title>
-      <style>
-        *{box-sizing:border-box}
-        body{margin:0;min-height:100vh;padding:22px 14px;display:flex;align-items:center;
-        justify-content:center;font-family:Arial,sans-serif;color:#172b43;
-        background:linear-gradient(145deg,#eaf0f7,#f7f9fc 55%,#e8eef5)}
-        .wrap{width:100%;max-width:460px}
-        .brand{background:linear-gradient(135deg,#102b46,#245b87);
-        border-bottom:5px solid #328342;border-radius:20px 20px 0 0;
-        padding:22px 18px 19px;text-align:center;color:white}
-        .logo{display:block;max-width:180px;height:66px;max-height:66px;
-        object-fit:contain;background:white;border-radius:10px;padding:6px 12px;
-        margin:0 auto 12px}
-        .brand-title{font-size:14px;font-weight:800;letter-spacing:2px;margin:0}
-        .brand-sub{font-size:11px;color:#d6e4f1;margin:6px 0 0;letter-spacing:1px}
-        .card{background:white;padding:26px 22px 22px;border-radius:0 0 20px 20px;
-        box-shadow:0 14px 34px #102b461c;text-align:center}
-        .error-icon{width:68px;height:68px;margin:0 auto 15px;border-radius:50%;
-        display:grid;place-items:center;color:#b42318;background:#fff0ef;
-        border:1px solid #ffd3cf;font-size:38px;font-weight:700}
-        h1{font-size:21px;line-height:1.25;color:#9f241d;margin:0 0 10px}
-        .message{font-size:14px;line-height:1.6;color:#64748b;
-        margin:0 auto 20px;max-width:310px}
-        .sound{width:100%;padding:14px;border:1px solid #e2a29d;
-        border-radius:11px;background:#fff7f6;color:#a52b24;
-        font-size:14px;font-weight:800;cursor:pointer;margin-bottom:12px}
-        .primary{display:block;width:100%;padding:15px;border-radius:11px;
-        background:linear-gradient(135deg,#173f66,#28669b);color:white;
-        text-decoration:none;font-size:15px;font-weight:800;margin-bottom:11px}
-        .secondary{display:block;width:100%;padding:14px;border:1px solid #cbd8e6;
-        border-radius:11px;background:#f8fafc;color:#173f66;
-        text-decoration:none;font-size:14px;font-weight:700;margin-bottom:10px}
-        .footer{font-size:10px;color:#94a3b8;letter-spacing:1.4px;margin:20px 0 0}
-      </style>
-    </head>
-    <body>
-      <main class="wrap">
-        <header class="brand">
-          <img class="logo" src="/static/ips_logo.png" alt="IPS Logo"
-          onerror="this.style.display='none'">
-          <p class="brand-title">VEHICLE TRACKING SYSTEM</p>
-          <p class="brand-sub">INTEGRATED PARKING SERVICE</p>
-        </header>
-        <section class="card">
-          <div class="error-icon">!</div>
-          <h1>Ticket or Number Plate Not Found</h1>
-          <p class="message">Ticket number ya number plate check karein.
-          Barcode dobara scan karein ya number plate se search karein.</p>
-          <button class="sound" type="button" onclick="playErrorSound()">
-          &#9654; &nbsp; PLAY ERROR SOUND</button>
-          <a class="primary" href="/scan">&#8635; &nbsp; TRY AGAIN</a>
-          <a class="secondary" href="/vehicle_search?by=plate">SEARCH BY NUMBER PLATE</a>
-          <a class="secondary" href="/">BACK TO DASHBOARD</a>
-          <p class="footer">IPS &bull; SECURE VALET OPERATIONS</p>
-        </section>
-      </main>
-      <script>
-        function playErrorSound(){
-          try{
-            const AC=window.AudioContext||window.webkitAudioContext;
-            if(!AC)return;
-            const ctx=new AC();
-            if(ctx.state==="suspended")ctx.resume();
-            [240,170,240].forEach((f,i)=>{
-              const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+i*.2;
-              o.type="square";o.frequency.setValueAtTime(f,t);
-              g.gain.setValueAtTime(.0001,t);
-              g.gain.exponentialRampToValueAtTime(.12,t+.02);
-              g.gain.exponentialRampToValueAtTime(.0001,t+.15);
-              o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+.16);
-            });
-          }catch(e){}
-        }
-        window.addEventListener("load",()=>setTimeout(playErrorSound,180));
-      </script>
-    </body>
-    </html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#071d32">
+<title>IPS | Ticket or Number Plate Not Found</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;padding:20px 13px;display:flex;align-items:center;justify-content:center;font-family:Arial,sans-serif;background:radial-gradient(ellipse at 50% 0%,#315d7b,#102b46 55%,#061626);color:white}
+.shell{width:100%;max-width:490px;overflow:hidden;border:1px solid #ffffff35;border-radius:24px;background:linear-gradient(145deg,#173c5b,#0b2035 70%,#081a2b);box-shadow:0 25px 65px #0009}
+.green{height:4px;background:linear-gradient(90deg,#328342,#a4db83,#328342)}
+.top{text-align:center;padding:22px 15px 9px}
+.logo{width:185px;height:66px;object-fit:contain;background:white;border-radius:11px;padding:6px 12px;box-shadow:0 7px 20px #0005}
+.brand{font-size:12px;font-weight:900;letter-spacing:2px;margin:11px 0 4px}
+.sub{font-size:9px;color:#c1d5e4;letter-spacing:2px;margin:0}
+.visual{height:153px;display:flex;justify-content:center;align-items:center;filter:drop-shadow(0 15px 12px #0009)}
+.car{width:min(95%,340px);height:150px}
+.content{margin:0 13px 13px;padding:23px 19px 20px;background:linear-gradient(145deg,#fff,#e7eff6);color:#142d45;border-radius:18px;text-align:center;box-shadow:0 15px 35px #0005}
+.status{width:58px;height:58px;margin:-50px auto 13px;border-radius:50%;display:grid;place-items:center;font-size:32px;font-weight:900;color:var(--accent);background:var(--soft);border:3px solid white;box-shadow:0 5px 18px #102b4630,0 0 0 5px var(--soft)}
+h1{font-size:20px;line-height:1.25;margin:0 0 10px;color:#102b46}
+.message{font-size:13px;line-height:1.6;color:#60758a;margin:0 auto 18px;max-width:340px}
+.sound,.action{display:block;width:100%;padding:14px 12px;margin-top:10px;border-radius:11px;font-size:13px;font-weight:900;letter-spacing:.4px}
+.sound{border:1px solid #e6b7b3;background:#fff5f4;color:#a52b24}
+.action{text-decoration:none}
+.main-action{color:white;background:linear-gradient(110deg,#123b5e,#2875a8);box-shadow:0 6px 14px #153f642e;border:1px solid #ffffff50}
+.alt-action{color:#173c5c;background:#f4f7fa;border:1px solid #cbd8e3}
+.footer{text-align:center;padding:0 10px 16px;font-size:9px;letter-spacing:2px;color:#b4c9d9}
+</style>
+</head>
+<body>
+<main class="shell">
+<div class="green"></div>
+<header class="top">
+<img class="logo" src="/static/ips_logo.png" alt="IPS Logo" onerror="this.style.display='none'">
+<p class="brand">VEHICLE TRACKING SYSTEM</p>
+<p class="sub">INTEGRATED PARKING SERVICE</p>
+</header>
+<div class="visual">
+<svg class="car" viewBox="0 0 360 170" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="body" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff"/><stop offset=".35" stop-color="#a8c2d3"/><stop offset=".7" stop-color="#426983"/><stop offset="1" stop-color="#e3f0f6"/></linearGradient>
+<linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#b9eaff"/><stop offset="1" stop-color="#173a57"/></linearGradient>
+</defs>
+<ellipse cx="180" cy="140" rx="130" ry="12" fill="#000" opacity=".4"/>
+<path d="M43 111L58 88Q65 80 87 76L124 43Q137 31 157 31L225 38Q242 40 256 57L281 82L310 91Q324 96 326 111L321 126L38 126Z" fill="url(#body)" stroke="#d9efff" stroke-width="2"/>
+<path d="M91 75L131 43Q140 37 158 38L177 39L177 76Z" fill="url(#glass)" stroke="#d6e8f3" stroke-width="2"/>
+<path d="M185 39L222 43Q238 45 248 59L263 77L185 77Z" fill="url(#glass)" stroke="#d6e8f3" stroke-width="2"/>
+<path d="M180 39V78" stroke="#496b83" stroke-width="4"/>
+<path d="M43 111L65 109L62 119L39 119Z" fill="#fffbd6"/>
+<path d="M302 103L323 107L321 117L300 116Z" fill="#ff6c61"/>
+<path d="M85 126H278" stroke="#dff4ff" stroke-width="3"/>
+<circle cx="103" cy="124" r="23" fill="#101d2b"/><circle cx="103" cy="124" r="14" fill="#526f82" stroke="#d3e0e9" stroke-width="3"/><circle cx="103" cy="124" r="5" fill="#d9e6ed"/>
+<circle cx="267" cy="124" r="23" fill="#101d2b"/><circle cx="267" cy="124" r="14" fill="#526f82" stroke="#d3e0e9" stroke-width="3"/><circle cx="267" cy="124" r="5" fill="#d9e6ed"/>
+<path d="M28 145H332" stroke="#64b7df" stroke-width="2" opacity=".5"/>
+<path d="M49 151H90M270 151H311" stroke="#80c86b" stroke-width="3" stroke-linecap="round"/>
+</svg>
+</div>
+<section class="content" style="--accent:#b42318;--soft:#fff0ef">
+<div class="status">!</div>
+<h1>Ticket or Number Plate Not Found</h1>
+<p class="message">Ticket number ya number plate check karein. Barcode dobara scan karein ya number plate se search karein.</p>
+
+<button class="sound" type="button" onclick="playErrorSound()">&#9654; &nbsp; PLAY ERROR SOUND</button>
+<a class="action main-action" href="/scan">&#8635; &nbsp; TRY AGAIN</a>
+<a class="action alt-action" href="/vehicle_search?by=plate">SEARCH BY NUMBER PLATE</a>
+<a class="action alt-action" href="/">BACK TO DASHBOARD</a>
+</section>
+<footer class="footer">IPS &bull; PROFESSIONAL VALET OPERATIONS</footer>
+<div class="green"></div>
+</main>
+<script>
+function playErrorSound(){
+ try{
+  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
+  const ctx=new AC();if(ctx.state==="suspended")ctx.resume();
+  [240,170,240].forEach((f,i)=>{
+   const o=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime+i*.2;
+   o.type="square";o.frequency.setValueAtTime(f,t);
+   g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.12,t+.02);
+   g.gain.exponentialRampToValueAtTime(.0001,t+.15);
+   o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+.16);
+  });
+ }catch(e){}
+}
+window.addEventListener("load",()=>setTimeout(playErrorSound,180));
+</script>
+</body>
+</html>
     """
 
 
