@@ -137,10 +137,19 @@ def ips_service_worker():
     response.headers["Cache-Control"] = "no-cache"
     return response
 
+@app.route("/.well-known/assetlinks.json")
+def android_assetlinks():
+    return send_from_directory(
+        os.path.join(app.root_path, ".well-known"),
+        "assetlinks.json",
+        mimetype="application/json"
+    )
+
+
 @app.before_request
 def verify_logged_in_account():
     # Static assets do not need a database login check.
-    if request.endpoint == "static":
+    if request.endpoint in ("static", "android_assetlinks"):
         return None
 
     username = session.get("user")

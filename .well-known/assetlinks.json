@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.onrender.ips_vehicle_tracking.twa",
+        "sha256_cert_fingerprints": ["C1:8E:A9:E6:50:4F:36:62:A1:5A:04:04:AD:78:A8:5A:8A:01:8C:2E:18:16:E3:0C:11:CC:85:EB:1E:A0:D3:A3"]
+      }
+    }]
