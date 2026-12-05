@@ -1,4 +1,4 @@
-from flask import Flask, request, redirect, session, render_template_string
+from flask import Flask, request, redirect, session, render_template_string, send_from_directory
 import os
 import sys
 import json
@@ -88,12 +88,54 @@ def database():
     return DatabaseCompat()
 
 def automatic_daily_backup(response):
+    if response.mimetype == "text/html":
+        html = response.get_data(as_text=True)
+        if "<!-- IPS PWA -->" not in html:
+            pwa_head = '''
+<!-- IPS PWA -->
+<meta name="theme-color" content="#102b46">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/icons/ips-180.png">
+'''
+            pwa_script = '''
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("/service-worker.js")
+      .catch(function (error) {
+        console.error("IPS service worker registration failed:", error);
+      });
+  });
+}
+</script>
+'''
+            if "</head>" in html:
+                html = html.replace("</head>", pwa_head + "</head>", 1)
+            if "</body>" in html:
+                html = html.replace("</body>", pwa_script + "</body>", 1)
+            response.set_data(html)
     return response
 
 @app.after_request
 def run_automatic_backup(response):
     return automatic_daily_backup(response)
 
+
+
+
+@app.route("/service-worker.js")
+def ips_service_worker():
+    response = send_from_directory(
+        app.static_folder,
+        "service-worker.js",
+        mimetype="application/javascript"
+    )
+    response.headers["Service-Worker-Allowed"] = "/"
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 
 @app.before_request
 def verify_logged_in_account():
