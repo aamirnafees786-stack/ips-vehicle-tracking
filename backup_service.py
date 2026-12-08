@@ -60,9 +60,10 @@ def storage_headers():
     token = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
     if not token:
         raise RuntimeError("SUPABASE_SERVICE_ROLE_KEY is missing")
+    # Supabase sb_secret keys are not JWTs.
+    # Send them through the apikey header only.
     return {
         "apikey": token,
-        "Authorization": "Bearer " + token,
     }
 
 def check_environment():
