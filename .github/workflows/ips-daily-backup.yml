@@ -1,0 +1,62 @@
+name: IPS Daily Encrypted Database Backup
+
+on:
+  schedule:
+    - cron: "0 22 * * *"  # 02:00 UAE time (UTC+4)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ips-daily-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    env:
+      SUPABASE_URL: https://tzjbmtqodhoesivqnldq.supabase.co
+      SUPABASE_HOST: aws-1-ap-northeast-1.pooler.supabase.com
+      SUPABASE_PORT: "5432"
+      SUPABASE_DB: postgres
+      SUPABASE_USER: postgres.tzjbmtqodhoesivqnldq
+      IPS_BACKUP_BUCKET: ips-backups
+      IPS_BACKUP_RETRY_SECONDS: "600"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PostgreSQL 18 client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl ca-certificates gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor --yes -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-18
+          pg_dump --version
+          pg_restore --version
+
+      - name: Install backup dependencies
+        run: |
+          python -m pip install --disable-pip-version-check "requests>=2.31,<3" "cryptography>=44,<52" "psycopg[binary]>=3.3,<4"
+
+      - name: Run offline encryption self-test
+        run: python backup_service.py --self-test
+
+      - name: Create, encrypt, upload and verify backup
+        env:
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          IPS_BACKUP_ENCRYPTION_KEY: ${{ secrets.IPS_BACKUP_ENCRYPTION_KEY }}
+        run: python backup_service.py --run
