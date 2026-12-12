@@ -4335,6 +4335,7 @@ def home():
     return render_template_string(
         PAGE,
         has_permission=has_permission,
+        is_gm=is_gm,
         error=error,
         message=message,
         staff=staff,

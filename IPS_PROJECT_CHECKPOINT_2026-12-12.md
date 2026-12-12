@@ -277,3 +277,10 @@ Do not deploy or mutate database without explicit approval.
 - No registration or approval records were created during verification.
 - No code commit, push, or deployment has occurred.
 - Next: obtain explicit user approval for Staging-only code deployment, then run one combined hosted browser test for Account Management and Confirmation Popup/Sounds.
+
+## Staging Git commit and push
+- Commit created: `01961b3` — Complete account management and confirmation dialogs.
+- Branch: `staging`.
+- Successfully pushed `origin/staging` (`30cdfb4` -> `01961b3`).
+- Production `main` was not pushed or modified.
+- Next: verify Staging Render deployment, then perform one combined hosted browser test for Account Management and Confirmation Popup/Sounds.
