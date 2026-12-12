@@ -1,0 +1,34 @@
+IPS VEHICLE TRACKING SYSTEM — v0.10.6 OCR UPDATE
+
+Based on v0.10.5. Existing IPS branding, workflows, permissions, database schema,
+and production connection settings are unchanged.
+
+NEW
+- General Photo / Parking Ticket Text Scanner added to Vehicle Receiving.
+- Accepts any image from camera or gallery, not only a number-plate crop.
+- Runs English + Arabic OCR on the original image and an enhanced grayscale/
+  contrast version, then keeps the result with the higher OCR confidence score.
+- Displays the complete recognized text in an editable text area.
+- Attempts conservative auto-fill when a ticket has recognizable labels for
+  ticket number, plate number/code, guest name, room, emirate/country, car type,
+  colour, or parking location. Arabic label variants are included for ticket,
+  plate, guest, and room fields.
+- The existing receiving number-plate photo OCR now also uses the two image
+  enhancement passes before parsing the plate.
+- OCR-filled fields remain editable and must be checked against the original.
+
+IMPORTANT LIMITATIONS
+- OCR engine remains Tesseract.js 5 with English + Arabic models; this is not a
+  dedicated handwriting-recognition model or a trained GCC ALPR engine.
+- Neat handwriting may be recognized, but cursive, faint, crossed-out, tilted,
+  low-resolution, or overlapping handwriting can be misread or missed.
+- Auto-fill is label-based and intentionally avoids guessing fields from random
+  numbers/words. Unlabelled ticket layouts may show all text but fill few fields.
+- OCR confidence is an engine score, not a guarantee of correctness.
+- The image is processed in the user's browser; OCR does not upload the image
+  to the IPS server. Tesseract language files are loaded from the configured CDN.
+- Test with real UAE parking tickets, handwritten samples, Arabic/English forms,
+  and all supported mobile browsers before operational use.
+
+SAFETY
+- No database schema migration, production database change, deployment, or push.

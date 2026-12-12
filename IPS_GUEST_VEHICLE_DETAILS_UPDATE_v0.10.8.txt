@@ -1,0 +1,35 @@
+IPS VEHICLE TRACKING SYSTEM — GUEST & VEHICLE DETAILS UPDATE
+Version: v0.10.8
+Base: v0.10.7
+
+ADDITIONS
+- Guest permanent contact country, country code and number are separate vehicle-record fields.
+- Guest contact is distinct from delivery identity mobile used for Missing / Forgot Ticket verification.
+- Guest contact is validated against supported country/country-code pairs and normalized to digits in the number field.
+- Vehicle Model is stored separately; existing Car Type/Brand data remains unchanged.
+- Mulkiya / registration number and expiry date fields added.
+- Key status choices added: Key with Guest; Key Forgotten in Car; Key in the Car.
+- Vehicle issue choices added: Battery Down; Car Not Starting; Tyre Punctured; Other, with optional detail text.
+- New details appear in online receiving, online vehicle correction, vehicle search/records, vehicle detail/ticket display, offline receiving, and offline synchronization.
+- Valet correction form includes guest contact fields while retaining its existing restriction on vehicle/plate and parking corrections.
+- Manager correction form includes the additional vehicle and Mulkiya fields. All changes continue to use the existing reason and audit-history mechanism.
+- Added an idempotent additive staging migration and included it in the guarded staging bootstrap.
+
+PRESERVED
+- Existing Missing / Forgot Ticket and Without Ticket flows.
+- Delivery identity type, identity number and delivery mobile remain separate.
+- Existing vehicle brand, plate, emirate/country, colour, payment, receiving/delivery, damage reports, second-vehicle approvals, fine checks, parking alerts, notifications, staff monitoring and offline workflows.
+- No existing columns or records are dropped or overwritten by the new migration.
+
+LIMITATIONS / NOT INCLUDED IN THIS PATCH
+- Mulkiya document/photo upload is not included; this patch stores Mulkiya number and expiry date only.
+- Biometric login remains a requested item for a separate secure WebAuthn implementation/review; it is not claimed as implemented.
+- Payment remains the existing single current payment record per vehicle, not a multi-transaction ledger.
+- Real-device offline testing and staging database migration/runtime testing remain pending.
+
+VERIFICATION
+- Full Python unit suite: 172 tests passed.
+- Python compile checks passed for application and staging migration files.
+- JavaScript syntax check passed for static/offline-work.js.
+- No database migration was executed; no staging or production database was changed.
+- No deployment or GitHub push was performed.

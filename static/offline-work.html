@@ -1,0 +1,294 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#123b63">
+<title>IPS Secure Offline Workspace</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:14px;background:#f2f5f9;color:#172334;font-family:Arial,sans-serif}
+main{max-width:760px;margin:12px auto;background:white;padding:18px;border-radius:14px;box-shadow:0 2px 12px #0001}
+h2,h3{color:#123b63}
+input,select,textarea,button{width:100%;padding:12px;margin:6px 0 12px;border-radius:8px;font-size:15px}
+input,select,textarea{border:1px solid #bdc8d4;background:white}
+button{border:0;background:#123b63;color:white;font-weight:bold}
+button:disabled{opacity:.5}
+.secondary{background:#526579}
+.danger{background:#a52b2b}
+.status{padding:12px;background:#eef3f8;border-radius:8px;margin:12px 0;overflow-wrap:anywhere}
+
+.status{display:block;padding:13px 15px;border-radius:12px;margin:12px 0;
+  font-size:14px;font-weight:600;line-height:1.5;overflow-wrap:anywhere;
+  border:1px solid transparent;box-shadow:0 4px 12px rgba(18,59,99,.08);
+  transition:background .2s ease,border-color .2s ease}
+.status-info{background:#eaf5ff;color:#174b78;border-color:#c8e3fa}
+.status-success{background:#eaf8ef;color:#17643a;border-color:#bfe8cd}
+.status-error{background:#fff0f0;color:#9b2929;border-color:#f3caca}
+.section{border:1px solid #dce3eb;border-radius:10px;padding:14px;margin:16px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+small{color:#596879}
+.vehicle{padding:12px;border:1px solid #dce3eb;border-radius:8px;margin:8px 0}
+.vehicle button{margin-bottom:0}
+.hidden{display:none!important}
+label{display:block;font-weight:bold;font-size:14px;margin-top:4px}
+hr{border:0;border-top:1px solid #ddd;margin:18px 0}
+@media(max-width:520px){.grid{grid-template-columns:1fr}main{padding:13px}}
+</style>
+</head>
+<body>
+<main>
+<h2>IPS Secure Offline Workspace</h2>
+
+<p id="connection" class="status">Checking connection...</p>
+
+<section id="lockSection">
+<label>IPS Username</label>
+<input id="username" autocomplete="username" placeholder="IPS username">
+
+<label>Offline PIN (minimum 6 characters)</label>
+<input id="offlinePin" type="password" autocomplete="off" placeholder="Create or enter PIN">
+
+<button id="unlockButton">Unlock / Create Secure Storage</button>
+</section>
+
+<section id="workspace" class="hidden">
+<p id="account">Account: Locked</p>
+<p id="vehicleCount">Saved vehicles: 0</p>
+<p id="lastUpdate">Last update: Not available</p>
+
+<button id="refreshButton" class="secondary">Download / Refresh Vehicle Data</button>
+<button id="syncButton">Sync Pending Operations</button>
+
+<div id="message" class="status">Offline workspace ready.</div>
+
+<hr>
+<h3>Vehicle Search</h3>
+<input id="searchInput" placeholder="Search plate, ticket, guest or room">
+<button id="searchButton">Search Saved Vehicles</button>
+<div id="searchResults"></div>
+
+<hr>
+<section class="section">
+<h3>1. Receive Vehicle</h3>
+
+<label>Ticket Type</label>
+<select id="received_ticket_type">
+<option value="with_ticket">With Ticket</option>
+<option value="without_ticket">Without Ticket</option>
+</select>
+
+<label>Ticket Number</label>
+<input id="ticket_number" placeholder="Enter ticket number">
+
+<label>Plate Number</label>
+<input id="plate_number" placeholder="Vehicle plate number">
+
+<div class="grid">
+<div>
+<label>Plate Code</label>
+<input id="plate_code" placeholder="Plate code">
+</div>
+<div>
+<label>Emirate</label>
+<select id="emirate">
+<option value="">Select Emirate</option>
+</select>
+</div>
+</div>
+
+<label>Emirate Arabic</label>
+<input id="emirate_arabic" placeholder="Optional">
+
+<div class="grid">
+<div>
+<label>Plate Category</label>
+<select id="plate_category"></select>
+</div>
+<div>
+<label>Car Brand / Type</label>
+<select id="car_type"></select>
+</div>
+</div>
+
+<div class="grid">
+<div>
+<label>Color</label>
+<select id="color"></select>
+</div>
+<div>
+<label>Shift</label>
+<select id="shift"></select>
+</div>
+</div>
+
+<label>Guest Type</label>
+<select id="guest_type"></select>
+
+<label>Received By / Staff</label>
+<select id="received_staff_id">
+<option value="">Select Staff</option>
+</select>
+
+<div class="grid">
+<div>
+<label>Guest Name</label>
+<input id="guest_name" placeholder="Guest name">
+</div>
+<div>
+<label>Room Number</label>
+<input id="room_number" placeholder="Room number">
+</div>
+</div>
+<div class="grid"><div><label>Guest Contact Country</label><select id="guest_contact_country"><option value="">Select country</option><option>United Arab Emirates</option><option>Pakistan</option><option>Saudi Arabia</option><option>India</option><option>Oman</option><option>Bahrain</option><option>Qatar</option><option>Kuwait</option><option>United Kingdom</option><option>United States / Canada</option></select></div><div><label>Country Code</label><select id="guest_contact_country_code"><option value="">Select code</option><option>+971</option><option>+92</option><option>+966</option><option>+91</option><option>+968</option><option>+973</option><option>+974</option><option>+965</option><option>+44</option><option>+1</option></select></div></div>
+<label>Guest Permanent Contact Number</label><input id="guest_contact_number" inputmode="tel" placeholder="Separate from delivery identity mobile">
+<div class="grid"><div><label>Vehicle Model</label><input id="vehicle_model" placeholder="e.g. Camry / Patrol"></div><div><label>Mulkiya Number</label><input id="mulkiya_number" maxlength="60"></div></div>
+<div class="grid"><div><label>Mulkiya Expiry</label><input id="mulkiya_expiry_date" type="date"></div><div><label>Key Status</label><select id="key_status"><option value="">Not recorded</option><option>Key with Guest</option><option>Key Forgotten in Car</option><option>Key in the Car</option></select></div></div>
+<div class="grid"><div><label>Vehicle Issue</label><select id="vehicle_issue"><option value="">None / Not recorded</option><option>Battery Down</option><option>Car Not Starting</option><option>Tyre Punctured</option><option>Other</option></select></div><div><label>Other Issue Details</label><input id="vehicle_issue_details" maxlength="300"></div></div>
+
+<label>Parking Location</label>
+<input id="parking_location" placeholder="Parking location">
+
+<h4>Payment Details</h4>
+<div class="grid"><div><label>Amount</label><input id="payment_amount" type="number" min="0" step="0.01" placeholder="0.00"></div><div><label>Method</label><select id="payment_method"><option value="">Not selected</option><option>Card</option><option>Cash</option><option>Online</option><option>Bank</option></select></div></div>
+<label>Transaction / Bill Reference</label><input id="payment_reference" placeholder="Reference number">
+<label>Payment Status</label><select id="payment_status"><option value="unpaid">Unpaid</option><option value="paid">Paid</option><option value="partial">Partial</option><option value="refunded">Refunded</option></select>
+
+<h4>Receiving Condition / Damage</h4>
+<label>Condition</label><select id="receive_condition_label"><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
+<svg id="offlineReceiveDiagram" viewBox="0 0 600 300" style="width:100%;max-width:600px;background:#f6f8fa;border:1px solid #ccd5dd;touch-action:manipulation"><rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/><rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/><g id="offlineReceiveMarks"></g></svg>
+<button type="button" class="secondary" id="clearOfflineReceiveMarks">Clear marks</button>
+<textarea id="receive_condition_remarks" rows="2" placeholder="Condition remarks"></textarea><input id="receive_condition_reason" value="Initial receiving inspection" placeholder="Inspection reason"><label>Damage Photo (optional, max 5 MB)</label><input id="receive_condition_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
+<label>Remarks</label>
+<textarea id="remarks" rows="2"></textarea>
+
+<button id="receiveButton">Save Vehicle Locally</button>
+</section>
+
+<section class="section">
+<h3>2. Deliver Vehicle</h3>
+<p id="selectedVehicle">Select a pending vehicle from Search Results.</p>
+<input id="delivery_vehicle_id" type="hidden">
+
+<label>Delivery Ticket Status</label>
+<select id="delivery_reason">
+<option value="normal_ticket">Normal Ticket</option>
+<option value="missing_ticket">Missing Ticket</option>
+<option value="without_ticket">Without Ticket</option>
+</select>
+
+<label>Identity Type</label>
+<select id="delivery_identity_type">
+<option value="">Select Identity</option>
+<option value="emirates_id">Emirates ID</option>
+<option value="passport">Passport</option>
+<option value="driving_licence">Driving Licence</option>
+<option value="mobile">Mobile</option>
+</select>
+
+<label>Identity Number / Mobile</label>
+<input id="delivery_identity_number" placeholder="Identity number">
+
+<label>Mobile Country Code</label>
+<select id="delivery_country_code">
+<option>+971</option><option>+92</option><option>+966</option>
+<option>+91</option><option>+968</option><option>+973</option>
+<option>+974</option><option>+965</option><option>+44</option>
+<option>+1</option>
+</select>
+
+<label>Received By</label>
+<select id="receiver_type">
+<option value="">Select Receiver</option>
+<option value="staff">Staff</option>
+<option value="guest">Guest</option>
+<option value="self">Self</option>
+</select>
+
+<label>Delivery Staff</label>
+<select id="delivery_staff_id">
+<option value="">Select Staff</option>
+</select>
+
+<label>Guest Receiver Name</label>
+<input id="guest_receiver_name" placeholder="Receiver name">
+
+<div class="grid">
+<div>
+<label>Delivery Date</label>
+<input id="delivery_date" type="date">
+</div>
+<div>
+<label>Delivery Hour (24h)</label>
+<input id="delivery_hour" type="number" min="0" max="23" placeholder="Hour">
+</div>
+</div>
+
+<label>Delivery Minute</label>
+<input id="delivery_minute" type="number" min="0" max="59" placeholder="Minute">
+
+<label>Delivery Remarks</label>
+<textarea id="delivery_remarks" rows="2"></textarea>
+<h4>Delivery Condition / Damage</h4>
+<label>Condition</label><select id="delivery_condition_label"><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
+<svg id="offlineDeliveryDiagram" viewBox="0 0 600 300" style="width:100%;max-width:600px;background:#f6f8fa;border:1px solid #ccd5dd;touch-action:manipulation"><rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/><rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/><g id="offlineDeliveryMarks"></g></svg>
+<button type="button" class="secondary" id="clearOfflineDeliveryMarks">Clear marks</button>
+<textarea id="delivery_condition_remarks" rows="2" placeholder="Delivery condition remarks"></textarea><input id="delivery_condition_reason" value="Delivery condition inspection" placeholder="Inspection reason"><label>Damage Photo (optional, max 5 MB)</label><input id="delivery_condition_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
+
+<h4>Payment Details</h4>
+<div class="grid"><div><label>Amount</label><input id="delivery_payment_amount" type="number" min="0" step="0.01" placeholder="Leave blank to keep current"></div><div><label>Method</label><select id="delivery_payment_method"><option value="">Keep current</option><option>Card</option><option>Cash</option><option>Online</option><option>Bank</option></select></div></div>
+<label>Transaction / Bill Reference</label><input id="delivery_payment_reference" placeholder="Leave blank to keep current">
+<label>Payment Status</label><select id="delivery_payment_status"><option value="">Keep current</option><option value="unpaid">Unpaid</option><option value="paid">Paid</option><option value="partial">Partial</option><option value="refunded">Refunded</option></select>
+
+<button id="deliveryButton">Save Delivery Locally</button>
+</section>
+
+<section class="section">
+<h3>3. Hotel Guest Check-Out</h3>
+
+<label>Guest Name</label>
+<input id="checkout_guest_name" placeholder="Guest name">
+
+<label>Room Number</label>
+<input id="checkout_room_number" placeholder="Room number">
+
+<div class="grid">
+<div>
+<label>Check-Out Date</label>
+<input id="checkout_date" type="date">
+</div>
+<div>
+<label>Check-Out Time (24h)</label>
+<input id="checkout_time" type="time">
+</div>
+</div>
+
+<label>Remarks</label>
+<textarea id="checkout_remarks" rows="2"></textarea>
+
+<button id="checkoutButton">Save Guest Check-Out Locally</button>
+</section>
+
+<section class="section">
+<h3>4. Pending Sync Operations</h3>
+<p id="queueCount">Pending operations: 0</p>
+<div id="queueList"></div>
+<button id="syncButtonBottom" class="secondary">Sync Now</button>
+</section>
+
+</section>
+
+<p id="lockMessage" class="status">Log in online first to create secure offline storage.</p>
+
+<small>
+Offline records are encrypted on this device. Your PIN is not saved.
+If you forget your PIN, encrypted data cannot be recovered.
+Use HTTPS when accessing the hosted application.
+Offline records may become outdated until refreshed and synced.
+</small>
+</main>
+
+<script src="/static/offline-work.js?v=20261210-ips-condition-integration-1"></script>
+</body>
+</html>

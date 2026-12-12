@@ -1,0 +1,9 @@
+IPS Vehicle Tracking System
+Working Copy: v0.11.0
+Base: v0.10.9
+Patch: HTTPS-bound WebAuthn passkey login and device management
+Passkey RP ID: ips-vehicle-tracking.onrender.com
+Passkey origin: https://ips-vehicle-tracking.onrender.com
+Database migration: included, staging-only, not executed
+Deployment: not performed
+Production database: not accessed or changed

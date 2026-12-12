@@ -1,12 +1,32 @@
-from flask import Flask, request, redirect, session, render_template_string, send_from_directory
+from flask import Flask, request, redirect, session, render_template_string, send_from_directory, jsonify
 import os
 import sys
+import time
 import json
+import hashlib
+import base64
+import uuid
+import re
+import secrets
+import hmac
+import html
 import psycopg
 from psycopg.rows import dict_row
-from getpass import getpass
 from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime
+from zoneinfo import ZoneInfo
+from urllib.parse import urlsplit
+from webauthn import (
+    generate_registration_options, verify_registration_response,
+    generate_authentication_options, verify_authentication_response,
+    options_to_json, base64url_to_bytes,
+)
+from webauthn.helpers.structs import (
+    AuthenticatorSelectionCriteria, ResidentKeyRequirement,
+    UserVerificationRequirement, PublicKeyCredentialDescriptor,
+)
+from decimal import Decimal, InvalidOperation
+from ips_db_config import database_settings
 
 app = Flask(__name__)
 SECRET_KEY = os.environ.get("FLASK_SECRET_KEY")
@@ -16,16 +36,42 @@ if not SECRET_KEY:
     SECRET_KEY = os.urandom(32)
 app.secret_key = SECRET_KEY
 
-SUPABASE_HOST = "aws-1-ap-northeast-1.pooler.supabase.com"
-SUPABASE_PORT = 5432
-SUPABASE_DB = "postgres"
-SUPABASE_USER = "postgres.tzjbmtqodhoesivqnldq"
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SECURE=os.environ.get(
+        "SESSION_COOKIE_SECURE", "true"
+    ).strip().lower() in ("1", "true", "yes", "on"),
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_PERMANENT=False,
+    SESSION_REFRESH_EACH_REQUEST=False,
+)
 
-SUPABASE_PASSWORD = os.environ.get("SUPABASE_DB_PASSWORD")
-if not SUPABASE_PASSWORD:
-    if not sys.stdin.isatty():
-        raise RuntimeError("SUPABASE_DB_PASSWORD environment variable is required.")
-    SUPABASE_PASSWORD = getpass("Supabase database password: ")
+# Fail-closed configuration: there are no embedded connection defaults.
+# Staging must be explicitly selected and its project ref/user must match.
+SUPABASE_SETTINGS = database_settings()
+
+# WebAuthn relies on the exact HTTPS origin and hostname used by staff devices.
+WEBAUTHN_RP_ID = os.environ.get(
+    "IPS_WEBAUTHN_RP_ID", "ips-vehicle-tracking.onrender.com"
+).strip().lower()
+WEBAUTHN_ORIGIN = os.environ.get(
+    "IPS_WEBAUTHN_ORIGIN", "https://ips-vehicle-tracking.onrender.com"
+).strip().rstrip("/")
+_origin_parts = urlsplit(WEBAUTHN_ORIGIN)
+if (
+    _origin_parts.scheme != "https"
+    or _origin_parts.hostname != WEBAUTHN_RP_ID
+    or _origin_parts.netloc != WEBAUTHN_RP_ID
+    or _origin_parts.path not in ("", "/")
+    or _origin_parts.query
+    or _origin_parts.fragment
+    or _origin_parts.username
+    or _origin_parts.password
+):
+    raise RuntimeError(
+        "Invalid WebAuthn configuration: set IPS_WEBAUTHN_RP_ID and "
+        "IPS_WEBAUTHN_ORIGIN to the exact HTTPS Render hostname."
+    )
 
 class CursorCompat:
     def __init__(self, cursor):
@@ -49,13 +95,7 @@ class CursorCompat:
 class DatabaseCompat:
     def __init__(self):
         self.conn = psycopg.connect(
-            host=SUPABASE_HOST,
-            port=SUPABASE_PORT,
-            dbname=SUPABASE_DB,
-            user=SUPABASE_USER,
-            password=SUPABASE_PASSWORD,
-            sslmode="require",
-            connect_timeout=10,
+            **SUPABASE_SETTINGS,
             keepalives=1,
             keepalives_idle=30,
             keepalives_interval=10,
@@ -87,21 +127,126 @@ class DatabaseCompat:
 def database():
     return DatabaseCompat()
 
+_AUDIT_SESSION_ACTOR = object()
+
+def write_audit_log(con, action, status, target_type=None,
+                    target_id=None, details=None,
+                    actor_username=_AUDIT_SESSION_ACTOR,
+                    actor_role=_AUDIT_SESSION_ACTOR):
+    """Write an audit event inside the caller's database transaction."""
+    if status not in ("success", "failed", "blocked"):
+        raise ValueError("Invalid audit status")
+    if not isinstance(details, (dict, type(None))):
+        raise ValueError("Audit details must be a dictionary")
+
+    if actor_username is _AUDIT_SESSION_ACTOR:
+        actor_username = session.get("user")
+    if actor_role is _AUDIT_SESSION_ACTOR:
+        actor_role = session.get("role")
+
+    con.execute("""
+        INSERT INTO audit_logs
+        (actor_username, actor_role, action, target_type,
+         target_id, status, details)
+        VALUES (?, ?, ?, ?, ?, ?, ?::jsonb)
+    """, (
+        actor_username, actor_role, action, target_type,
+        str(target_id) if target_id is not None else None,
+        status, json.dumps(details or {}, ensure_ascii=False)
+    ))
+
+
+
+def audit_vehicle_operation_attempt(action, status, target_type="vehicle",
+                                   target_id=None, details=None):
+    """Save failed/blocked vehicle-operation audit in a separate transaction."""
+    audit_con = None
+    try:
+        audit_con = database()
+        write_audit_log(
+            audit_con, action, status,
+            target_type=target_type,
+            target_id=target_id,
+            details=details or {}
+        )
+        audit_con.commit()
+    except Exception:
+        if audit_con:
+            audit_con.rollback()
+        app.logger.exception("Vehicle operation audit failed: %s", action)
+    finally:
+        if audit_con:
+            audit_con.close()
+
+
+
+def create_notification(con, event_type, title, message, target_roles,
+                        target_type=None, target_id=None, action_url=None):
+    """Persist an in-app notification in the same transaction as its event."""
+    allowed_roles = [str(role) for role in (target_roles or []) if role]
+    if not allowed_roles:
+        return None
+    row = con.execute("""
+        INSERT INTO app_notifications
+            (event_type, title, message, target_roles, target_type, target_id, action_url)
+        VALUES (?, ?, ?, ?::jsonb, ?, ?, ?)
+        RETURNING id
+    """, (event_type[:60], title[:160], message[:500],
+          json.dumps(allowed_roles, ensure_ascii=False), target_type,
+          str(target_id) if target_id is not None else None,
+          action_url[:300] if action_url else None)).fetchone()
+    return row["id"] if row else None
+
+
+def record_staff_activity(con, username, role, event_type, source="web"):
+    """Append a staff/account login lifecycle event in the caller transaction."""
+    if event_type not in ("login", "logout", "session_expired"):
+        raise ValueError("Invalid staff activity event")
+    user = con.execute(
+        "SELECT id FROM users WHERE username=?", (username,)
+    ).fetchone()
+    staff = None
+    if user:
+        staff = con.execute(
+            "SELECT id, name FROM staff WHERE user_id=? ORDER BY id DESC LIMIT 1",
+            (user["id"],)
+        ).fetchone()
+    con.execute("""
+        INSERT INTO staff_activity
+            (user_id, staff_id, username, staff_name, role, event_type, source)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, (user["id"] if user else None, staff["id"] if staff else None,
+          str(username or "")[:256], str(staff["name"] if staff else "")[:120],
+          str(role or "")[:80], event_type, str(source or "web")[:30]))
+
+
+def notification_roles_for_permission(permission):
+    """Return only fixed roles allowed to see a notification category."""
+    roles = [role for role, permissions in ROLE_PERMISSION_DEFAULTS.items()
+             if permissions.get(permission) is True]
+    roles.extend(role for role in ADMIN_ROLES if role not in roles)
+    return roles
+
+
 def automatic_daily_backup(response):
-    if response.mimetype == "text/html":
-        html = response.get_data(as_text=True)
-        if "<!-- IPS PWA -->" not in html:
-            pwa_head = '''
-<!-- IPS PWA -->
+    if response.mimetype != "text/html":
+        return response
+
+    if getattr(response, "direct_passthrough", False):
+        response.direct_passthrough = False
+
+    html = response.get_data(as_text=True)
+
+    if "<!-- IPS PWA -->" not in html:
+        pwa_head = """<!-- IPS PWA -->
 <meta name="theme-color" content="#102b46">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="/static/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/static/icons/ips-180.png">
-'''
-            pwa_script = '''
-<script>
+"""
+        pwa_script = """<script>
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
     navigator.serviceWorker.register("/service-worker.js")
@@ -111,13 +256,68 @@ if ("serviceWorker" in navigator) {
   });
 }
 </script>
-'''
-            if "</head>" in html:
-                html = html.replace("</head>", pwa_head + "</head>", 1)
-            if "</body>" in html:
-                html = html.replace("</body>", pwa_script + "</body>", 1)
-            response.set_data(html)
+"""
+        if "</head>" in html:
+            html = html.replace("</head>", pwa_head + "</head>", 1)
+        if "</body>" in html:
+            html = html.replace("</body>", pwa_script + "</body>", 1)
+
+    csrf_token = session.get("_csrf_token")
+    if not csrf_token:
+        csrf_token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = csrf_token
+
+    if not re.search(r'<meta\s+name=["\']csrf-token["\']', html, re.I):
+        csrf_meta = (
+            '<meta name="csrf-token" content="' + csrf_token + '">'
+        )
+        html = re.sub(
+            r"</head\s*>",
+            lambda match: csrf_meta + match.group(0),
+            html,
+            count=1,
+            flags=re.I
+        )
+
+    form_pattern = re.compile(
+        r"""(<form\b(?=[^>]*\bmethod\s*=\s*(?:"post"|'post'|post\b))[^>]*>)""",
+        re.I
+    )
+
+    def add_form_token(match):
+        opening_tag = match.group(1)
+        if "_csrf_token" in opening_tag:
+            return opening_tag
+        return (
+            opening_tag
+            + '<input type="hidden" name="_csrf_token" value="'
+            + csrf_token
+            + '">'
+        )
+
+    html = form_pattern.sub(add_form_token, html)
+    if session.get("user") and "id=\"ips-notification-root\"" not in html:
+        notification_ui = """<div id="ips-notification-root">
+<button id="ips-notification-bell" type="button" aria-label="Notifications">🔔<span id="ips-notification-count" hidden>0</span></button>
+<section id="ips-notification-panel" hidden aria-live="polite"><header><strong>IPS Notifications</strong><span><button id="ips-notification-read-all" type="button">Mark all read</button><button id="ips-notification-close" type="button">×</button></span></header><div id="ips-notification-items"><p>Loading notifications…</p></div></section>
+</div><style>
+#ips-notification-root{position:fixed;z-index:99990;right:16px;top:12px;font-family:Arial,sans-serif}
+#ips-notification-bell{position:relative;border:0;border-radius:22px;background:#102b46;color:#fff;padding:10px 13px;font-size:19px;box-shadow:0 2px 8px #0003;cursor:pointer}
+#ips-notification-count{position:absolute;right:-5px;top:-6px;background:#d62828;color:white;border-radius:12px;min-width:18px;padding:2px 4px;font-size:11px;font-weight:bold}
+#ips-notification-panel{position:absolute;right:0;top:48px;width:min(370px,calc(100vw - 24px));max-height:70vh;overflow:auto;background:#fff;color:#172b3a;border:1px solid #d7e0e8;border-radius:12px;box-shadow:0 8px 28px #0003}
+#ips-notification-panel header{position:sticky;top:0;background:#102b46;color:white;padding:12px;display:flex;justify-content:space-between;align-items:center}
+#ips-notification-panel header button{background:transparent;color:white;border:0;font-size:15px;cursor:pointer;margin-left:8px}#ips-notification-panel header button:last-child{font-size:22px}
+.ips-notice{padding:11px 13px;border-bottom:1px solid #e7edf2;font-size:13px;cursor:pointer}
+.ips-notice.unread{background:#eef6fc;border-left:4px solid #1876b8}
+.ips-notice strong{display:block;margin-bottom:4px}.ips-notice small{display:block;color:#637586;margin-top:5px}
+.ips-notice-empty{padding:16px;color:#637586;font-size:13px}
+@media(max-width:600px){#ips-notification-root{right:10px;top:8px}#ips-notification-panel{right:-2px}}
+</style><script src="/static/ips-notifications.js" defer></script>"""
+        if "</body>" in html:
+            html = html.replace("</body>", notification_ui + "</body>", 1)
+    response.set_data(html)
     return response
+
 
 @app.after_request
 def run_automatic_backup(response):
@@ -137,6 +337,20 @@ def ips_service_worker():
     response.headers["Cache-Control"] = "no-cache"
     return response
 
+
+@app.route("/offline-work", methods=["GET"])
+def offline_workspace_page():
+    if not session.get("user"):
+        return redirect("/")
+
+    response = send_from_directory(
+        app.static_folder,
+        "offline-work.html",
+        mimetype="text/html"
+    )
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
+
 @app.route("/.well-known/assetlinks.json")
 def android_assetlinks():
     return send_from_directory(
@@ -144,6 +358,56 @@ def android_assetlinks():
         "assetlinks.json",
         mimetype="application/json"
     )
+
+
+@app.before_request
+def protect_state_changing_requests():
+    token = session.get("_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return None
+
+    supplied = (
+        request.form.get("_csrf_token")
+        or request.headers.get("X-CSRF-Token", "")
+    )
+
+    if not supplied or not hmac.compare_digest(str(token), str(supplied)):
+        return ("CSRF validation failed. Refresh the page and try again.", 403)
+
+    return None
+
+
+@app.before_request
+def enforce_eight_hour_session_limit():
+    if session.get("user"):
+        login_at = session.get("_login_at")
+        if (
+            not isinstance(login_at, (int, float))
+            or time.time() - login_at >= 8 * 60 * 60
+        ):
+            username = session.get("user")
+            role = session.get("role")
+            if username:
+                activity_con = None
+                try:
+                    activity_con = database()
+                    record_staff_activity(activity_con, username, role, "session_expired")
+                    write_audit_log(activity_con, "session_expired", "success",
+                                    actor_username=username, actor_role=role)
+                    activity_con.commit()
+                except Exception:
+                    if activity_con:
+                        activity_con.rollback()
+                    app.logger.exception("Session expiry activity logging failed")
+                finally:
+                    if activity_con:
+                        activity_con.close()
+            session.clear()
+    return None
 
 
 @app.before_request
@@ -176,6 +440,25 @@ def verify_logged_in_account():
     except (TypeError, ValueError):
         session["permissions"] = {}
 
+    # Refresh long-parking alerts at most once every five minutes during active use.
+    # This is request-driven, so no external scheduler or production daemon is assumed.
+    now_epoch = time.time()
+    last_refresh = session.get("_parking_alert_refresh_epoch", 0)
+    if not isinstance(last_refresh, (int, float)) or now_epoch - last_refresh >= 300:
+        alert_con = None
+        try:
+            alert_con = database()
+            refresh_long_parking_alerts(alert_con)
+            alert_con.commit()
+            session["_parking_alert_refresh_epoch"] = now_epoch
+        except Exception:
+            if alert_con:
+                alert_con.rollback()
+            app.logger.exception("Long-parking alert refresh failed")
+        finally:
+            if alert_con:
+                alert_con.close()
+
     return None
 
 
@@ -183,13 +466,212 @@ def setup():
     con = database()
     try:
         con.execute("ALTER TABLE staff ADD COLUMN IF NOT EXISTS archived INTEGER NOT NULL DEFAULT 0")
-        con.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions TEXT NOT NULL DEFAULT '{}'")
-        con.execute(
-            """INSERT INTO users (username, password, role, active)
-               VALUES (?, ?, ?, 1)
-               ON CONFLICT (username) DO NOTHING""",
-            ("admin", generate_password_hash("Admin@12345"), "admin")
-        )
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS staff_activity (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT,
+                staff_id BIGINT REFERENCES staff(id) ON DELETE SET NULL,
+                username TEXT NOT NULL,
+                staff_name TEXT NOT NULL DEFAULT '',
+                role TEXT NOT NULL DEFAULT '',
+                event_type TEXT NOT NULL CHECK (event_type IN ('login', 'logout', 'session_expired')),
+                event_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                source TEXT NOT NULL DEFAULT 'web'
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_staff_activity_time ON staff_activity (event_at DESC)")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_staff_activity_user ON staff_activity (username, event_at DESC)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS staff_documents (
+                id BIGSERIAL PRIMARY KEY,
+                staff_id BIGINT NOT NULL UNIQUE REFERENCES staff(id) ON DELETE CASCADE,
+                emirates_id_number TEXT NOT NULL DEFAULT '',
+                emirates_id_expiry DATE,
+                driving_licence_number TEXT NOT NULL DEFAULT '',
+                driving_licence_expiry DATE,
+                mobile TEXT NOT NULL DEFAULT '',
+                joining_date DATE,
+                updated_by TEXT NOT NULL DEFAULT '',
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS staff_document_alerts (
+                id BIGSERIAL PRIMARY KEY,
+                staff_id BIGINT NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+                document_type TEXT NOT NULL CHECK (document_type IN ('emirates_id', 'driving_licence')),
+                alert_type TEXT NOT NULL CHECK (alert_type IN ('7_day', 'expiry_day', 'expired')),
+                expiry_date DATE NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE (staff_id, document_type, alert_type, expiry_date)
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_staff_document_alerts_created ON staff_document_alerts (created_at DESC)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS daily_alert_scheduler_runs (
+                run_date DATE PRIMARY KEY,
+                status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
+                started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                finished_at TIMESTAMPTZ,
+                parking_alerts_created INTEGER NOT NULL DEFAULT 0,
+                document_alerts_created INTEGER NOT NULL DEFAULT 0,
+                error_message TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS emirate_arabic TEXT")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS archived INTEGER NOT NULL DEFAULT 0")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS archived_by TEXT")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS archive_reason TEXT")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS payment_amount NUMERIC(12,2)")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS payment_method TEXT")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS payment_reference TEXT")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'unpaid'")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS payment_archived INTEGER NOT NULL DEFAULT 0")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS payment_archived_at TIMESTAMPTZ")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS payment_archived_by TEXT")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS payment_archive_reason TEXT")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS delivery_operator_staff_id BIGINT")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS delivery_operator_staff_name TEXT")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS guest_contact_country TEXT NOT NULL DEFAULT ''")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS guest_contact_country_code TEXT NOT NULL DEFAULT ''")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS guest_contact_number TEXT NOT NULL DEFAULT ''")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS vehicle_model TEXT NOT NULL DEFAULT ''")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS mulkiya_number TEXT NOT NULL DEFAULT ''")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS mulkiya_expiry_date DATE")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS key_status TEXT NOT NULL DEFAULT ''")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS vehicle_issue TEXT NOT NULL DEFAULT ''")
+        con.execute("ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS vehicle_issue_details TEXT NOT NULL DEFAULT ''")
+        con.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions TEXT NOT NULL DEFAULT '{}' ")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS vehicle_condition_reports (
+                id BIGSERIAL PRIMARY KEY,
+                vehicle_id BIGINT NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+                report_stage TEXT NOT NULL CHECK (report_stage IN ('receiving', 'delivery')),
+                condition_label TEXT NOT NULL,
+                damage_marks JSONB NOT NULL DEFAULT '[]'::jsonb,
+                remarks TEXT NOT NULL DEFAULT '',
+                photo_bytes BYTEA,
+                photo_mime TEXT,
+                photo_filename TEXT,
+                created_by TEXT NOT NULL,
+                created_role TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_vehicle_condition_reports_vehicle ON vehicle_condition_reports (vehicle_id, created_at DESC)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS vehicle_mulkiya_documents (
+                id BIGSERIAL PRIMARY KEY,
+                vehicle_id BIGINT NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+                document_bytes BYTEA NOT NULL,
+                document_mime TEXT NOT NULL CHECK (document_mime IN ('application/pdf', 'image/jpeg', 'image/png', 'image/webp')),
+                document_filename TEXT NOT NULL DEFAULT '',
+                uploaded_by TEXT NOT NULL,
+                uploaded_role TEXT NOT NULL DEFAULT '',
+                uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_vehicle_mulkiya_documents_vehicle ON vehicle_mulkiya_documents (vehicle_id, uploaded_at DESC)")
+        con.execute("ALTER TABLE vehicle_mulkiya_documents ENABLE ROW LEVEL SECURITY")
+        con.execute("REVOKE ALL ON vehicle_mulkiya_documents FROM anon, authenticated")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS second_vehicle_approvals (
+                id BIGSERIAL PRIMARY KEY,
+                room_number TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'approved'
+                    CHECK (status IN ('approved', 'used', 'revoked')),
+                approved_by TEXT NOT NULL,
+                approved_role TEXT NOT NULL,
+                approved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                used_vehicle_id BIGINT REFERENCES vehicles(id),
+                used_at TIMESTAMPTZ,
+                revoked_by TEXT,
+                revoked_role TEXT,
+                revoked_at TIMESTAMPTZ,
+                revoke_reason TEXT
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_second_vehicle_approvals_room_status ON second_vehicle_approvals (room_number, status, approved_at DESC)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS parking_alerts (
+                id BIGSERIAL PRIMARY KEY,
+                vehicle_id BIGINT NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+                alert_type TEXT NOT NULL CHECK (alert_type IN ('7_day', '15_day')),
+                received_time TEXT NOT NULL,
+                age_days INTEGER NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                acknowledged_by TEXT,
+                acknowledged_at TIMESTAMPTZ,
+                UNIQUE (vehicle_id, alert_type)
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_parking_alerts_created ON parking_alerts (created_at DESC)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS parking_observations (
+                id BIGSERIAL PRIMARY KEY,
+                observation_type TEXT NOT NULL CHECK (observation_type IN ('without_ticket', 'wrong_parking')),
+                plate_number TEXT NOT NULL,
+                plate_code TEXT NOT NULL DEFAULT '',
+                emirate TEXT NOT NULL DEFAULT '',
+                vehicle_description TEXT NOT NULL DEFAULT '',
+                room_number TEXT NOT NULL DEFAULT '',
+                guest_name TEXT NOT NULL DEFAULT '',
+                contact_number TEXT NOT NULL DEFAULT '',
+                parking_location TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                observed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'resolved')),
+                created_by TEXT NOT NULL,
+                created_role TEXT NOT NULL,
+                resolved_by TEXT,
+                resolved_at TIMESTAMPTZ,
+                resolution_note TEXT
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_parking_observations_type_status ON parking_observations (observation_type, status, observed_at DESC)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS app_notifications (
+                id BIGSERIAL PRIMARY KEY,
+                event_type TEXT NOT NULL,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                target_roles JSONB NOT NULL DEFAULT '[]'::jsonb,
+                target_type TEXT,
+                target_id TEXT,
+                action_url TEXT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_app_notifications_created ON app_notifications (created_at DESC)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS app_notification_reads (
+                id BIGSERIAL PRIMARY KEY,
+                notification_id BIGINT NOT NULL REFERENCES app_notifications(id) ON DELETE CASCADE,
+                username TEXT NOT NULL,
+                read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE (notification_id, username)
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_app_notification_reads_user ON app_notification_reads (username, notification_id)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS vehicle_fine_checks (
+                id BIGSERIAL PRIMARY KEY,
+                vehicle_id BIGINT NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+                check_status TEXT NOT NULL CHECK (check_status IN ('no_fines', 'fine_found', 'unable_to_check', 'review_required')),
+                fine_amount NUMERIC(12,2),
+                fine_reference TEXT NOT NULL DEFAULT '',
+                fine_date DATE,
+                fine_details TEXT NOT NULL DEFAULT '',
+                check_method TEXT NOT NULL DEFAULT 'vehicle_plate',
+                checked_by TEXT NOT NULL,
+                checked_role TEXT NOT NULL,
+                checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                remarks TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_vehicle_fine_checks_vehicle ON vehicle_fine_checks (vehicle_id, checked_at DESC)")
         con.execute(
             "INSERT INTO locations (name) VALUES (?) ON CONFLICT (name) DO NOTHING",
             ("Main Hotel",)
@@ -198,6 +680,25 @@ def setup():
             "INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO NOTHING",
             ("next_ticket", "1")
         )
+
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS offline_sync_operations (
+                operation_id TEXT PRIMARY KEY,
+                username TEXT NOT NULL,
+                operation_type TEXT NOT NULL
+                    CHECK (operation_type IN ('receiving', 'delivery', 'guest_checkout')),
+                payload_hash TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'completed'
+                    CHECK (status IN ('completed', 'conflict')),
+                result JSONB NOT NULL DEFAULT '{}'::jsonb,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        con.execute("""
+            CREATE INDEX IF NOT EXISTS idx_offline_sync_username
+            ON offline_sync_operations (username, created_at)
+        """)
         con.commit()
     except Exception:
         con.rollback()
@@ -206,40 +707,182 @@ def setup():
         con.close()
 
 
+ADMIN_ROLES = frozenset(("GM", "admin"))
+LINKED_STAFF_ROLES = frozenset(("staff", "Security Staff", "Valet Staff"))
+
+# Permission names cover the approved vehicle-tracking feature set. Some
+# permissions are groundwork for routes/features that still need implementing.
+COMMON_MONITORING_PERMISSIONS = {
+    "view_dashboard": True,
+    "view_notifications": True,
+    "search_vehicles": True,
+    "view_vehicle_records": True,
+    "view_vehicle_status": True,
+    "view_staff_info": True,
+    "view_live_activity": True,
+    "view_long_parking": True,
+    "view_without_ticket": True,
+    "view_wrong_parking": True,
+}
+
+ROLE_PERMISSION_DEFAULTS = {
+    # Full management access except receiving, parking/check-in and delivery.
+    "IPS Area Manager": {
+        **COMMON_MONITORING_PERMISSIONS,
+        "operate": False,
+        "receive_vehicle": False,
+        "park_vehicle": False,
+        "deliver_vehicle": False,
+        "guest_checkout": True,
+        "view_reports": True,
+        "view_all_vehicles": True,
+        "manage_staff": True,
+        "manage_accounts": True,
+        "manage_ticket_settings": True,
+        "clear_old_data": True,
+        "use_barcode_scanner": True,
+        "use_qr_scanner": True,
+        "use_photo_plate_scanner": True,
+        "edit_vehicle_records": True,
+        "edit_payments": True,
+        "archive_vehicle_records": True,
+        "archive_payments": True,
+        "view_staff_reports": True,
+        "view_staff_activity": True,
+        "view_sensitive_staff_documents": True,
+        "view_document_expiry": True,
+        "view_damage_history": True,
+        "view_condition_reports": True,
+        "view_vehicle_photos": True,
+        "police_fine_check": True,
+        "approve_second_vehicle": True,
+        "revoke_second_vehicle": True,
+        "resolve_parking_observation": True,
+        "record_parking_observation": True,
+    },
+    "Supervisor / Team Leader": {
+        **COMMON_MONITORING_PERMISSIONS,
+        "operate": False,
+        "receive_vehicle": False,
+        "park_vehicle": False,
+        "deliver_vehicle": False,
+        "guest_checkout": False,
+        "view_reports": True,
+        "view_all_vehicles": True,
+        "manage_staff": False,
+        "manage_accounts": False,
+        "manage_ticket_settings": False,
+        "clear_old_data": False,
+        "use_barcode_scanner": False,
+        "use_qr_scanner": False,
+        "use_photo_plate_scanner": True,
+        "edit_vehicle_records": True,
+        "edit_payments": True,
+        "archive_vehicle_records": True,
+        "archive_payments": True,
+        "view_staff_reports": True,
+        "view_staff_activity": True,
+        "view_sensitive_staff_documents": True,
+        "view_document_expiry": True,
+        "view_damage_history": True,
+        "view_condition_reports": True,
+        "view_vehicle_photos": False,
+        "police_fine_check": True,
+        "approve_second_vehicle": True,
+        "revoke_second_vehicle": True,
+        "resolve_parking_observation": True,
+        "record_parking_observation": True,
+    },
+    "Security Staff": {
+        **COMMON_MONITORING_PERMISSIONS,
+        "operate": False,
+        "receive_vehicle": False,
+        "park_vehicle": False,
+        "deliver_vehicle": False,
+        "guest_checkout": False,
+        "view_reports": False,
+        "view_all_vehicles": True,
+        "manage_staff": False,
+        "manage_accounts": False,
+        "manage_ticket_settings": False,
+        "clear_old_data": False,
+        "use_barcode_scanner": True,
+        "use_qr_scanner": True,
+        "use_photo_plate_scanner": False,
+        "edit_vehicle_records": False,
+        "edit_payments": False,
+        "archive_vehicle_records": False,
+        "archive_payments": False,
+        "view_staff_reports": False,
+        "view_staff_activity": False,
+        "view_sensitive_staff_documents": False,
+        "view_document_expiry": False,
+        "view_damage_history": False,
+        "view_condition_reports": False,
+        "view_vehicle_photos": False,
+        "police_fine_check": False,
+        "approve_second_vehicle": False,
+        "revoke_second_vehicle": False,
+        "record_parking_observation": False,
+        "resolve_parking_observation": False,
+    },
+    "Valet Staff": {
+        **COMMON_MONITORING_PERMISSIONS,
+        "operate": True,
+        "receive_vehicle": True,
+        "park_vehicle": True,
+        "deliver_vehicle": True,
+        "guest_checkout": True,
+        "view_reports": True,
+        "view_all_vehicles": True,
+        "manage_staff": False,
+        "manage_accounts": False,
+        "manage_ticket_settings": True,
+        "clear_old_data": False,
+        "use_barcode_scanner": True,
+        "use_qr_scanner": True,
+        "use_photo_plate_scanner": True,
+        "edit_vehicle_records": True,
+        "edit_payments": True,
+        "edit_other_staff_guest_payment_details": True,
+        "archive_vehicle_records": False,
+        "archive_payments": False,
+        "view_staff_reports": True,
+        "view_staff_activity": False,
+        "view_sensitive_staff_documents": False,
+        "view_document_expiry": False,
+        "view_damage_history": True,
+        "view_condition_reports": True,
+        "view_vehicle_photos": True,
+        "police_fine_check": False,
+        "approve_second_vehicle": False,
+        "revoke_second_vehicle": False,
+        "record_parking_observation": True,
+        "resolve_parking_observation": False,
+    },
+}
+
+
 def is_gm():
-    return session.get("role") in ("admin", "GM")
+    return session.get("role") in ADMIN_ROLES
+
+
+def is_linked_staff_role():
+    return session.get("role") in LINKED_STAFF_ROLES
 
 
 def has_permission(permission):
-    if is_gm():
+    role = session.get("role")
+    if role in ADMIN_ROLES:
         return True
 
-    role = session.get("role")
-    permissions = session.get("permissions") or {}
+    # Fixed roles use the approved matrix, never mutable custom overrides.
+    if role in ROLE_PERMISSION_DEFAULTS:
+        return ROLE_PERMISSION_DEFAULTS[role].get(permission, False) is True
 
-    defaults = {
-        "Operation Manager": {
-            "operate": True, "view_reports": True,
-            "view_all_vehicles": True, "manage_staff": False
-        },
-        "Security Manager": {
-            "operate": False, "view_reports": True,
-            "view_all_vehicles": True, "manage_staff": False
-        },
-        "Valet Parking Area Manager": {
-            "operate": True, "view_reports": True,
-            "view_all_vehicles": True, "manage_staff": False
-        },
-        "staff": {
-            "operate": True, "view_reports": True,
-            "view_all_vehicles": False, "manage_staff": False
-        }
-    }
-
-    if permission in permissions:
-        return permissions[permission] is True
-
-    return defaults.get(role, {}).get(permission, False)
+    # Legacy and unknown roles are denied by default. They must be explicitly
+    # reassigned to one of the approved nine-account roles by an authorized user.
+    return False
 
 def get_current_user_id(con):
     row = con.execute(
@@ -250,7 +893,7 @@ def get_current_user_id(con):
 
 
 def get_current_staff_id(con):
-    if session.get("role") != "staff":
+    if not is_linked_staff_role():
         return None
 
     user_id = get_current_user_id(con)
@@ -288,14 +931,7 @@ def verify_staff_manager_password(con):
     if not user:
         return False
 
-    allowed = user["role"] in ("admin", "GM")
-
-    if not allowed:
-        try:
-            permissions = json.loads(user["permissions"] or "{}")
-            allowed = isinstance(permissions, dict) and permissions.get("manage_staff") is True
-        except (TypeError, ValueError):
-            allowed = False
+    allowed = user["role"] in ADMIN_ROLES or has_permission("manage_staff")
 
     password = request.form.get("admin_password", "")
     return bool(allowed and check_password_hash(user["password"], password))
@@ -1350,6 +1986,87 @@ form[action="/add_manager"] + .tablewrap hr{
 }
 /* END IPS VEHICLE RECORDS PREMIUM DESIGN V1 */
 
+
+/* IPS PROFESSIONAL DEPTH + CLEAR SELECTION LAYER V2 */
+:root{
+ --ips-sky:#e8f4fc;
+ --ips-sky-strong:#cfe7f7;
+ --ips-green-soft:#e8f4eb;
+ --ips-depth:0 14px 30px rgba(16,43,70,.10),0 4px 10px rgba(16,43,70,.055);
+}
+.brand-header{
+ position:relative;isolation:isolate;overflow:hidden;
+ box-shadow:0 12px 26px rgba(16,43,70,.20),inset 0 1px 0 rgba(255,255,255,.12);
+}
+.brand-header:after{
+ content:"";position:absolute;z-index:-1;right:-52px;top:-92px;
+ width:250px;height:250px;border:1px solid rgba(255,255,255,.13);
+ border-radius:50%;box-shadow:0 0 0 22px rgba(255,255,255,.035),0 0 0 48px rgba(255,255,255,.025);
+}
+.brand-header img{filter:drop-shadow(0 3px 7px rgba(0,0,0,.18))}
+.user-welcome{
+ position:relative;overflow:hidden;
+ background:linear-gradient(115deg,#eaf4fb 0%,#f8fbfd 62%,#edf7f0 100%);
+ box-shadow:0 7px 18px rgba(16,43,70,.075),inset 0 1px 0 #fff;
+}
+.stat{
+ position:relative;overflow:hidden;isolation:isolate;
+ transform:translateZ(0);
+ box-shadow:var(--ips-depth),inset 0 1px 0 rgba(255,255,255,.95);
+ transition:transform .22s ease,box-shadow .22s ease,border-color .22s ease;
+}
+.stat:before{
+ content:"";position:absolute;z-index:-1;left:0;right:0;top:0;height:5px;
+ background:linear-gradient(90deg,var(--ips-blue),#8fc4e5,var(--ips-green));
+}
+.stat:after{
+ content:"";position:absolute;z-index:-1;right:-38px;bottom:-58px;
+ width:135px;height:135px;border-radius:50%;
+ background:radial-gradient(circle,rgba(40,102,155,.10),rgba(40,102,155,0) 70%);
+}
+.stat:hover{
+ transform:perspective(850px) rotateX(2deg) translateY(-4px);
+ box-shadow:0 18px 32px rgba(16,43,70,.14),inset 0 1px 0 #fff;
+ border-color:#b8d3e5;
+}
+input.ips-selected-field,select.ips-selected-field,textarea.ips-selected-field{
+ background:linear-gradient(110deg,#eff8ff,#fff 72%)!important;
+ border-color:#77acd0!important;
+ box-shadow:inset 3px 0 0 var(--ips-green),0 0 0 2px rgba(40,102,155,.08)!important;
+}
+select.ips-selected-field{font-weight:700;color:#173e5c}
+select option:checked{background:#dcedf9;color:#173e5c;font-weight:700}
+input[type=checkbox].ips-selected-field,input[type=radio].ips-selected-field{
+ accent-color:var(--ips-green);outline:2px solid rgba(40,102,155,.22);outline-offset:2px;
+}
+.ips-choice-selected{
+ border-color:#9bc5df!important;
+ background:linear-gradient(115deg,#edf7ff,#f1f8f2)!important;
+ box-shadow:0 4px 12px rgba(40,102,155,.09),inset 3px 0 0 var(--ips-green)!important;
+ border-radius:9px;padding:5px 8px;
+}
+button.ips-processing{
+ position:relative;opacity:.88;cursor:wait!important;
+ padding-left:42px!important;filter:saturate(.82);
+}
+button.ips-processing:before{
+ content:"";position:absolute;left:15px;top:50%;width:15px;height:15px;
+ margin-top:-8px;border:2px solid rgba(255,255,255,.45);
+ border-top-color:#fff;border-radius:50%;animation:ips-spin .72s linear infinite;
+}
+@keyframes ips-spin{to{transform:rotate(360deg)}}
+button:focus-visible,a:focus-visible{
+ outline:3px solid #8bc4e6;outline-offset:3px;
+}
+@media(max-width:650px){
+ .brand-header:after{right:-125px;top:-120px}
+ .stat:hover{transform:translateY(-2px)}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+}
+/* END IPS PROFESSIONAL DEPTH + CLEAR SELECTION LAYER V2 */
+
 </style>
 
 </head>
@@ -1370,15 +2087,19 @@ form[action="/add_manager"] + .tablewrap hr{
 <form method="POST" action="/" id="loginForm">
 <input name="username" placeholder="Username" required>
 <input name="password" type="password" placeholder="Password" required>
-<button type="submit">Login</button>
+<button type="submit">Login with Password</button>
+<button type="button" id="passkeyLoginButton" class="ips-passkey-login">Login with Fingerprint / Passkey</button>
+<p id="passkeyLoginStatus" class="small" aria-live="polite"></p>
 </form>
 {% else %}
 
 <div class="user-welcome">
 <span class="welcome-red">Welcome, <b class="username-blue">{{session['user']}}</b></span>
-<span class="role-green">ROLE: {{session['role']}}</span>
+<span class="role-green">ROLE: {{'Admin' if session['role'] in ['admin', 'GM'] else session['role']}}</span>
 </div>
-<a href="/scan"><button type="button">CENTRAL BARCODE SCANNER</button></a>
+{% if has_permission('use_barcode_scanner') and has_permission('use_qr_scanner') %}<a href="/scan"><button type="button">CENTRAL BARCODE SCANNER</button></a>{% endif %}
+{% if has_permission('use_photo_plate_scanner') %}<a href="/plate_scanner"><button type="button">SMART NUMBER PLATE SCANNER</button></a>{% endif %}
+<a href="/security/passkeys" class="logout-btn" style="float:none;margin-right:8px">🔐 PASSKEYS / DEVICE SECURITY</a>
 <a href="/logout" class="logout-btn" onclick="return ipsLogout(event)">⏻ LOGOUT</a>
 <div class="stats">
 <div class="stat">Total Received Cars<strong>{{total_received}}</strong></div>
@@ -1388,7 +2109,7 @@ form[action="/add_manager"] + .tablewrap hr{
 <hr>
 
 <h3>Vehicle Receiving</h3>
-<form method="POST" action="/receive">
+<form method="POST" action="/receive" enctype="multipart/form-data">
 <div class="grid">
 <div>
 <label>Ticket Number</label>
@@ -1410,24 +2131,45 @@ function toggleReceiveTicket(){
 <p class="small">Scanned ticket number ya next suggested number.</p>
 </div>
 <div>
+<label>Number Plate Photo (Camera / Gallery)</label>
+<input type="file" id="receivePlatePhoto" accept="image/*" capture="environment">
+<button type="button" id="receivePlateOcrButton" onclick="readReceivingPlate()">READ PLATE PHOTO</button>
+<p id="receivePlateOcrStatus" class="small">Photo select karein. OCR ke baad details verify karein.</p>
+</div>
+<div class="ips-document-ocr" style="grid-column:1/-1;border:1px solid #b9d9ed;border-radius:12px;padding:12px;background:linear-gradient(120deg,#f0f8ff,#f4fff8)">
+<label><b>SMART PHOTO / PARKING TICKET TEXT SCANNER</b></label>
+<p class="small">Kisi bhi printed ya handwritten parking ticket / photo ko upload karein. English aur Arabic text read karke pehchani hui vehicle details form mein fill karne ki koshish karega.</p>
+<input type="file" id="receiveTicketPhoto" accept="image/*" capture="environment">
+<button type="button" id="receiveTicketOcrButton" onclick="readTicketDocument()">SCAN FULL PHOTO & AUTO-FILL DETAILS</button>
+<p id="receiveTicketOcrStatus" class="small" aria-live="polite">Ticket ki clear, seedhi photo select karein. Scan ke baad har field verify karein.</p>
+<label for="receiveTicketOcrText">Scanned original text (editable)</label>
+<textarea id="receiveTicketOcrText" rows="6" placeholder="Photo se read hone wala tamam text yahan nazar aayega..."></textarea>
+</div>
+<div>
 <label>Plate Number</label>
-<input name="plate_number" required>
+<input name="plate_number" value="{{ prefill_vehicle['plate_number'] if prefill_vehicle else '' }}" required>
 </div>
 <div>
 <label>Plate Code</label>
-<input name="plate_code">
+<input name="plate_code" value="{{ prefill_vehicle['plate_code'] if prefill_vehicle else '' }}">
 </div>
 <div>
 <label>Emirate / Country</label>
 <select name="emirate" required>
 <option value="">Select</option>
-{% for x in emirates %}<option>{{x}}</option>{% endfor %}
+{% for x in emirates %}<option value="{{x}}" {% if prefill_vehicle and prefill_vehicle['emirate'] == x %}selected{% endif %}>{{x}}</option>{% endfor %}
 </select>
+</div>
+<div>
+<label>Emirate / Country (Arabic)</label>
+<input name="emirate_arabic" id="receiveEmirateArabic"
+ value="{{ prefill_vehicle['emirate_arabic'] if prefill_vehicle else '' }}"
+ placeholder="مثلاً دبي، أبوظبي، قطر">
 </div>
 <div>
 <label>Plate Category</label>
 <select name="plate_category">
-{% for x in categories %}<option>{{x}}</option>{% endfor %}
+{% for x in categories %}<option value="{{x}}" {% if prefill_vehicle and prefill_vehicle['plate_category'] == x %}selected{% endif %}>{{x}}</option>{% endfor %}
 </select>
 </div>
 <div>
@@ -1435,14 +2177,18 @@ function toggleReceiveTicket(){
 <select name="car_type" required>
 <option value="">Select Car Brand</option>
 {% for brand in ["Toyota","Nissan","Hyundai","Kia","Chevrolet","Mazda","Honda","Mitsubishi","Lexus","BMW","Mercedes-Benz","Audi","Ford","GMC","Jeep","Land Rover","Range Rover","Porsche","Volkswagen","Suzuki","Isuzu","Infiniti","Genesis","Cadillac","Dodge","Chrysler","Subaru","Volvo","Peugeot","Renault","Skoda","Tesla","BYD","Changan","MG","Geely","Haval","GAC","Jetour","Chery","JAC","Foton","Lincoln","Mini","Ferrari","Lamborghini","Bentley","Rolls-Royce","Other"] %}
-<option value="{{brand}}">{{brand}}</option>
+<option value="{{brand}}" {% if prefill_vehicle and prefill_vehicle['car_type'] == brand %}selected{% endif %}>{{brand}}</option>
 {% endfor %}
 </select>
 </div>
 <div>
+<label>Vehicle Model</label>
+<input name="vehicle_model" maxlength="80" placeholder="e.g. Camry, Patrol, Corolla">
+</div>
+<div>
 <label>Car Color</label>
 <select name="color">
-{% for x in colors %}<option>{{x}}</option>{% endfor %}
+{% for x in colors %}<option value="{{x}}" {% if prefill_vehicle and prefill_vehicle['color'] == x %}selected{% endif %}>{{x}}</option>{% endfor %}
 </select>
 </div>
 <div>
@@ -1454,7 +2200,7 @@ function toggleReceiveTicket(){
 <div>
 <label>Guest Type</label>
 <select name="guest_type">
-{% for x in guests %}<option>{{x}}</option>{% endfor %}
+{% for x in guests %}<option value="{{x}}" {% if prefill_vehicle and prefill_vehicle['guest_type'] == x %}selected{% endif %}>{{x}}</option>{% endfor %}
 </select>
 </div>
 <div>
@@ -1463,15 +2209,67 @@ function toggleReceiveTicket(){
 </div>
 <div>
 <label>Guest Name (Optional)</label>
-<input name="guest_name" placeholder="Guest Name">
+<input name="guest_name" value="{{ prefill_vehicle['guest_name'] if prefill_vehicle else '' }}" placeholder="Guest Name">
 </div>
 <div>
 <label>Room Number (Optional)</label>
-<input name="room_number" placeholder="Room Number">
+<input name="room_number" value="{{ prefill_vehicle['room_number'] if prefill_vehicle else '' }}" placeholder="Room Number">
+</div>
+<div>
+<label>Guest Contact Country</label>
+<select name="guest_contact_country" id="guestContactCountry">
+<option value="">Select country</option><option>United Arab Emirates</option><option>Pakistan</option><option>Saudi Arabia</option><option>India</option><option>Oman</option><option>Bahrain</option><option>Qatar</option><option>Kuwait</option><option>United Kingdom</option><option>United States / Canada</option>
+</select>
+</div>
+<div>
+<label>Guest Contact Country Code</label>
+<select name="guest_contact_country_code" id="guestContactCountryCode">
+<option value="">Select code</option><option>+971</option><option>+92</option><option>+966</option><option>+91</option><option>+968</option><option>+973</option><option>+974</option><option>+965</option><option>+44</option><option>+1</option>
+</select>
+</div>
+<div>
+<label>Guest Permanent Contact Number</label>
+<input name="guest_contact_number" inputmode="tel" maxlength="20" placeholder="Guest contact number (not delivery ID mobile)">
+</div>
+<div>
+<label>Mulkiya / Registration Number</label>
+<input name="mulkiya_number" maxlength="60" placeholder="Mulkiya number">
+</div>
+<div>
+<label>Mulkiya Expiry Date</label>
+<input name="mulkiya_expiry_date" type="date">
+</div>
+<div>
+<label>Key Status</label>
+<select name="key_status"><option value="">Not recorded</option><option>Key with Guest</option><option>Key Forgotten in Car</option><option>Key in the Car</option></select>
+</div>
+<div>
+<label>Vehicle Issue</label>
+<select name="vehicle_issue"><option value="">None / Not recorded</option><option>Battery Down</option><option>Car Not Starting</option><option>Tyre Punctured</option><option>Other</option></select>
+</div>
+<div>
+<label>Other Issue Details</label>
+<input name="vehicle_issue_details" maxlength="300" placeholder="Describe other issue if applicable">
 </div>
 <div>
 <label>Car Parking Location (Optional)</label>
-<input name="parking_location" placeholder="Parking Location">
+<input name="parking_location" value="{{ prefill_vehicle['parking_location'] if prefill_vehicle else '' }}" placeholder="Parking Location">
+</div>
+<div>
+<label>Payment Amount (Optional)</label>
+<input type="number" name="payment_amount" min="0" step="0.01" placeholder="0.00">
+</div>
+<div>
+<label>Payment Method</label>
+<select name="payment_method"><option value="">Not Paid / Not Selected</option><option>Card</option><option>Cash</option><option>Online</option><option>Bank</option></select>
+</div>
+<div>
+<label>Transaction / Bill Reference</label>
+<input name="payment_reference" placeholder="Transaction or bill reference">
+</div>
+<div>
+<label>Payment Status</label>
+<select name="payment_status"><option value="unpaid">Unpaid</option><option value="paid">Paid</option><option value="partial">Partial</option><option value="refunded">Refunded</option></select>
 </div>
 <div>
 <label>Received By</label>
@@ -1482,12 +2280,280 @@ function toggleReceiveTicket(){
 </select>
 </div>
 </div>
+<h4>Vehicle Condition / Damage — Receiving</h4>
+<p class="small">Gaari ki condition select karein. Diagram par touch karke damage ki jagah mark karein. Neat & Clean bhi record hota hai.</p>
+<select name="condition_label" required><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
+<svg id="receiveDamageDiagram" viewBox="0 0 600 300" style="width:100%;max-width:600px;background:#f6f8fa;border:1px solid #ccd5dd;touch-action:manipulation"><rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/><rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/><g id="receiveDamageMarks"></g></svg>
+<input type="hidden" name="damage_marks" id="receiveDamageMarksInput" value="[]"><button type="button" onclick="clearReceiveDamageMarks()">Clear damage marks</button>
+<textarea name="condition_remarks" rows="2" placeholder="Condition remarks"></textarea><input name="condition_reason" required minlength="3" maxlength="300" value="Initial receiving inspection" placeholder="Inspection reason"><label>Condition Photo (optional, max 5 MB)</label><input type="file" name="condition_photo" accept="image/jpeg,image/png,image/webp" capture="environment">
+<script>(()=>{const svg=document.getElementById('receiveDamageDiagram'),layer=document.getElementById('receiveDamageMarks'),input=document.getElementById('receiveDamageMarksInput');let marks=[];function draw(){layer.innerHTML='';marks.forEach(m=>{const c=document.createElementNS('http://www.w3.org/2000/svg','circle');c.setAttribute('cx',m.x);c.setAttribute('cy',m.y);c.setAttribute('r','9');c.setAttribute('fill','#d21f3c');c.setAttribute('stroke','#fff');c.setAttribute('stroke-width','2');layer.appendChild(c)});input.value=JSON.stringify(marks)}svg.addEventListener('click',e=>{const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());if(q.x>=0&&q.x<=600&&q.y>=0&&q.y<=300&&marks.length<100){marks.push({x:Math.round(q.x*10)/10,y:Math.round(q.y*10)/10});draw()}});window.clearReceiveDamageMarks=()=>{marks=[];draw()};draw()})();</script>
 <label>Remarks / VPA Details</label>
-<textarea name="remarks" rows="2"></textarea>
+<textarea name="remarks" rows="2">{{ prefill_vehicle['remarks'] if prefill_vehicle else '' }}</textarea>
 <button type="submit">Receive Vehicle</button>
 </form>
 
-{% if session['role'] in ['admin', 'GM'] %}
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+function receivingNormalizeArabic(value) {
+    return String(value || "").normalize("NFKC")
+      .replace(/[أإآٱ]/g,"ا").replace(/ى/g,"ي").replace(/ة/g,"ه")
+      .replace(/[\u064B-\u065F\u0670ـ]/g,"").toLowerCase();
+}
+
+function receivingRegion(raw) {
+    const t = receivingNormalizeArabic(raw);
+    const regions = [
+      ["Dubai", "دبي", ["dubai", "دبي"]],
+      ["Abu Dhabi", "أبوظبي", ["abu dhabi", "ابوظبي", "ابو ظبي"]],
+      ["Sharjah", "الشارقة", ["sharjah", "الشارقه"]],
+      ["Ajman", "عجمان", ["ajman", "عجمان"]],
+      ["Umm Al Quwain", "أم القيوين", ["umm al quwain", "ام القيوين"]],
+      ["Ras Al Khaimah", "رأس الخيمة", ["ras al khaimah", "راس الخيمه"]],
+      ["Fujairah", "الفجيرة", ["fujairah", "الفجيره"]],
+      ["Saudi Arabia", "السعودية", ["saudi arabia", "المملكه العربيه السعوديه", "السعوديه"]],
+      ["Qatar", "قطر", ["qatar", "قطر"]],
+      ["Oman", "عمان", ["oman", "سلطنه عمان", "عمان"]],
+      ["Bahrain", "البحرين", ["bahrain", "البحرين"]],
+      ["Kuwait", "الكويت", ["kuwait", "الكويت"]]
+    ];
+
+    for (const item of regions) {
+      if (item[2].some(name => t.includes(name))) {
+        return {english: item[0], arabic: item[1]};
+      }
+    }
+    return {english: "", arabic: ""};
+}
+
+async function readReceivingPlate() {
+    const input = document.getElementById("receivePlatePhoto");
+    const status = document.getElementById("receivePlateOcrStatus");
+    const button = document.getElementById("receivePlateOcrButton");
+    const file = input && input.files && input.files[0];
+
+    if (!file) {
+      status.innerText = "Pehle camera ya gallery se plate photo select karein.";
+      return;
+    }
+    if (!window.Tesseract) {
+      status.innerText = "OCR library load nahi hui. Internet check karein.";
+      return;
+    }
+
+    button.disabled = true;
+    try {
+      status.innerText = "English aur Arabic OCR load ho raha hai...";
+
+      const variants = await ipsOcrCanvasVariants(file);
+      let result = null;
+      for (let i = 0; i < variants.length; i++) {
+        const candidate = await Tesseract.recognize(variants[i], "eng+ara", {
+          logger: function(m) {
+            if (m.status === "recognizing text") {
+              status.innerText = "Plate OCR pass " + (i + 1) + "/" + variants.length + ": " +
+                Math.round((m.progress || 0) * 100) + "%";
+            }
+          }
+        });
+        if (!result || Number(candidate.data?.confidence || 0) > Number(result.data?.confidence || 0)) result = candidate;
+      }
+
+      const raw = (result && result.data && result.data.text) || "";
+      const normalized = raw
+        .replace(/[٠-٩]/g, c => "٠١٢٣٤٥٦٧٨٩".indexOf(c))
+        .replace(/[۰-۹]/g, c => "۰۱۲۳۴۵۶۷۸۹".indexOf(c));
+
+      const numbers = normalized.match(/[0-9]+/g) || [];
+      const letters = normalized.match(/[A-Za-z]+/g) || [];
+      const sorted = numbers.slice().sort((a,b) => b.length-a.length);
+      const plateNumber = sorted[0] || "";
+      const shortNumbers = sorted.slice(1).filter(x => x.length <= 2);
+
+      const region = receivingRegion(raw);
+      const ignored = new Set([
+        "UAE","DXB","AD","AUH","SHJ","AJM","UAQ","RAK","FUJ",
+        "KSA","QTR","OMN","BHR","BAH","KWT","UNITED","ARAB",
+        "EMIRATES","DUBAI","ABU","DHABI","SHARJAH","AJMAN",
+        "UMM","AL","QUWAIN","RAS","KHAIMAH","FUJAIRAH",
+        "SAUDI","ARABIA","QATAR","OMAN","BAHRAIN","KUWAIT"
+      ]);
+
+      const plateLetters = letters.filter(x =>
+        x.length <= 2 && !ignored.has(x.toUpperCase())
+      );
+
+      let plateCode = "";
+      if (region.english === "Abu Dhabi" || region.english === "Sharjah") {
+        plateCode = shortNumbers[0] || "";
+        if (!plateCode && plateLetters.length) plateCode = plateLetters[0].toUpperCase();
+      } else {
+        plateCode = plateLetters.length
+          ? plateLetters[0].toUpperCase()
+          : (shortNumbers[0] || "");
+      }
+
+      if (!plateNumber) {
+        status.innerText = "Plate number clear nahi parha gaya. Manually enter karein.";
+        return;
+      }
+
+      document.querySelector('input[name="plate_number"]').value = plateNumber;
+      document.querySelector('input[name="plate_code"]').value = plateCode;
+
+      const emirateSelect = document.querySelector('select[name="emirate"]');
+      if (region.english && emirateSelect) {
+        const option = Array.from(emirateSelect.options)
+          .find(o => o.value === region.english);
+        if (option) emirateSelect.value = region.english;
+      }
+
+      document.getElementById("receiveEmirateArabic").value = region.arabic;
+
+      status.innerText = "Plate: " + plateNumber +
+        (plateCode ? " | Code: " + plateCode : "") +
+        (region.english ? " | " + region.english : "") +
+        (region.arabic ? " | " + region.arabic : "") +
+        ". Save se pehle verify karein.";
+    } catch (e) {
+      status.innerText = "OCR error: " + (e.message || e);
+    } finally {
+      button.disabled = false;
+    }
+}
+</script>
+
+
+<script>
+// IPS general image and parking-ticket OCR. Reads the complete page first,
+// then fills only fields whose labels/values can be identified with reasonable confidence.
+function ipsOcrNormalizeDigits(text) {
+  return String(text || "").replace(/[٠-٩]/g, c => "٠١٢٣٤٥٦٧٨٩".indexOf(c))
+    .replace(/[۰-۹]/g, c => "۰۱۲۳۴۵۶۷۸۹".indexOf(c));
+}
+function ipsOcrSet(name, value) {
+  if (!value) return false;
+  const el = document.querySelector('[name="' + name + '"]');
+  if (!el) return false;
+  const clean = String(value).trim().replace(/^[\\s:：#-]+|[\\s|]+$/g, "");
+  if (!clean || clean.length > 100) return false;
+  if (el.tagName === "SELECT") {
+    const opt = Array.from(el.options).find(o =>
+      o.value.toLowerCase() === clean.toLowerCase() ||
+      o.text.toLowerCase() === clean.toLowerCase());
+    if (!opt) return false;
+    el.value = opt.value;
+  } else {
+    el.value = clean;
+  }
+  el.dispatchEvent(new Event("input", {bubbles:true}));
+  el.dispatchEvent(new Event("change", {bubbles:true}));
+  return true;
+}
+function ipsOcrLabeledValue(text, labels) {
+  const lines = String(text || "").split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean);
+  for (let i=0;i<lines.length;i++) {
+    for (const label of labels) {
+      const re = new RegExp("(?:^|\\\\b)" + label + "\\\\s*[:#：-]?\\\\s*(.+)$", "i");
+      const m = lines[i].match(re);
+      if (m && m[1] && m[1].trim().length > 1) return m[1].trim();
+      if (new RegExp("^\\\\s*" + label + "\\\\s*[:：]?\\\\s*$", "i").test(lines[i]) && lines[i+1])
+        return lines[i+1].trim();
+    }
+  }
+  return "";
+}
+function ipsOcrFillTicketFields(raw) {
+  const text = ipsOcrNormalizeDigits(raw);
+  const filled=[];
+  const ticket = ipsOcrLabeledValue(text,["ticket(?:\\\\s*(?:no|number))?","receipt(?:\\\\s*(?:no|number))?","رقم التذكرة"]);
+  const plate = ipsOcrLabeledValue(text,["plate(?:\\\\s*(?:no|number))?","registration(?:\\\\s*(?:no|number))?","vehicle\\\\s*(?:no|number)","رقم اللوحة"]);
+  const code = ipsOcrLabeledValue(text,["plate\\\\s*code","code"]);
+  const guest = ipsOcrLabeledValue(text,["guest(?:\\\\s*name)?","customer(?:\\\\s*name)?","name","اسم الضيف"]);
+  const room = ipsOcrLabeledValue(text,["room(?:\\\\s*(?:no|number))?","رقم الغرفة"]);
+  const region = ipsOcrLabeledValue(text,["emirate","country","location","الإمارة","الدولة"]) ||
+    (typeof receivingRegion === "function" ? receivingRegion(text).english : "");
+  const brand = ipsOcrLabeledValue(text,["car\\\\s*(?:brand|type|make)","vehicle\\\\s*type"]);
+  const color = ipsOcrLabeledValue(text,["car\\\\s*colou?r","vehicle\\\\s*colou?r"]);
+  const parking = ipsOcrLabeledValue(text,["parking\\\\s*(?:bay|location|slot)"]);
+  if (ticket && ipsOcrSet("ticket_number", ticket.match(/[A-Z0-9-]{2,}/i)?.[0])) filled.push("Ticket");
+  if (plate) {
+    const digits = plate.match(/[0-9]{2,}/)?.[0];
+    const letters = plate.match(/[A-Z]{1,3}/i)?.[0];
+    if (digits && ipsOcrSet("plate_number",digits)) filled.push("Plate number");
+    if (letters && ipsOcrSet("plate_code",letters.toUpperCase())) filled.push("Plate code");
+  }
+  if (code && ipsOcrSet("plate_code",code.match(/[A-Z0-9]{1,3}/i)?.[0])) filled.push("Plate code");
+  if (guest && ipsOcrSet("guest_name",guest)) filled.push("Guest name");
+  if (room && ipsOcrSet("room_number",room.match(/[A-Z0-9-]{1,12}/i)?.[0])) filled.push("Room");
+  if (region) {
+    const map=["Dubai","Abu Dhabi","Sharjah","Ajman","Umm Al Quwain","Ras Al Khaimah","Fujairah","United Arab Emirates","Saudi Arabia","Qatar","Oman","Bahrain","Kuwait"];
+    const found=map.find(x=>region.toLowerCase().includes(x.toLowerCase()));
+    if (found && ipsOcrSet("emirate",found)) filled.push("Emirate/country");
+  }
+  if (brand && ipsOcrSet("car_type",brand)) filled.push("Car type");
+  if (color && ipsOcrSet("color",color)) filled.push("Colour");
+  if (parking && ipsOcrSet("parking_location",parking)) filled.push("Parking location");
+  return filled;
+}
+function ipsOcrCanvasVariants(file) {
+  return new Promise((resolve,reject)=>{
+    const img=new Image(), url=URL.createObjectURL(file);
+    img.onload=()=>{
+      try {
+        const scale=Math.min(1,2400/Math.max(img.naturalWidth,img.naturalHeight));
+        const w=Math.max(1,Math.round(img.naturalWidth*scale)), h=Math.max(1,Math.round(img.naturalHeight*scale));
+        const base=document.createElement("canvas"); base.width=w;base.height=h;
+        const ctx=base.getContext("2d");ctx.drawImage(img,0,0,w,h);
+        const gray=document.createElement("canvas");gray.width=w;gray.height=h;
+        const g=gray.getContext("2d");g.drawImage(base,0,0);
+        const data=g.getImageData(0,0,w,h);
+        for(let i=0;i<data.data.length;i+=4){
+          const v=(data.data[i]*0.299+data.data[i+1]*0.587+data.data[i+2]*0.114);
+          const enhanced=Math.max(0,Math.min(255,(v-118)*1.45+128));
+          data.data[i]=data.data[i+1]=data.data[i+2]=enhanced;
+        }
+        g.putImageData(data,0,0);
+        URL.revokeObjectURL(url);resolve([base,gray]);
+      } catch(e){URL.revokeObjectURL(url);reject(e);}
+    };
+    img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error("Image open nahi hui"));};img.src=url;
+  });
+}
+async function readTicketDocument(){
+  const input=document.getElementById("receiveTicketPhoto");
+  const file=input?.files?.[0];
+  const status=document.getElementById("receiveTicketOcrStatus");
+  const button=document.getElementById("receiveTicketOcrButton");
+  const output=document.getElementById("receiveTicketOcrText");
+  if(!file){status.innerText="Pehle ticket ya photo select karein.";return;}
+  if(!window.Tesseract){status.innerText="OCR engine load nahi hua. Internet connection check karein.";return;}
+  if(!file.type.startsWith("image/")){status.innerText="Image file select karein.";return;}
+  button.disabled=true;
+  try{
+    status.innerText="Image enhance ho rahi hai; English aur Arabic text read kiya ja raha hai...";
+    const variants=await ipsOcrCanvasVariants(file);
+    let bestText="",bestConfidence=-1;
+    for(let i=0;i<variants.length;i++){
+      status.innerText="Photo scan pass "+(i+1)+"/"+variants.length+"...";
+      const result=await Tesseract.recognize(variants[i],"eng+ara",{
+        logger:m=>{if(m.status==="recognizing text")status.innerText="Text scan "+(i+1)+"/"+variants.length+": "+Math.round((m.progress||0)*100)+"%";}
+      });
+      const confidence=Number(result.data?.confidence||0);
+      const text=String(result.data?.text||"").trim();
+      if(text && confidence>bestConfidence){bestText=text;bestConfidence=confidence;}
+    }
+    output.value=bestText;
+    if(!bestText){status.innerText="Text read nahi ho saka. Photo ko seedha, roshni mein aur qareeb se dobara lein.";return;}
+    const filled=ipsOcrFillTicketFields(bestText);
+    status.innerText="Scan complete (OCR confidence "+Math.round(bestConfidence)+"%). "+
+      (filled.length?"Auto-filled: "+filled.join(", ")+".":"Text mil gaya, lekin labeled vehicle fields identify nahi huay.")+
+      " Har field ko original ticket se verify karein; low-quality ya handwriting mein ghalti ho sakti hai.";
+  }catch(e){status.innerText="Photo OCR error: "+(e.message||e);}
+  finally{button.disabled=false;}
+}
+</script>
+
+{% if has_permission('manage_ticket_settings') %}
 <hr>
 <h3>Ticket Number Settings</h3>
 <form method="POST" action="/ticket_setting">
@@ -1497,6 +2563,7 @@ function toggleReceiveTicket(){
 </form>
 
 <p><a href="/clear_vehicle_data">ADMIN: CLEAR OLD VEHICLE DATA</a></p>
+<p><a href="/audit_logs">ADMIN: VIEW AUDIT HISTORY</a></p>
 {% endif %}
 {% if has_permission('manage_staff') %}
 <hr>
@@ -1505,6 +2572,11 @@ function toggleReceiveTicket(){
 <form method="POST" action="/add_staff">
 <input name="name" placeholder="Staff Full Name" required>
 <input name="focal_id" placeholder="Focal ID" required>
+<select name="staff_role" required>
+<option value="">Select Staff Role</option>
+<option value="Security Staff">Security Staff</option>
+<option value="Valet Staff">Valet Staff</option>
+</select>
 <input name="username" placeholder="Staff Username" required>
 <input name="password" type="password" placeholder="Staff Password (min 8 characters)" minlength="8" required>
 <input name="admin_password" type="password" placeholder="Your account password" required>
@@ -1514,7 +2586,7 @@ function toggleReceiveTicket(){
 
 <div class="tablewrap ips-vehicle-records-table">
 <table>
-<tr><th>Staff</th><th>Username</th><th>Status</th><th>Action</th></tr>
+<tr><th>Staff</th><th>Username</th><th>Role</th><th>Status</th><th>Action</th></tr>
 {% for s in all_staff %}
 <tr>
 <td>
@@ -1522,12 +2594,24 @@ function toggleReceiveTicket(){
 <small>Focal ID: {{s['focal_id']}}</small>
 </td>
 <td>{{s['username'] or ''}}</td>
+<td>{{s['account_role'] or 'Unassigned'}}</td>
 <td>{{'Active' if s['active'] else 'Inactive'}}</td>
 <td>
 <details>
 <summary style="cursor:pointer;background:#0284c7;color:white;padding:9px;border-radius:6px;text-align:center">Manage / Change Status</summary>
 
 <div style="padding:10px;min-width:210px">
+
+<form method="POST" action="/update_staff_role/{{s['id']}}">
+<strong>Assign Staff Account Role</strong>
+<select name="staff_role" required>
+<option value="Security Staff" {{'selected' if s['account_role'] == 'Security Staff' else ''}}>Security Staff</option>
+<option value="Valet Staff" {{'selected' if s['account_role'] == 'Valet Staff' else ''}}>Valet Staff</option>
+</select>
+<input type="password" name="admin_password" placeholder="Your account password" required>
+<button type="submit">Save Staff Role</button>
+</form>
+<hr>
 
 <form method="POST" action="/edit_staff/{{s['id']}}">
 <strong>Edit Staff Details</strong>
@@ -1607,23 +2691,24 @@ function toggleReceiveTicket(){
 
 <hr>
 
-{% if session['role'] in ['admin', 'GM'] %}
+{% if is_gm() %}
 <hr>
-
-<h3>Admin Accounts</h3><p>Create and manage up to 3 additional full Admin accounts.</p><a href="/admin_accounts">Open Admin Account Management</a><hr>
+<h3>Admin Account</h3><p>This hotel system is configured for one Admin account only. Additional Admin accounts are not part of the approved 9-account structure.</p>
+{% endif %}
+{% if is_gm() or session['role'] == 'IPS Area Manager' %}
+<hr>
 <h3>Manager Management</h3>
-<p>Create and manage Operation, Security and Valet Parking Area Managers.</p>
+<p>Create and manage the IPS Area Manager and Supervisor / Team Leader accounts.</p>
 
 <form method="POST" action="/add_manager">
     <input name="username" placeholder="Manager Username" required minlength="3">
     <input name="password" type="password" placeholder="Manager Password (min 8 characters)" required minlength="8">
     <select name="role" required>
         <option value="">Select Manager Role</option>
-        <option value="Operation Manager">Operation Manager</option>
-        <option value="Security Manager">Security Manager</option>
-        <option value="Valet Parking Area Manager">Valet Parking Area Manager</option>
+        <option value="IPS Area Manager">IPS Area Manager</option>
+        <option value="Supervisor / Team Leader">Supervisor / Team Leader</option>
     </select>
-    <input type="password" name="admin_password" placeholder="GM Password" required>
+    <input type="password" name="admin_password" placeholder="Admin Password" required>
     <button type="submit">Create Manager Account</button>
 </form>
 
@@ -1644,36 +2729,38 @@ function toggleReceiveTicket(){
 <form method="POST" action="/reset_manager_password/{{m['id']}}">
 <strong>Reset Password</strong>
 <input type="password" name="password" placeholder="New password (min 8)" minlength="8" required>
-<input type="password" name="admin_password" placeholder="GM password" required>
+<input type="password" name="admin_password" placeholder="Account password" required>
 <button type="submit">Reset Password</button>
 </form>
 
 <hr>
 <form method="POST" action="/toggle_manager/{{m['id']}}">
-<input type="password" name="admin_password" placeholder="GM password" required>
+<input type="password" name="admin_password" placeholder="Account password" required>
 <button type="submit">{{'Disable Manager' if m['active'] else 'Enable Manager'}}</button>
 </form>
 
+{% if m['role'] in ['Operation Manager', 'Security Manager', 'Valet Parking Area Manager'] %}
 <hr>
 <form method="POST" action="/toggle_manager_permission/{{m['id']}}/operate">
-<input type="password" name="admin_password" placeholder="GM password" required>
+<input type="password" name="admin_password" placeholder="Account password" required>
 <button type="submit">Toggle Receive / Deliver Permission</button>
 </form>
 <hr>
 <form method="POST" action="/toggle_manager_permission/{{m['id']}}/view_all_vehicles">
-<input type="password" name="admin_password" placeholder="GM password" required>
+<input type="password" name="admin_password" placeholder="Account password" required>
 <button type="submit">Toggle All Vehicles Permission</button>
 </form>
 <hr>
 <form method="POST" action="/toggle_manager_permission/{{m['id']}}/view_reports">
-<input type="password" name="admin_password" placeholder="GM password" required>
+<input type="password" name="admin_password" placeholder="Account password" required>
 <button type="submit">Toggle Reports Permission</button>
 </form>
 <hr>
 <form method="POST" action="/toggle_manager_permission/{{m['id']}}/manage_staff">
-<input type="password" name="admin_password" placeholder="GM password" required>
+<input type="password" name="admin_password" placeholder="Account password" required>
 <button type="submit">Toggle Staff Management Permission</button>
 </form>
+{% endif %}
 
 </div>
 </details>
@@ -1714,7 +2801,12 @@ function toggleReceiveTicket(){
 <div class="ips-quick-grid">
 <a class="ips-quick-card" href="/guest_checkout"><span class="ips-quick-icon">👤</span><span><b>GUEST CHECK-OUT</b><small>Hotel guest checkout</small></span><span class="ips-quick-arrow">›</span></a>
 <a class="ips-quick-card" href="/guest_checkout_history"><span class="ips-quick-icon">📋</span><span><b>GUEST CHECK-OUT HISTORY</b><small>Previous checkout records</small></span><span class="ips-quick-arrow">›</span></a>
-<a class="ips-quick-card" href="/scan"><span class="ips-quick-icon">▦</span><span><b>BARCODE / QR SCANNER</b><small>Scan vehicle ticket</small></span><span class="ips-quick-arrow">›</span></a>
+{% if has_permission('approve_second_vehicle') %}<a class="ips-quick-card" href="/second_vehicle_approvals"><span class="ips-quick-icon">🏨</span><span><b>SECOND VEHICLE APPROVAL</b><small>Approve or revoke an extra room vehicle</small></span><span class="ips-quick-arrow">›</span></a>{% endif %}
+{% if has_permission('view_long_parking') or has_permission('view_without_ticket') or has_permission('view_wrong_parking') %}<a class="ips-quick-card" href="/parking_monitoring"><span class="ips-quick-icon">🅿️</span><span><b>PARKING MONITORING &amp; ALERTS</b><small>7 / 15-day parking, Without Ticket and Wrong Parking</small></span><span class="ips-quick-arrow">›</span></a>{% endif %}
+{% if has_permission('view_staff_activity') or has_permission('view_document_expiry') %}<a class="ips-quick-card" href="/staff_monitoring"><span class="ips-quick-icon">👥</span><span><b>STAFF ACTIVITY &amp; DOCUMENT ALERTS</b><small>Login / logout history and Emirates ID / driving licence expiry</small></span><span class="ips-quick-arrow">›</span></a>{% endif %}
+{% if has_permission('archive_vehicle_records') and session['role'] != 'Valet Staff' %}<a class="ips-quick-card" href="/archived_vehicles"><span class="ips-quick-icon">🗃️</span><span><b>ARCHIVED VEHICLE RECORDS</b><small>Review and restore archived records</small></span><span class="ips-quick-arrow">›</span></a>{% endif %}
+{% if has_permission('archive_payments') and session['role'] != 'Valet Staff' %}<a class="ips-quick-card" href="/archived_payments"><span class="ips-quick-icon">💳</span><span><b>ARCHIVED PAYMENT RECORDS</b><small>Review and restore payment entries</small></span><span class="ips-quick-arrow">›</span></a>{% endif %}
+{% if has_permission('use_barcode_scanner') and has_permission('use_qr_scanner') %}<a class="ips-quick-card" href="/scan"><span class="ips-quick-icon">▦</span><span><b>BARCODE / QR SCANNER</b><small>Scan vehicle ticket</small></span><span class="ips-quick-arrow">›</span></a>{% endif %}
 <a class="ips-quick-card" href="/reports"><span class="ips-quick-icon">📊</span><span><b>DAILY &amp; MONTHLY REPORTS</b><small>View vehicle reports</small></span><span class="ips-quick-arrow">›</span></a>
 <a class="ips-quick-card ips-download-excel" href="/export_excel"><span class="ips-quick-icon">📗</span><span><b>DOWNLOAD EXCEL REPORT</b><small>Export spreadsheet</small></span><span class="ips-quick-arrow">↓</span></a>
 <a class="ips-quick-card ips-download-pdf" href="/export_pdf"><span class="ips-quick-icon">📕</span><span><b>DOWNLOAD PDF REPORT</b><small>Export PDF document</small></span><span class="ips-quick-arrow">↓</span></a>
@@ -1736,12 +2828,12 @@ function toggleReceiveTicket(){
 <table>
 <tr>
 <th>Ticket</th><th>Vehicle</th><th>Received</th><th>Received By</th>
-<th>Delivery</th><th>Retrieved By</th><th>Status</th><th>Action</th>
+<th>Delivery</th><th>Vehicle Collected By</th><th>Actual Delivered By</th><th>Status</th><th>Action</th>
 </tr>
 {% for v in vehicles %}
 <tr>
 <td>{{'WITHOUT TICKET' if v['received_ticket_type'] == 'without_ticket' else v['ticket_number']}}</td>
-<td>{{v['plate_number']}} {{v['plate_code']}}<br>{{v['emirate']}}<br>{{v['car_type']}} / {{v['color']}}<br>Guest: {{v['guest_name'] or '-'}}<br>Room: {{v['room_number'] or '-'}}<br>Parking: {{v['parking_location'] or '-'}}
+<td>{{v['plate_number']}} {{v['plate_code']}}<br>{{v['emirate']}}<br>{{v['car_type']}} {{v['vehicle_model'] or ''}} / {{v['color']}}<br>Guest: {{v['guest_name'] or '-'}}<br>Room: {{v['room_number'] or '-'}}<br>Contact: {{v['guest_contact_country'] or '-'}} {{(v['guest_contact_country_code'] or '') + (v['guest_contact_number'] or '') if v['guest_contact_number'] else '-'}}<br>Key: {{v['key_status'] or '-'}} · Issue: {{v['vehicle_issue'] or 'None'}}<br>Mulkiya: {{v['mulkiya_number'] or '-'}} · Expiry: {{v['mulkiya_expiry_date'] or '-'}}<br>Parking: {{v['parking_location'] or '-'}}
 {% if v['delivery_reason'] and v['delivery_reason'] != 'normal_ticket' %}
 <br><b>Delivery Type:</b> {{'Missing / Forgot Ticket' if v['delivery_reason'] == 'missing_ticket' else 'Without Ticket'}}
 <br><b>Verification:</b> {{'Emirates ID' if v['delivery_identity_type'] == 'emirates_id' else 'Passport' if v['delivery_identity_type'] == 'passport' else 'Driving Licence' if v['delivery_identity_type'] == 'driving_licence' else 'Mobile Number' if v['delivery_identity_type'] == 'mobile' else '-'}}
@@ -1753,6 +2845,7 @@ function toggleReceiveTicket(){
 <td>{{v['received_staff_name']}}<br>{{v['received_focal_id']}}</td>
 <td>{{v['delivery_time'].replace('T', ' ')[:16] if v['delivery_time'] else 'Pending'}}</td>
 <td>{{v['delivery_staff_name'] or '-'}}</td>
+<td>{{v['delivery_operator_staff_name'] or '-'}}</td>
 <td>
 {% if v['delivery_time'] %}<span class="ips-status ips-status-delivered">Delivered</span>{% else %}<span class="ips-status ips-status-pending">Pending</span>{% endif %}
 {% if v['guest_checkout_id'] and not v['delivery_time'] %}
@@ -1761,10 +2854,19 @@ function toggleReceiveTicket(){
 {% if session['role'] in ['admin', 'GM'] %}<br>Guest: {{v['guest_status']}}{% endif %}
 </td>
 <td>
-{% if not v['delivery_time'] %}
+{% if not v['delivery_time'] and has_permission('operate') %}
 <a class="ips-deliver-action" href="/deliver/{{v['id']}}">Deliver Vehicle</a>
 {% else %}
 {{v['hours']}} hours
+{% endif %}
+{% if has_permission('edit_vehicle_records') or has_permission('edit_other_staff_guest_payment_details') %}
+<br><a href="/edit_vehicle/{{v['id']}}">Edit / Payment</a>
+{% endif %}
+{% if has_permission('archive_vehicle_records') and session['role'] != 'Valet Staff' %}
+<form method="POST" action="/archive_vehicle/{{v['id']}}"><input name="reason" placeholder="Archive reason" required minlength="3"><button type="submit">Archive Vehicle</button></form>
+{% endif %}
+{% if has_permission('archive_payments') and session['role'] != 'Valet Staff' and not v['payment_archived'] and (v['payment_amount'] is not none or v['payment_method'] or v['payment_reference']) %}
+<form method="POST" action="/archive_payment/{{v['id']}}"><input name="reason" placeholder="Payment archive reason" required minlength="3"><button type="submit">Archive Payment</button></form>
 {% endif %}
 </td>
 </tr>
@@ -1850,12 +2952,126 @@ function toggleReceiveTicket(){
     });
   }
 
+  const passkeyLoginButton = document.getElementById("passkeyLoginButton");
+  if(passkeyLoginButton){
+    passkeyLoginButton.addEventListener("click", async function(){
+      const status = document.getElementById("passkeyLoginStatus");
+      const username = document.querySelector('#loginForm input[name="username"]')?.value?.trim();
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.content || "";
+      if(!window.PublicKeyCredential || !navigator.credentials){
+        status.textContent = "This browser/device does not support passkeys. Use your password.";
+        return;
+      }
+      if(!username){ status.textContent = "Pehle apna username enter karein."; return; }
+      passkeyLoginButton.disabled = true;
+      status.textContent = "Waiting for device fingerprint / screen lock…";
+      function decodeB64url(value){
+        const padded = value.replace(/-/g,"+").replace(/_/g,"/") + "===".slice((value.length+3)%4);
+        return Uint8Array.from(atob(padded), c => c.charCodeAt(0));
+      }
+      function encodeB64url(value){
+        let binary = ""; new Uint8Array(value).forEach(b => binary += String.fromCharCode(b));
+        return btoa(binary).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
+      }
+      try{
+        const optionsResponse = await fetch("/webauthn/auth/options", {
+          method:"POST", credentials:"same-origin",
+          headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},
+          body:JSON.stringify({username})
+        });
+        const data = await optionsResponse.json();
+        if(!optionsResponse.ok || !data.ok) throw new Error(data.message || "Passkey login unavailable.");
+        const publicKey = JSON.parse(data.options);
+        publicKey.challenge = decodeB64url(publicKey.challenge);
+        (publicKey.allowCredentials || []).forEach(item => item.id = decodeB64url(item.id));
+        const assertion = await navigator.credentials.get({publicKey});
+        const credential = {
+          id:assertion.id, rawId:encodeB64url(assertion.rawId), type:assertion.type,
+          authenticatorAttachment:assertion.authenticatorAttachment,
+          clientExtensionResults:assertion.getClientExtensionResults(),
+          response:{
+            authenticatorData:encodeB64url(assertion.response.authenticatorData),
+            clientDataJSON:encodeB64url(assertion.response.clientDataJSON),
+            signature:encodeB64url(assertion.response.signature),
+            userHandle:assertion.response.userHandle ? encodeB64url(assertion.response.userHandle) : null
+          }
+        };
+        const verifyResponse = await fetch("/webauthn/auth/verify", {
+          method:"POST", credentials:"same-origin",
+          headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},
+          body:JSON.stringify({challenge_id:data.challenge_id,credential})
+        });
+        const verified = await verifyResponse.json();
+        if(!verifyResponse.ok || !verified.ok) throw new Error(verified.message || "Passkey verification failed.");
+        window.location.href = verified.redirect || "/";
+      }catch(error){
+        status.textContent = error.name === "NotAllowedError" ? "Passkey cancelled. Password se login kar sakte hain." : (error.message || "Passkey login failed.");
+        passkeyLoginButton.disabled = false;
+      }
+    });
+  }
+
   window.ipsLogout = function(event){
     event.preventDefault();
     playIPSNotes([880, 660, 440]);
-    setTimeout(function(){ window.location.href = "/logout"; }, 650);
+    setTimeout(function(){
+      const meta = document.querySelector('meta[name="csrf-token"]');
+      if(!meta || !meta.content){
+        window.location.reload();
+        return;
+      }
+      const form = document.createElement("form");
+      form.method = "POST";
+      form.action = "/logout";
+      const token = document.createElement("input");
+      token.type = "hidden";
+      token.name = "_csrf_token";
+      token.value = meta.content;
+      form.appendChild(token);
+      document.body.appendChild(form);
+      form.submit();
+    }, 650);
     return false;
   };
+})();
+</script>
+
+<script>
+/* IPS form selection and processing feedback V2 */
+(function(){
+  function markField(field){
+    if(!field || !field.matches('input,select,textarea')) return;
+    const type=(field.type||'').toLowerCase();
+    if(type==='checkbox' || type==='radio'){
+      field.classList.toggle('ips-selected-field',!!field.checked);
+      const holder=field.closest('label') || field.parentElement;
+      if(holder) holder.classList.toggle('ips-choice-selected',!!field.checked);
+      return;
+    }
+    const hasValue=field.tagName==='SELECT'
+      ? !!field.value
+      : (type==='file' ? !!(field.files && field.files.length) : !!String(field.value||'').trim());
+    field.classList.toggle('ips-selected-field',hasValue);
+  }
+  document.querySelectorAll('input,select,textarea').forEach(markField);
+  document.addEventListener('change',function(event){markField(event.target);});
+  document.addEventListener('input',function(event){
+    if(event.target && event.target.matches('input:not([type=checkbox]):not([type=radio]),textarea')) markField(event.target);
+  });
+  document.addEventListener('submit',function(event){
+    const form=event.target;
+    if(!form || form.id==='loginForm' || form.dataset.noProcessing==='true') return;
+    if(form.method && form.method.toLowerCase()==='get') return;
+    const button=event.submitter || form.querySelector('button[type=submit],button:not([type])');
+    if(!button || button.disabled) return;
+    if(button.dataset.ipsBusy==='true') return;
+    button.dataset.ipsBusy='true';
+    button.dataset.ipsOriginalText=button.textContent.trim();
+    button.textContent='Processing...';
+    button.classList.add('ips-processing');
+    button.setAttribute('aria-busy','true');
+    button.disabled=true;
+  },true);
 })();
 </script>
 
@@ -2062,6 +3278,20 @@ hr{border-top:1px solid #e1e9ef}
 <button type="button" onclick="startDeliveryScanner()">SCAN BARCODE FOR DELIVERY</button>
 <div id="deliveryReader" style="width:100%;margin-top:10px"></div>
 <p id="deliveryScanStatus"></p>
+<div class="ips-document-ocr" id="deliveryTicketOcrPanel" style="grid-column:1/-1;border:1px solid #b9d9ed;border-radius:12px;padding:12px;background:linear-gradient(120deg,#f0f8ff,#f4fff8);margin:14px 0">
+ <h3 style="margin-top:5px">SMART DELIVERY TICKET PHOTO SCANNER</h3>
+ <p class="small">Delivery ke waqt parking ticket ki camera ya gallery photo scan karein. English aur Arabic printed text, aur mumkin handwritten text read karne ki koshish hogi. OCR sirf verification ke liye hai; existing vehicle record ya ticket link ko khud se change nahi karega.</p>
+ <label for="deliveryTicketPhoto">Parking Ticket Photo (Camera / Gallery)</label>
+ <input type="file" id="deliveryTicketPhoto" accept="image/*" capture="environment">
+ <button type="button" id="deliveryTicketOcrButton" onclick="readDeliveryTicketDocument()">SCAN DELIVERY TICKET & READ DETAILS</button>
+ <p id="deliveryTicketOcrStatus" class="small" aria-live="polite">Ticket ki clear aur seedhi photo select karein. Scan ke baad details verify karein.</p>
+ <label for="deliveryTicketOcrText">Complete original OCR text (editable)</label>
+ <textarea id="deliveryTicketOcrText" rows="5" placeholder="Ticket se parha gaya tamam text yahan nazar aayega..."></textarea>
+ <label for="deliveryTicketParsedText">Recognized ticket / vehicle details (editable for review)</label>
+ <textarea id="deliveryTicketParsedText" rows="6" placeholder="Recognized ticket fields yahan nazar aayenge..."></textarea>
+ <p class="small">Upar ki OCR details ko Vehicle Details section ke saved record se milayein. Handwriting ya blur photo mein OCR ghalat ho sakta hai. Is scan se vehicle database update nahi hota.</p>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script>
 let deliveryScanner;
@@ -2114,6 +3344,107 @@ async function startDeliveryScanner(){
     }catch(e){status.innerText="Camera error: "+e;}
 }
 </script>
+<script>
+// Delivery ticket OCR is deliberately read-only: it never changes the selected
+// vehicle, ticket association, or delivery form's saved vehicle fields.
+function deliveryOcrNormalizeDigits(value){
+ return String(value||"").replace(/[٠-٩]/g,c=>"٠١٢٣٤٥٦٧٨٩".indexOf(c))
+   .replace(/[۰-۹]/g,c=>"۰۱۲۳۴۵۶۷۸۹".indexOf(c));
+}
+function deliveryOcrLabeledValue(text, labels){
+ const rows=String(text||"").split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean);
+ for(let i=0;i<rows.length;i++){
+  for(const label of labels){
+   const re=new RegExp("(?:^|\\\\b)"+label+"\\\\s*[:#：-]?\\\\s*(.+)$","i");
+   const match=rows[i].match(re);
+   if(match&&match[1]&&match[1].trim().length>1)return match[1].trim();
+   const onlyLabel=new RegExp("^\\\\s*"+label+"\\\\s*[:：]?\\\\s*$","i");
+   if(onlyLabel.test(rows[i])&&rows[i+1])return rows[i+1].trim();
+  }
+ }
+ return "";
+}
+function deliveryOcrParse(text){
+ const t=deliveryOcrNormalizeDigits(text);
+ const result={};
+ const specs=[
+  ["Ticket number",["ticket(?:\\\\s*(?:no|number))?","receipt(?:\\\\s*(?:no|number))?","رقم التذكرة"]],
+  ["Plate number",["plate(?:\\\\s*(?:no|number))?","registration(?:\\\\s*(?:no|number))?","vehicle\\\\s*(?:no|number)","رقم اللوحة"]],
+  ["Plate code",["plate\\\\s*code","code"]],
+  ["Guest name",["guest(?:\\\\s*name)?","customer(?:\\\\s*name)?","name","اسم الضيف"]],
+  ["Room number",["room(?:\\\\s*(?:no|number))?","رقم الغرفة"]],
+  ["Emirate / country",["emirate","country","location","الإمارة","الدولة"]],
+  ["Car make / model",["car\\\\s*(?:brand|type|make|model)","vehicle\\\\s*type"]],
+  ["Colour",["car\\\\s*colou?r","vehicle\\\\s*colou?r"]],
+  ["Parking location",["parking\\\\s*(?:bay|location|slot)"]]
+ ];
+ for(const [label,patterns] of specs){
+  const value=deliveryOcrLabeledValue(t,patterns);
+  if(value)result[label]=value.slice(0,120);
+ }
+ return result;
+}
+function deliveryOcrCanvasVariants(file){
+ return new Promise((resolve,reject)=>{
+  const img=new Image(),url=URL.createObjectURL(file);
+  img.onload=()=>{
+   try{
+    const scale=Math.min(1,2400/Math.max(img.naturalWidth,img.naturalHeight));
+    const w=Math.max(1,Math.round(img.naturalWidth*scale)),h=Math.max(1,Math.round(img.naturalHeight*scale));
+    const base=document.createElement("canvas");base.width=w;base.height=h;
+    base.getContext("2d").drawImage(img,0,0,w,h);
+    const gray=document.createElement("canvas");gray.width=w;gray.height=h;
+    const g=gray.getContext("2d");g.drawImage(base,0,0);
+    const data=g.getImageData(0,0,w,h);
+    for(let i=0;i<data.data.length;i+=4){
+     const v=data.data[i]*.299+data.data[i+1]*.587+data.data[i+2]*.114;
+     const enhanced=Math.max(0,Math.min(255,(v-118)*1.45+128));
+     data.data[i]=data.data[i+1]=data.data[i+2]=enhanced;
+    }
+    g.putImageData(data,0,0);URL.revokeObjectURL(url);resolve([base,gray]);
+   }catch(e){URL.revokeObjectURL(url);reject(e);}
+  };
+  img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error("Image open nahi hui"));};
+  img.src=url;
+ });
+}
+async function readDeliveryTicketDocument(){
+ const input=document.getElementById("deliveryTicketPhoto");
+ const file=input&&input.files&&input.files[0];
+ const status=document.getElementById("deliveryTicketOcrStatus");
+ const button=document.getElementById("deliveryTicketOcrButton");
+ const rawOutput=document.getElementById("deliveryTicketOcrText");
+ const parsedOutput=document.getElementById("deliveryTicketParsedText");
+ if(!file){status.innerText="Pehle ticket photo camera ya gallery se select karein.";return;}
+ if(!file.type.startsWith("image/")){status.innerText="Image file select karein.";return;}
+ if(!window.Tesseract){status.innerText="OCR engine load nahi hua. Internet connection check karein.";return;}
+ button.disabled=true;
+ try{
+  status.innerText="Image enhance ho rahi hai; English aur Arabic text scan ho raha hai...";
+  const variants=await deliveryOcrCanvasVariants(file);
+  let bestText="",bestConfidence=-1;
+  for(let i=0;i<variants.length;i++){
+   status.innerText="Ticket scan pass "+(i+1)+"/"+variants.length+"...";
+   const result=await Tesseract.recognize(variants[i],"eng+ara",{
+    logger:m=>{if(m.status==="recognizing text")status.innerText="OCR progress "+(i+1)+"/"+variants.length+": "+Math.round((m.progress||0)*100)+"%";}
+   });
+   const confidence=Number(result.data&&result.data.confidence||0);
+   const candidate=String(result.data&&result.data.text||"").trim();
+   if(candidate&&confidence>bestConfidence){bestText=candidate;bestConfidence=confidence;}
+  }
+  rawOutput.value=bestText;
+  if(!bestText){status.innerText="Ticket ka text read nahi ho saka. Seedhi, roshni wali photo dobara lein.";return;}
+  const parsed=deliveryOcrParse(bestText);
+  parsedOutput.value=Object.keys(parsed).length?
+   Object.entries(parsed).map(([k,v])=>k+": "+v).join("\\n"):
+   "Koi labeled detail yaqini taur par identify nahi hui. Original OCR text manually check karein.";
+  status.innerText="Scan complete. OCR confidence "+Math.round(bestConfidence)+"%. "+
+   (Object.keys(parsed).length?"Recognized fields: "+Object.keys(parsed).join(", ")+". ":"")+
+   "Saved Vehicle Details se compare karein. Handwriting/blur mein ghalti mumkin hai.";
+ }catch(e){status.innerText="Delivery ticket OCR error: "+(e.message||e);}
+ finally{button.disabled=false;}
+}
+</script>
 <h3>Vehicle Details</h3>
 <div class="grid">
 <div class="detail"><b>Ticket Number</b><br>{{'WITHOUT TICKET' if v['received_ticket_type'] == 'without_ticket' else v['ticket_number']}}</div>
@@ -2121,15 +3452,20 @@ async function startDeliveryScanner(){
 <div class="detail"><b>Plate Code</b><br>{{v['plate_code'] or '-'}}</div>
 <div class="detail"><b>Emirate / Country</b><br>{{v['emirate']}}</div>
 <div class="detail"><b>Plate Category</b><br>{{v['plate_category'] or '-'}}</div>
-<div class="detail"><b>Car Type</b><br>{{v['car_type']}}</div>
+<div class="detail"><b>Car Make / Brand</b><br>{{v['car_type']}}</div>
+<div class="detail"><b>Vehicle Model</b><br>{{v['vehicle_model'] or '-'}}</div>
+<div class="detail"><b>Guest Contact</b><br>{{v['guest_contact_country'] or '-'}} {{(v['guest_contact_country_code'] or '') + (v['guest_contact_number'] or '') if v['guest_contact_number'] else '-'}}</div>
+<div class="detail"><b>Mulkiya</b><br>{{v['mulkiya_number'] or '-'}} · {{v['mulkiya_expiry_date'] or '-'}}</div>
+<div class="detail"><b>Key Status / Issue</b><br>{{v['key_status'] or '-'}} / {{v['vehicle_issue'] or '-'}} {{v['vehicle_issue_details'] or ''}}</div>
 <div class="detail"><b>Car Color</b><br>{{v['color'] or '-'}}</div>
 <div class="detail"><b>Shift</b><br>{{v['shift'] or '-'}}</div>
 </div>
 <div class="detail"><b>Received Date & Time</b><br>{{v['received_time'].replace('T', ' ')[:16] if v['received_time'] else '-'}}</div>
 <div class="detail"><b>Received By</b><br>{{v['received_staff_name'] or v['received_staff'] or '-'}}</div>
+<p><a href="/vehicle_condition/{{v['id']}}">Open receiving / delivery condition & damage report</a> · <a href="/vehicle_mulkiya/{{v['id']}}">Mulkiya document</a> · <a href="/print_ticket/{{v['id']}}" target="_blank">Print Valet Ticket (Front &amp; Back)</a></p>
 <hr>
 <h3>Delivery Details</h3>
-<form method="POST">
+<form method="POST" enctype="multipart/form-data">
 <label>Ticket Status</label>
 <select name="delivery_reason" id="deliveryReason" onchange="changeDeliveryReason()" required>
 <option value="normal_ticket">Normal Ticket</option>
@@ -2166,6 +3502,22 @@ async function startDeliveryScanner(){
 <label>Remarks</label>
 <input type="text" name="delivery_remarks" id="deliveryRemarks" placeholder="Reason or additional details">
 </div>
+<h3>Payment Details</h3>
+<label>Payment Amount</label>
+<input type="number" name="payment_amount" min="0" step="0.01" value="{{v['payment_amount'] if v['payment_amount'] is not none else ''}}" placeholder="0.00">
+<label>Payment Method</label>
+<select name="payment_method"><option value="" {% if not v['payment_method'] %}selected{% endif %}>Not selected</option>{% for method in ['Card','Cash','Online','Bank'] %}<option value="{{method}}" {% if v['payment_method']==method %}selected{% endif %}>{{method}}</option>{% endfor %}</select>
+<label>Transaction / Bill Reference</label>
+<input name="payment_reference" value="{{v['payment_reference'] or ''}}" placeholder="Transaction or bill reference">
+<label>Payment Status</label>
+<select name="payment_status">{% for status in ['unpaid','paid','partial','refunded'] %}<option value="{{status}}" {% if (v['payment_status'] or 'unpaid')==status %}selected{% endif %}>{{status.title()}}</option>{% endfor %}</select>
+<h3>Delivery Condition / Damage Check</h3>
+<p class="small">Delivery se pehle gaari ki condition check karein aur damage positions mark karein.</p>
+<label>Condition / Damage Type</label><select name="condition_label" required><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
+<svg id="deliveryDamageDiagram" viewBox="0 0 600 300" style="width:100%;max-width:600px;background:#f6f8fa;border:1px solid #ccd5dd;touch-action:manipulation"><rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/><rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/><g id="deliveryDamageMarks"></g></svg>
+<input type="hidden" name="damage_marks" id="deliveryDamageMarksInput" value="[]"><button type="button" onclick="clearDeliveryDamageMarks()">Clear damage marks</button>
+<textarea name="condition_remarks" rows="2" placeholder="Delivery condition remarks"></textarea><input name="condition_reason" required minlength="3" maxlength="300" value="Delivery condition inspection" placeholder="Inspection reason"><label>Condition Photo (optional, max 5 MB)</label><input type="file" name="condition_photo" accept="image/jpeg,image/png,image/webp" capture="environment">
+<script>(()=>{const svg=document.getElementById('deliveryDamageDiagram'),layer=document.getElementById('deliveryDamageMarks'),input=document.getElementById('deliveryDamageMarksInput');let marks=[];function draw(){layer.innerHTML='';marks.forEach(m=>{const c=document.createElementNS('http://www.w3.org/2000/svg','circle');c.setAttribute('cx',m.x);c.setAttribute('cy',m.y);c.setAttribute('r','9');c.setAttribute('fill','#d21f3c');c.setAttribute('stroke','#fff');c.setAttribute('stroke-width','2');layer.appendChild(c)});input.value=JSON.stringify(marks)}svg.addEventListener('click',e=>{const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());if(q.x>=0&&q.x<=600&&q.y>=0&&q.y<=300&&marks.length<100){marks.push({x:Math.round(q.x*10)/10,y:Math.round(q.y*10)/10});draw()}});window.clearDeliveryDamageMarks=()=>{marks=[];draw()};draw()})();</script>
 <label>Delivery Date & Time</label>
 <input type="date" name="delivery_date" lang="en-GB" value="{{now[:10]}}" required>
 <div>Hour
@@ -2333,24 +3685,509 @@ def get_next_ticket(con):
     return str(number)
 
 
+LOGIN_MAX_FAILURES = 5
+
+# A random dummy hash reduces the timing difference for unknown usernames.
+DUMMY_LOGIN_PASSWORD_HASH = generate_password_hash(
+    secrets.token_urlsafe(32)
+)
+
+
+def login_rate_limit_key(username):
+    normalized = str(username or "").strip().casefold()
+    secret = app.secret_key
+    if isinstance(secret, str):
+        secret = secret.encode("utf-8")
+    return hmac.new(
+        secret, normalized.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+
+def login_is_locked(con, rate_key):
+    row = con.execute(
+        """SELECT locked_until IS NOT NULL
+                  AND locked_until > NOW() AS locked
+           FROM login_attempts
+           WHERE username_key=?""",
+        (rate_key,)
+    ).fetchone()
+    return bool(row and row["locked"])
+
+
+def record_login_failure(con, rate_key):
+    con.execute(
+        f"""
+        INSERT INTO login_attempts
+            (username_key, failed_attempts, window_started_at,
+             locked_until, updated_at)
+        VALUES (?, 1, NOW(), NULL, NOW())
+        ON CONFLICT (username_key) DO UPDATE SET
+            failed_attempts = CASE
+                WHEN login_attempts.window_started_at
+                     <= NOW() - INTERVAL '15 minutes'
+                THEN 1
+                ELSE login_attempts.failed_attempts + 1
+            END,
+            window_started_at = CASE
+                WHEN login_attempts.window_started_at
+                     <= NOW() - INTERVAL '15 minutes'
+                THEN NOW()
+                ELSE login_attempts.window_started_at
+            END,
+            locked_until = CASE
+                WHEN (
+                    CASE
+                        WHEN login_attempts.window_started_at
+                             <= NOW() - INTERVAL '15 minutes'
+                        THEN 1
+                        ELSE login_attempts.failed_attempts + 1
+                    END
+                ) >= {LOGIN_MAX_FAILURES}
+                THEN NOW() + INTERVAL '15 minutes'
+                ELSE NULL
+            END,
+            updated_at = NOW()
+        """,
+        (rate_key,)
+    )
+
+
+def clear_login_failures(con, rate_key):
+    con.execute(
+        "DELETE FROM login_attempts WHERE username_key=?",
+        (rate_key,)
+    )
+
+
+def _webauthn_challenge_id():
+    return secrets.token_urlsafe(32)
+
+
+def _webauthn_store_challenge(con, purpose, user_id, challenge):
+    # Keep challenge storage bounded; expired/consumed records are disposable.
+    con.execute("DELETE FROM ips_webauthn_challenges WHERE expires_at < NOW() OR consumed_at < NOW() - INTERVAL '1 day'")
+    challenge_id = _webauthn_challenge_id()
+    con.execute("""
+        INSERT INTO ips_webauthn_challenges
+            (challenge_id, purpose, user_id, challenge, expires_at)
+        VALUES (?, ?, ?, ?, NOW() + INTERVAL '5 minutes')
+    """, (challenge_id, purpose, user_id, challenge))
+    return challenge_id
+
+
+def _webauthn_consume_challenge(con, challenge_id, purpose, user_id):
+    row = con.execute("""
+        UPDATE ips_webauthn_challenges
+        SET consumed_at=NOW()
+        WHERE challenge_id=? AND purpose=? AND user_id=?
+          AND consumed_at IS NULL AND expires_at > NOW()
+        RETURNING challenge
+    """, (challenge_id, purpose, user_id)).fetchone()
+    con.commit()  # Consume before cryptographic verification to prevent replay.
+    return row["challenge"] if row else None
+
+
+def _webauthn_user_for_session(con):
+    return con.execute(
+        "SELECT id, username, password, role, active FROM users WHERE username=? AND active=1",
+        (session.get("user", ""),)
+    ).fetchone()
+
+
+@app.route("/webauthn/auth/options", methods=["POST"])
+def webauthn_authentication_options():
+    payload = request.get_json(silent=True) or {}
+    username = str(payload.get("username", "")).strip()[:256]
+    if not username:
+        return jsonify({"ok": False, "message": "Enter username and try again."}), 400
+    con = database()
+    try:
+        rate_key = login_rate_limit_key(username)
+        if login_is_locked(con, rate_key):
+            return jsonify({"ok": False, "message": "Login temporarily locked. Try again later."}), 429
+        user = con.execute(
+            "SELECT id FROM users WHERE username=? AND active=1", (username,)
+        ).fetchone()
+        if not user:
+            return jsonify({"ok": False, "message": "Passkey login is not available for this account."}), 400
+        credentials = con.execute("""
+            SELECT credential_id, transports FROM ips_webauthn_credentials
+            WHERE user_id=? AND revoked_at IS NULL
+            ORDER BY id
+        """, (user["id"],)).fetchall()
+        if not credentials:
+            return jsonify({"ok": False, "message": "No passkey is registered. Use your password."}), 400
+        allow_credentials = [
+            PublicKeyCredentialDescriptor(id=row["credential_id"])
+            for row in credentials
+        ]
+        options = generate_authentication_options(
+            rp_id=WEBAUTHN_RP_ID,
+            allow_credentials=allow_credentials,
+            user_verification=UserVerificationRequirement.REQUIRED,
+            timeout=60000,
+        )
+        challenge_id = _webauthn_store_challenge(
+            con, "authentication", user["id"], options.challenge
+        )
+        con.commit()
+        return jsonify({"ok": True, "challenge_id": challenge_id,
+                        "options": options_to_json(options)})
+    except Exception:
+        con.rollback()
+        app.logger.exception("WebAuthn authentication options failed")
+        return jsonify({"ok": False, "message": "Passkey login is temporarily unavailable. Use your password."}), 503
+    finally:
+        con.close()
+
+
+@app.route("/webauthn/auth/verify", methods=["POST"])
+def webauthn_authentication_verify():
+    payload = request.get_json(silent=True) or {}
+    challenge_id = str(payload.get("challenge_id", ""))[:128]
+    credential = payload.get("credential")
+    if not challenge_id or not isinstance(credential, dict):
+        return jsonify({"ok": False, "message": "Invalid passkey response."}), 400
+    con = database()
+    username = ""
+    rate_key = ""
+    try:
+        credential_id = base64url_to_bytes(str(credential.get("rawId", "")))
+        if base64url_to_bytes(str(credential.get("id", ""))) != credential_id:
+            return jsonify({"ok": False, "message": "Invalid passkey response."}), 400
+        row = con.execute("""
+            SELECT c.id AS credential_row_id, c.user_id, c.public_key,
+                   c.sign_count, uh.user_handle, u.username, u.role, u.active
+            FROM ips_webauthn_credentials c
+            JOIN users u ON u.id=c.user_id
+            JOIN ips_webauthn_user_handles uh ON uh.user_id=c.user_id
+            JOIN ips_webauthn_challenges ch ON ch.user_id=c.user_id
+            WHERE ch.challenge_id=? AND ch.purpose='authentication'
+              AND c.credential_id=? AND c.revoked_at IS NULL
+              AND u.active=1
+            LIMIT 1
+        """, (challenge_id, credential_id)).fetchone()
+        if not row:
+            return jsonify({"ok": False, "message": "Passkey verification failed. Use your password."}), 401
+        username = row["username"]
+        rate_key = login_rate_limit_key(username)
+        if login_is_locked(con, rate_key):
+            return jsonify({"ok": False, "message": "Login temporarily locked. Try again later."}), 429
+        expected_challenge = _webauthn_consume_challenge(
+            con, challenge_id, "authentication", row["user_id"]
+        )
+        if not expected_challenge:
+            return jsonify({"ok": False, "message": "Passkey challenge expired or already used."}), 401
+        try:
+            returned_handle = credential.get("response", {}).get("userHandle")
+            if returned_handle:
+                if base64url_to_bytes(returned_handle) != row["user_handle"]:
+                    raise ValueError("Passkey user handle did not match account")
+            verification = verify_authentication_response(
+                credential=credential,
+                expected_challenge=expected_challenge,
+                expected_rp_id=WEBAUTHN_RP_ID,
+                expected_origin=WEBAUTHN_ORIGIN,
+                credential_public_key=row["public_key"],
+                credential_current_sign_count=row["sign_count"],
+                require_user_verification=True,
+            )
+        except Exception:
+            con.rollback()
+            con.execute("SELECT 1")
+            record_login_failure(con, rate_key)
+            write_audit_log(con, "passkey_login", "failed",
+                            details={"reason": "verification_failed"},
+                            actor_username=username, actor_role=None)
+            con.commit()
+            return jsonify({"ok": False, "message": "Passkey verification failed. Use your password."}), 401
+
+        con.execute("""
+            UPDATE ips_webauthn_credentials
+            SET sign_count=?, last_used_at=NOW(),
+                device_type=?, backed_up=?
+            WHERE id=? AND revoked_at IS NULL
+        """, (verification.new_sign_count,
+              str(verification.credential_device_type),
+              bool(verification.credential_backed_up),
+              row["credential_row_id"]))
+        clear_login_failures(con, rate_key)
+        write_audit_log(con, "passkey_login", "success", "user",
+                        row["user_id"], {"method": "passkey"},
+                        actor_username=username, actor_role=row["role"])
+        record_staff_activity(con, username, row["role"], "login")
+        con.commit()
+        session.clear()
+        session.permanent = False
+        session["_login_at"] = int(time.time())
+        session["user"] = username
+        session["role"] = row["role"]
+        return jsonify({"ok": True, "redirect": "/?ips_sound=login"})
+    except Exception:
+        con.rollback()
+        app.logger.exception("WebAuthn authentication verification failed")
+        return jsonify({"ok": False, "message": "Passkey login is temporarily unavailable. Use your password."}), 503
+    finally:
+        con.close()
+
+
+@app.route("/webauthn/register/options", methods=["POST"])
+def webauthn_registration_options():
+    if not session.get("user"):
+        return jsonify({"ok": False, "message": "Login required."}), 401
+    payload = request.get_json(silent=True) or {}
+    password = str(payload.get("password", ""))[:1024]
+    con = database()
+    try:
+        user = _webauthn_user_for_session(con)
+        if not user:
+            return jsonify({"ok": False, "message": "Active account required."}), 401
+        rate_key = login_rate_limit_key(user["username"])
+        if login_is_locked(con, rate_key):
+            return jsonify({"ok": False, "message": "Account temporarily locked. Try again later."}), 429
+        if not check_password_hash(user["password"], password):
+            record_login_failure(con, rate_key)
+            write_audit_log(con, "passkey_enrollment", "failed",
+                            details={"reason": "password_confirmation_failed"},
+                            actor_username=user["username"], actor_role=user["role"])
+            con.commit()
+            return jsonify({"ok": False, "message": "Password confirmation failed."}), 403
+        existing = con.execute("""
+            SELECT credential_id FROM ips_webauthn_credentials
+            WHERE user_id=? AND revoked_at IS NULL
+        """, (user["id"],)).fetchall()
+        if len(existing) >= 10:
+            return jsonify({"ok": False, "message": "Maximum 10 active passkeys per account."}), 400
+        handle_row = con.execute(
+            "SELECT user_handle FROM ips_webauthn_user_handles WHERE user_id=?",
+            (user["id"],)
+        ).fetchone()
+        if not handle_row:
+            con.execute("""
+                INSERT INTO ips_webauthn_user_handles (user_id, user_handle)
+                VALUES (?, ?) ON CONFLICT (user_id) DO NOTHING
+            """, (user["id"], secrets.token_bytes(32)))
+            handle_row = con.execute(
+                "SELECT user_handle FROM ips_webauthn_user_handles WHERE user_id=?",
+                (user["id"],)
+            ).fetchone()
+        user_handle = handle_row["user_handle"]
+        options = generate_registration_options(
+            rp_id=WEBAUTHN_RP_ID,
+            rp_name="IPS Vehicle Tracking System",
+            user_id=user_handle,
+            user_name=user["username"],
+            user_display_name=user["username"],
+            exclude_credentials=[PublicKeyCredentialDescriptor(id=r["credential_id"]) for r in existing],
+            authenticator_selection=AuthenticatorSelectionCriteria(
+                resident_key=ResidentKeyRequirement.PREFERRED,
+                user_verification=UserVerificationRequirement.REQUIRED,
+            ),
+            timeout=60000,
+        )
+        challenge_id = _webauthn_store_challenge(
+            con, "registration", user["id"], options.challenge
+        )
+        con.commit()
+        return jsonify({"ok": True, "challenge_id": challenge_id,
+                        "options": options_to_json(options)})
+    except Exception:
+        con.rollback()
+        app.logger.exception("WebAuthn registration options failed")
+        return jsonify({"ok": False, "message": "Passkey registration is temporarily unavailable."}), 503
+    finally:
+        con.close()
+
+
+@app.route("/webauthn/register/verify", methods=["POST"])
+def webauthn_registration_verify():
+    if not session.get("user"):
+        return jsonify({"ok": False, "message": "Login required."}), 401
+    payload = request.get_json(silent=True) or {}
+    challenge_id = str(payload.get("challenge_id", ""))[:128]
+    credential = payload.get("credential")
+    label = str(payload.get("label", "This device")).strip()[:80] or "This device"
+    if not challenge_id or not isinstance(credential, dict):
+        return jsonify({"ok": False, "message": "Invalid passkey response."}), 400
+    con = database()
+    try:
+        user = _webauthn_user_for_session(con)
+        if not user:
+            return jsonify({"ok": False, "message": "Active account required."}), 401
+        expected_challenge = _webauthn_consume_challenge(
+            con, challenge_id, "registration", user["id"]
+        )
+        if not expected_challenge:
+            return jsonify({"ok": False, "message": "Registration challenge expired or already used."}), 401
+        if base64url_to_bytes(str(credential.get("id", ""))) != base64url_to_bytes(str(credential.get("rawId", ""))):
+            return jsonify({"ok": False, "message": "Invalid passkey response."}), 400
+        verification = verify_registration_response(
+            credential=credential,
+            expected_challenge=expected_challenge,
+            expected_rp_id=WEBAUTHN_RP_ID,
+            expected_origin=WEBAUTHN_ORIGIN,
+            require_user_verification=True,
+        )
+        transports = credential.get("response", {}).get("transports", [])
+        if not isinstance(transports, list):
+            transports = []
+        inserted = con.execute("""
+            INSERT INTO ips_webauthn_credentials
+                (user_id, credential_id, public_key, sign_count,
+                 transports, device_type, backed_up, label)
+            VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?)
+            ON CONFLICT (credential_id) DO NOTHING
+            RETURNING id
+        """, (user["id"], verification.credential_id,
+              verification.credential_public_key, verification.sign_count,
+              json.dumps(transports), str(verification.credential_device_type),
+              bool(verification.credential_backed_up), label)).fetchone()
+        if not inserted:
+            con.rollback()
+            return jsonify({"ok": False, "message": "This passkey is already registered."}), 409
+        write_audit_log(con, "passkey_registered", "success", "user", user["id"],
+                        {"label": label}, actor_username=user["username"],
+                        actor_role=user["role"])
+        con.commit()
+        return jsonify({"ok": True, "message": "Passkey added successfully."})
+    except Exception:
+        con.rollback()
+        app.logger.exception("WebAuthn registration verification failed")
+        return jsonify({"ok": False, "message": "Passkey could not be verified. Try again."}), 400
+    finally:
+        con.close()
+
+
+@app.route("/security/passkeys", methods=["GET"])
+def manage_passkeys():
+    if not session.get("user"):
+        return redirect("/")
+    con = database()
+    try:
+        user = _webauthn_user_for_session(con)
+        if not user:
+            return redirect("/")
+        credentials = con.execute("""
+            SELECT id, label, device_type, created_at, last_used_at
+            FROM ips_webauthn_credentials
+            WHERE user_id=? AND revoked_at IS NULL ORDER BY created_at DESC
+        """, (user["id"],)).fetchall()
+    finally:
+        con.close()
+    page = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>IPS Passkey Security</title>
+    <style>body{font-family:Arial;background:#eef2f7;padding:14px;color:#263748}.wrap{max-width:650px;margin:auto;background:#fff;padding:20px;border-radius:14px}input,button{box-sizing:border-box;width:100%;padding:12px;margin:7px 0;border:1px solid #ccd8e2;border-radius:8px}button{background:#173e5c;color:white;border:0;font-weight:bold}.item{padding:12px;border:1px solid #dce5ed;border-radius:9px;margin:10px 0}.muted{color:#647789;font-size:13px}</style></head><body><div class="wrap"><h2>Passkeys / Device Security</h2><p>Passkey aapke phone ke fingerprint, face unlock ya screen lock se verify hoti hai. Password login hamesha available rahega.</p>
+    <form id="passkeyRegisterForm"><label>Confirm account password</label><input id="passkeyPassword" type="password" required autocomplete="current-password"><label>Device name</label><input id="passkeyLabel" maxlength="80" value="My phone"><button type="submit">ADD THIS DEVICE'S PASSKEY</button></form><p id="passkeyRegisterStatus" aria-live="polite"></p><h3>Registered passkeys</h3>
+    {% for item in credentials %}<div class="item"><b>{{item.label}}</b><div class="muted">{{item.device_type or 'Device'}} · Added: {{item.created_at}}</div><form method="post" action="/security/passkeys/revoke/{{item.id}}"><input type="hidden" name="_csrf_token" value="{{csrf}}"><button type="submit">REMOVE THIS PASSKEY</button></form></div>{% else %}<p class="muted">No passkeys registered yet.</p>{% endfor %}<p><a href="/">Back to IPS Dashboard</a></p></div>
+    <script>
+    (function(){const form=document.getElementById('passkeyRegisterForm');form.addEventListener('submit',async function(e){e.preventDefault();const status=document.getElementById('passkeyRegisterStatus');const csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';if(!window.PublicKeyCredential||!navigator.credentials){status.textContent='This browser does not support passkeys.';return;}const btn=form.querySelector('button');btn.disabled=true;status.textContent='Confirming password…';function dec(v){const p=v.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((v.length+3)%4);return Uint8Array.from(atob(p),c=>c.charCodeAt(0));}function enc(v){let b='';new Uint8Array(v).forEach(x=>b+=String.fromCharCode(x));return btoa(b).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/g,'');}try{const start=await fetch('/webauthn/register/options',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({password:document.getElementById('passkeyPassword').value})});const d=await start.json();if(!start.ok||!d.ok)throw new Error(d.message||'Could not start registration.');const pk=JSON.parse(d.options);pk.challenge=dec(pk.challenge);pk.user.id=dec(pk.user.id);(pk.excludeCredentials||[]).forEach(x=>x.id=dec(x.id));const c=await navigator.credentials.create({publicKey:pk});const credential={id:c.id,rawId:enc(c.rawId),type:c.type,authenticatorAttachment:c.authenticatorAttachment,clientExtensionResults:c.getClientExtensionResults(),response:{attestationObject:enc(c.response.attestationObject),clientDataJSON:enc(c.response.clientDataJSON),transports:c.response.getTransports?c.response.getTransports():[]}};const finish=await fetch('/webauthn/register/verify',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({challenge_id:d.challenge_id,credential,label:document.getElementById('passkeyLabel').value})});const result=await finish.json();if(!finish.ok||!result.ok)throw new Error(result.message||'Passkey verification failed.');status.textContent=result.message;window.location.reload();}catch(err){status.textContent=err.message||'Passkey setup failed.';btn.disabled=false;}});})();
+    </script></body></html>"""
+    return render_template_string(page, credentials=credentials,
+                                  csrf=session.get("_csrf_token", ""))
+
+
+@app.route("/security/passkeys/revoke/<int:credential_id>", methods=["POST"])
+def revoke_passkey(credential_id):
+    if not session.get("user"):
+        return redirect("/")
+    con = database()
+    try:
+        user = _webauthn_user_for_session(con)
+        if not user:
+            return redirect("/")
+        row = con.execute("""
+            UPDATE ips_webauthn_credentials SET revoked_at=NOW()
+            WHERE id=? AND user_id=? AND revoked_at IS NULL
+            RETURNING id, label
+        """, (credential_id, user["id"])).fetchone()
+        if row:
+            write_audit_log(con, "passkey_revoked", "success", "user", user["id"],
+                            {"label": row["label"]}, actor_username=user["username"],
+                            actor_role=user["role"])
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+    return redirect("/security/passkeys")
+
+
 @app.route("/", methods=["GET", "POST"])
 def home():
     error = ""
     message = ""
 
     if request.method == "POST":
+        raw_username = request.form.get("username", "").strip()
+        username = raw_username[:256]
+        password = request.form.get("password", "")
+        rate_key = login_rate_limit_key(username)
         con = database()
-        user = con.execute(
-            "SELECT * FROM users WHERE username=? AND active=1",
-            (request.form["username"],)
-        ).fetchone()
-        con.close()
 
-        if user and check_password_hash(user["password"], request.form["password"]):
-            session["user"] = user["username"]
-            session["role"] = user["role"]
-            return redirect("/?ips_sound=login")
-        error = "Incorrect username or password"
+        try:
+            if login_is_locked(con, rate_key):
+                check_password_hash(
+                    DUMMY_LOGIN_PASSWORD_HASH, password[:1024]
+                )
+                write_audit_log(
+                    con, "login", "blocked",
+                    details={"reason": "rate_limited"},
+                    actor_username=username, actor_role=None
+                )
+                con.commit()
+                error = "Incorrect username or password"
+            else:
+                user = con.execute(
+                    "SELECT * FROM users WHERE username=? AND active=1",
+                    (username,)
+                ).fetchone()
+
+                stored_hash = (
+                    user["password"] if user
+                    else DUMMY_LOGIN_PASSWORD_HASH
+                )
+                password_ok = check_password_hash(
+                    stored_hash, password[:1024]
+                )
+
+                if (
+                    user and password_ok
+                    and len(raw_username) <= 256
+                    and len(password) <= 1024
+                ):
+                    clear_login_failures(con, rate_key)
+                    write_audit_log(
+                        con, "login", "success",
+                        target_type="user",
+                        target_id=user["id"],
+                        details={"method": "password"},
+                        actor_username=user["username"],
+                        actor_role=user["role"]
+                    )
+                    record_staff_activity(con, user["username"], user["role"], "login")
+                    con.commit()
+
+                    session.clear()
+                    session.permanent = False
+                    session["_login_at"] = int(time.time())
+                    session["user"] = user["username"]
+                    session["role"] = user["role"]
+                    return redirect("/?ips_sound=login")
+
+                record_login_failure(con, rate_key)
+                write_audit_log(
+                    con, "login", "failed",
+                    details={"reason": "invalid_credentials"},
+                    actor_username=username, actor_role=None
+                )
+                con.commit()
+                error = "Incorrect username or password"
+
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
 
     con = database()
     staff = con.execute(
@@ -2360,18 +4197,20 @@ def home():
     all_staff = []
     if has_permission("manage_staff"):
         all_staff = con.execute("""
-            SELECT staff.*, users.username
+            SELECT staff.*, users.username, users.role AS account_role
             FROM staff LEFT JOIN users ON staff.user_id=users.id
             WHERE COALESCE(staff.archived,0)=0
             ORDER BY staff.id DESC
         """).fetchall()
 
     managers = []
-    if is_gm():
+    if is_gm() or session.get("role") == "IPS Area Manager":
         managers = con.execute("""
             SELECT id, username, role, active, permissions
             FROM users
             WHERE role IN (
+                'IPS Area Manager',
+                'Supervisor / Team Leader',
                 'Operation Manager',
                 'Security Manager',
                 'Valet Parking Area Manager'
@@ -2382,7 +4221,7 @@ def home():
     archived_staff = []
     if has_permission("manage_staff"):
         archived_staff = con.execute("""
-            SELECT staff.*, users.username
+            SELECT staff.*, users.username, users.role AS account_role
             FROM staff LEFT JOIN users ON staff.user_id=users.id
             WHERE COALESCE(staff.archived,0)=1
             ORDER BY staff.id DESC
@@ -2394,11 +4233,11 @@ def home():
         staff_report = con.execute("""
             SELECT s.name, s.focal_id,
             (SELECT COUNT(*) FROM vehicles v
-             WHERE v.received_staff_id=s.id) AS received_count,
+             WHERE v.received_staff_id=s.id AND COALESCE(v.archived,0)=0) AS received_count,
             (SELECT COUNT(*) FROM vehicles v
-             WHERE v.delivery_staff_id=s.id) AS delivered_count,
+             WHERE v.delivery_operator_staff_id=s.id AND COALESCE(v.archived,0)=0) AS delivered_count,
             (SELECT COUNT(*) FROM vehicles v
-             WHERE v.received_staff_id=s.id
+             WHERE v.received_staff_id=s.id AND COALESCE(v.archived,0)=0
              AND (v.delivery_time IS NULL OR v.delivery_time='')) AS pending_count
             FROM staff s
             ORDER BY s.name
@@ -2409,26 +4248,27 @@ def home():
     scope_sql = ""
     scope_params = []
 
-    if session.get("role") != "staff" and not has_permission("view_all_vehicles"):
+    if not has_permission("view_all_vehicles"):
         scope_sql = " AND 1=0"
 
     if q:
         vehicles = con.execute("""
             SELECT * FROM vehicles
-            WHERE 1=1
+            WHERE COALESCE(archived,0)=0
             """ + scope_sql + """
             AND (
                 ticket_number LIKE ? OR plate_number LIKE ?
                 OR plate_code LIKE ? OR emirate LIKE ?
                 OR guest_name LIKE ? OR room_number LIKE ?
-                OR parking_location LIKE ?
+                OR parking_location LIKE ? OR guest_contact_number LIKE ?
+                OR mulkiya_number LIKE ? OR vehicle_model LIKE ?
             )
             ORDER BY id DESC
-        """, tuple(scope_params + ["%" + q + "%"] * 7)).fetchall()
+        """, tuple(scope_params + ["%" + q + "%"] * 10)).fetchall()
     else:
         vehicles = con.execute(
-            "SELECT * FROM vehicles WHERE 1=1" + scope_sql +
-            " ORDER BY id DESC LIMIT 100",
+            "SELECT * FROM vehicles WHERE COALESCE(archived,0)=0" + scope_sql +
+            " ORDER BY id DESC",
             tuple(scope_params)
         ).fetchall()
 
@@ -2452,7 +4292,7 @@ def home():
         SUM(CASE WHEN delivery_time IS NULL OR delivery_time='' THEN 1 ELSE 0 END) AS parked,
         SUM(CASE WHEN delivery_time IS NOT NULL AND delivery_time<>'' THEN 1 ELSE 0 END) AS delivered
         FROM vehicles
-        WHERE 1=1
+        WHERE COALESCE(archived,0)=0
     """ + scope_sql, tuple(scope_params)).fetchone()
 
     total_received = stats["total"] or 0
@@ -2463,6 +4303,20 @@ def home():
     con.close()
 
     scanned_ticket = request.args.get("new_ticket", "").strip()
+    prefill_vehicle = None
+    prefill_id = request.args.get("prefill_vehicle_id", "").strip()
+    if prefill_id.isdigit():
+        lookup_con = database()
+        try:
+            prefill_scope = ""
+            if not has_permission("view_all_vehicles"):
+                prefill_scope = " AND 1=0"
+            prefill_vehicle = lookup_con.execute(
+                "SELECT * FROM vehicles WHERE id=?" + prefill_scope,
+                (int(prefill_id),)
+            ).fetchone()
+        finally:
+            lookup_con.close()
 
     return render_template_string(
         PAGE,
@@ -2477,6 +4331,7 @@ def home():
         vehicles=rows,
         next_ticket=next_ticket,
         scanned_ticket=scanned_ticket,
+        prefill_vehicle=prefill_vehicle,
         total_received=total_received,
         parked_count=parked_count,
         delivered_count=delivered_count,
@@ -2485,7 +4340,7 @@ def home():
         emirates=[
             "Dubai", "Abu Dhabi", "Sharjah", "Ajman",
             "Umm Al Quwain", "Ras Al Khaimah", "Fujairah",
-            "Qatar", "Oman", "Bahrain", "Kuwait"
+            "Saudi Arabia", "Qatar", "Oman", "Bahrain", "Kuwait"
         ],
         categories=["Private", "Taxi", "Limousine", "Commercial", "Other"],
         colors=["White", "Black", "Silver", "Grey", "Red", "Blue",
@@ -2498,7 +4353,7 @@ def home():
 
 @app.route("/admin_accounts", methods=["GET"])
 def admin_accounts():
-    if session.get("role") != "GM":
+    if not is_gm():
         return "Access denied. Main GM account only.", 403
 
     con = database()
@@ -2525,19 +4380,10 @@ def admin_accounts():
     a{color:#075985}
     </style></head><body>
     <h2>Admin Account Management</h2>
-    <p>Existing main GM account is separate. Maximum 3 additional Admin accounts.</p>
+    <p>The hotel system uses one Admin account. Additional Admin accounts are not permitted.</p>
     <div class="panel">
-    <h3>Admin Accounts: {{ admins|length }} / 3</h3>
-    {% if admins|length < 3 %}
-    <form method="POST" action="/add_admin_account">
-    <input name="username" placeholder="New Admin Username" minlength="3" required>
-    <input name="password" type="password" placeholder="New Admin Password (minimum 8 characters)" minlength="8" required>
-    <input name="admin_password" type="password" placeholder="Existing GM password" required>
-    <button type="submit">Create Admin Account</button>
-    </form>
-    {% else %}
-    <p>All 3 additional Admin accounts have been created.</p>
-    {% endif %}
+    <h3>Admin Accounts: {{ admins|length }}</h3>
+    <p>Admin account creation is disabled to preserve the approved single-Admin structure.</p>
     </div>
     <div class="panel">
     <h3>Existing Admin Accounts</h3>
@@ -2549,10 +4395,10 @@ def admin_accounts():
     <details><summary>Manage</summary>
     <form method="POST" action="/reset_admin_account/{{a['id']}}">
     <input type="password" name="password" placeholder="New password (min 8)" minlength="8" required>
-    <input type="password" name="admin_password" placeholder="GM password" required>
+    <input type="password" name="admin_password" placeholder="Account password" required>
     <button>Reset Password</button></form>
     <form method="POST" action="/toggle_admin_account/{{a['id']}}">
-    <input type="password" name="admin_password" placeholder="GM password" required>
+    <input type="password" name="admin_password" placeholder="Account password" required>
     <button>{{ 'Disable Admin' if a['active'] else 'Activate Admin' }}</button>
     </form></details>
     </td></tr>
@@ -2567,51 +4413,112 @@ def admin_accounts():
 
 @app.route("/add_admin_account", methods=["POST"])
 def add_admin_account():
-    if session.get("role") != "GM":
+    if not is_gm():
+        audit_con = None
+        try:
+            audit_con = database()
+            write_audit_log(
+                audit_con, "admin_create", "blocked",
+                target_type="admin_account",
+                details={"reason": "unauthorized_role"}
+            )
+            audit_con.commit()
+        except Exception:
+            if audit_con:
+                audit_con.rollback()
+            app.logger.exception("Admin access denial audit logging failed")
+        finally:
+            if audit_con:
+                audit_con.close()
         return "Access denied. Main GM account only.", 403
-
-    con = database()
-    if not verify_admin_password(con):
-        con.close()
-        return "Incorrect GM password. <a href='/admin_accounts'>Back</a>", 403
 
     username = request.form.get("username", "").strip()
     password = request.form.get("password", "")
 
     if len(username) < 3 or len(password) < 8:
-        con.close()
         return "Username must be 3+ and password 8+ characters.", 400
 
-    count = con.execute(
-        "SELECT COUNT(*) AS total FROM users WHERE role='admin'"
-    ).fetchone()["total"]
-
-    if count >= 3:
-        con.close()
-        return "Maximum 3 additional Admin accounts reached.", 400
-
+    con = database()
     try:
-        con.execute("""
+        if not verify_admin_password(con):
+            write_audit_log(con, "admin_create", "failed",
+                            target_type="admin_account",
+                            details={"reason": "invalid_gm_password"})
+            con.commit()
+            return "Incorrect GM password.", 403
+
+        count = con.execute(
+            "SELECT COUNT(*) AS total FROM users WHERE role IN ('admin','GM')"
+        ).fetchone()["total"]
+
+        if count >= 1:
+            write_audit_log(
+                con, "admin_create", "blocked",
+                target_type="admin_account",
+                details={"reason": "maximum_admin_limit"}
+            )
+            con.commit()
+            return "Only one Admin account is allowed for this hotel.", 409
+
+        row = con.execute("""
             INSERT INTO users (username, password, role, active, permissions)
             VALUES (?, ?, 'admin', 1, ?)
-        """, (username, generate_password_hash(password), json.dumps({})))
+            RETURNING id
+        """, (
+            username,
+            generate_password_hash(password),
+            json.dumps({})
+        )).fetchone()
+
+        write_audit_log(
+            con, "admin_create", "success",
+            target_type="admin_account",
+            target_id=row["id"],
+            details={"username": username}
+        )
         con.commit()
+        return redirect("/admin_accounts")
+
     except psycopg.IntegrityError:
         con.rollback()
-        con.close()
+        try:
+            write_audit_log(
+                con, "admin_create", "failed",
+                target_type="admin_account",
+                details={"reason": "duplicate_username"}
+            )
+            con.commit()
+        except Exception:
+            con.rollback()
+            app.logger.exception("Admin creation failure audit logging failed")
         return "Username already exists. <a href='/admin_accounts'>Back</a>", 400
     except Exception:
         con.rollback()
-        con.close()
         raise
-
-    con.close()
-    return redirect("/admin_accounts")
+    finally:
+        con.close()
 
 
 @app.route("/reset_admin_account/<int:user_id>", methods=["POST"])
 def reset_admin_account(user_id):
-    if session.get("role") != "GM":
+    if not is_gm():
+        audit_con = None
+        try:
+            audit_con = database()
+            write_audit_log(
+                audit_con, "admin_password_reset", "blocked",
+                target_type="admin_account",
+                target_id=user_id,
+                details={"reason": "unauthorized_role"}
+            )
+            audit_con.commit()
+        except Exception:
+            if audit_con:
+                audit_con.rollback()
+            app.logger.exception("Admin access denial audit logging failed")
+        finally:
+            if audit_con:
+                audit_con.close()
         return "Access denied. Main GM account only.", 403
 
     password = request.form.get("password", "")
@@ -2619,40 +4526,120 @@ def reset_admin_account(user_id):
         return "Password must be at least 8 characters.", 400
 
     con = database()
-    if not verify_admin_password(con):
-        con.close()
-        return "Incorrect GM password.", 403
+    try:
+        if not verify_admin_password(con):
+            write_audit_log(con, "admin_password_reset", "failed",
+                            target_type="admin_account",
+                            target_id=user_id,
+                            details={"reason": "invalid_gm_password"})
+            con.commit()
+            return "Incorrect GM password.", 403
 
-    con.execute("""
-        UPDATE users SET password=?
-        WHERE id=? AND role='admin'
-    """, (generate_password_hash(password), user_id))
-    con.commit()
-    con.close()
-    return redirect("/admin_accounts")
+        row = con.execute("""
+            UPDATE users SET password=?
+            WHERE id=? AND role='admin'
+            RETURNING id, username
+        """, (generate_password_hash(password), user_id)).fetchone()
+
+        if not row:
+            con.rollback()
+            write_audit_log(
+                con, "admin_password_reset", "failed",
+                target_type="admin_account", target_id=user_id,
+                details={"reason": "admin_not_found"}
+            )
+            con.commit()
+            return "Admin account not found.", 404
+
+        write_audit_log(
+            con, "admin_password_reset", "success",
+            target_type="admin_account",
+            target_id=row["id"],
+            details={"username": row["username"]}
+        )
+        con.commit()
+        return redirect("/admin_accounts")
+
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
 
 
 @app.route("/toggle_admin_account/<int:user_id>", methods=["POST"])
 def toggle_admin_account(user_id):
-    if session.get("role") != "GM":
+    if not is_gm():
+        audit_con = None
+        try:
+            audit_con = database()
+            write_audit_log(
+                audit_con, "admin_account_toggle", "blocked",
+                target_type="admin_account",
+                target_id=user_id,
+                details={"reason": "unauthorized_role"}
+            )
+            audit_con.commit()
+        except Exception:
+            if audit_con:
+                audit_con.rollback()
+            app.logger.exception("Admin access denial audit logging failed")
+        finally:
+            if audit_con:
+                audit_con.close()
         return "Access denied. Main GM account only.", 403
 
     con = database()
-    if not verify_admin_password(con):
-        con.close()
-        return "Incorrect GM password.", 403
+    try:
+        if not verify_admin_password(con):
+            write_audit_log(con, "admin_account_toggle", "failed",
+                            target_type="admin_account",
+                            target_id=user_id,
+                            details={"reason": "invalid_gm_password"})
+            con.commit()
+            return "Incorrect GM password.", 403
 
-    con.execute("""
-        UPDATE users
-        SET active=CASE WHEN active=1 THEN 0 ELSE 1 END
-        WHERE id=? AND role='admin'
-    """, (user_id,))
-    con.commit()
-    con.close()
-    return redirect("/admin_accounts")
+        row = con.execute("""
+            UPDATE users
+            SET active=CASE WHEN active=1 THEN 0 ELSE 1 END
+            WHERE id=? AND role='admin'
+            RETURNING id, username, active
+        """, (user_id,)).fetchone()
+
+        if not row:
+            con.rollback()
+            write_audit_log(
+                con, "admin_account_toggle", "failed",
+                target_type="admin_account", target_id=user_id,
+                details={"reason": "admin_not_found"}
+            )
+            con.commit()
+            return "Admin account not found.", 404
+
+        write_audit_log(
+            con, "admin_account_toggle", "success",
+            target_type="admin_account",
+            target_id=row["id"],
+            details={
+                "username": row["username"],
+                "new_status": "active" if row["active"] else "disabled"
+            }
+        )
+        con.commit()
+        return redirect("/admin_accounts")
+
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
 
 
 MANAGER_ROLES = (
+    "IPS Area Manager",
+    "Supervisor / Team Leader",
+)
+LEGACY_MANAGER_ROLES = (
     "Operation Manager",
     "Security Manager",
     "Valet Parking Area Manager",
@@ -2660,113 +4647,290 @@ MANAGER_ROLES = (
 
 @app.route("/add_manager", methods=["POST"])
 def add_manager():
-    if not is_gm():
+    if not (is_gm() or session.get("role") == "IPS Area Manager"):
+        audit_con = None
+        try:
+            audit_con = database()
+            write_audit_log(
+                audit_con, "manager_create", "blocked",
+                target_type="manager_account",
+                details={"reason": "unauthorized_role"}
+            )
+            audit_con.commit()
+        except Exception:
+            if audit_con:
+                audit_con.rollback()
+            app.logger.exception("Manager creation denial audit failed")
+        finally:
+            if audit_con:
+                audit_con.close()
         return "Access denied. GM only.", 403
 
     con = database()
-    if not verify_admin_password(con):
-        con.close()
-        return "Incorrect GM password. <a href='/'>Back</a>", 403
-
-    username = request.form.get("username", "").strip()
-    password = request.form.get("password", "")
-    role = request.form.get("role", "").strip()
-
-    if len(username) < 3 or len(password) < 8 or role not in MANAGER_ROLES:
-        con.close()
-        return "Invalid details. Username 3+ and password 8+ characters required. <a href='/'>Back</a>", 400
-
     try:
-        con.execute(
-            """INSERT INTO users (username,password,role,active,permissions)
-               VALUES (?,?,?,1,?)""",
-            (username, generate_password_hash(password), role,
-             json.dumps({"manage_staff": False}))
+        if not verify_staff_manager_password(con):
+            write_audit_log(
+                con, "manager_create", "failed",
+                target_type="manager_account",
+                details={"reason": "invalid_gm_password"}
+            )
+            con.commit()
+            return "Incorrect account password. <a href='/'>Back</a>", 403
+
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        role = request.form.get("role", "").strip()
+
+        if len(username) < 3 or len(password) < 8 or role not in MANAGER_ROLES:
+            write_audit_log(
+                con, "manager_create", "failed",
+                target_type="manager_account",
+                details={"reason": "invalid_details"}
+            )
+            con.commit()
+            return "Invalid details. Username 3+ and password 8+ characters required. <a href='/'>Back</a>", 400
+
+        role_limit = 1
+        existing_role_count = con.execute(
+            "SELECT COUNT(*) AS total FROM users WHERE role=?", (role,)
+        ).fetchone()["total"]
+        if existing_role_count >= role_limit:
+            write_audit_log(
+                con, "manager_create", "blocked",
+                target_type="manager_account",
+                details={"reason": "role_account_limit_reached", "role": role}
+            )
+            con.commit()
+            return "Only one account is allowed for this manager role.", 409
+
+        try:
+            row = con.execute(
+                """INSERT INTO users (username,password,role,active,permissions)
+                   VALUES (?,?,?,1,?) RETURNING id""",
+                (username, generate_password_hash(password), role,
+                 json.dumps({"manage_staff": False}))
+            ).fetchone()
+        except psycopg.IntegrityError:
+            con.rollback()
+            write_audit_log(
+                con, "manager_create", "failed",
+                target_type="manager_account",
+                details={"reason": "duplicate_username", "username": username}
+            )
+            con.commit()
+            return "Username already exists. <a href='/'>Back</a>", 400
+
+        write_audit_log(
+            con, "manager_create", "success",
+            target_type="manager_account",
+            target_id=row["id"],
+            details={"username": username, "role": role}
         )
         con.commit()
-    except psycopg.IntegrityError:
-        con.rollback()
-        con.close()
-        return "Username already exists. <a href='/'>Back</a>", 400
+        return redirect("/")
+
     except Exception:
         con.rollback()
-        con.close()
         raise
-
-    con.close()
-    return redirect("/")
-
-
+    finally:
+        con.close()
 @app.route("/reset_manager_password/<int:user_id>", methods=["POST"])
 def reset_manager_password(user_id):
-    if not is_gm():
+    if not (is_gm() or session.get("role") == "IPS Area Manager"):
+        audit_con = None
+        try:
+            audit_con = database()
+            write_audit_log(
+                audit_con, "manager_password_reset", "blocked",
+                target_type="manager_account", target_id=user_id,
+                details={"reason": "unauthorized_role"}
+            )
+            audit_con.commit()
+        except Exception:
+            if audit_con:
+                audit_con.rollback()
+            app.logger.exception("Manager password reset denial audit failed")
+        finally:
+            if audit_con:
+                audit_con.close()
         return "Access denied. GM only.", 403
 
     password = request.form.get("password", "")
-    if len(password) < 8:
-        return "Password must be at least 8 characters. <a href='/'>Back</a>", 400
-
     con = database()
-    if not verify_admin_password(con):
+    try:
+        if not verify_staff_manager_password(con):
+            write_audit_log(
+                con, "manager_password_reset", "failed",
+                target_type="manager_account", target_id=user_id,
+                details={"reason": "invalid_gm_password"}
+            )
+            con.commit()
+            return "Incorrect account password. <a href='/'>Back</a>", 403
+
+        if len(password) < 8:
+            write_audit_log(
+                con, "manager_password_reset", "failed",
+                target_type="manager_account", target_id=user_id,
+                details={"reason": "password_too_short"}
+            )
+            con.commit()
+            return "Password must be at least 8 characters. <a href='/'>Back</a>", 400
+
+        row = con.execute(
+            """UPDATE users SET password=?
+               WHERE id=? AND role IN (
+                   'IPS Area Manager','Supervisor / Team Leader',
+                   'Operation Manager','Security Manager',
+                   'Valet Parking Area Manager'
+               )
+               RETURNING id, username""",
+            (generate_password_hash(password), user_id)
+        ).fetchone()
+
+        if not row:
+            con.rollback()
+            write_audit_log(
+                con, "manager_password_reset", "failed",
+                target_type="manager_account", target_id=user_id,
+                details={"reason": "manager_not_found"}
+            )
+            con.commit()
+            return "Manager account not found.", 404
+
+        write_audit_log(
+            con, "manager_password_reset", "success",
+            target_type="manager_account", target_id=row["id"],
+            details={"username": row["username"]}
+        )
+        con.commit()
+        return redirect("/")
+
+    except Exception:
+        con.rollback()
+        raise
+    finally:
         con.close()
-        return "Incorrect GM password. <a href='/'>Back</a>", 403
-
-    con.execute(
-        """UPDATE users SET password=?
-           WHERE id=? AND role IN (
-             'Operation Manager','Security Manager',
-             'Valet Parking Area Manager'
-           )""",
-        (generate_password_hash(password), user_id)
-    )
-    con.commit()
-    con.close()
-    return redirect("/")
-
-
 @app.route("/toggle_manager/<int:user_id>", methods=["POST"])
 def toggle_manager(user_id):
-    if not is_gm():
+    if not (is_gm() or session.get("role") == "IPS Area Manager"):
+        audit_con = None
+        try:
+            audit_con = database()
+            write_audit_log(
+                audit_con, "manager_account_toggle", "blocked",
+                target_type="manager_account", target_id=user_id,
+                details={"reason": "unauthorized_role"}
+            )
+            audit_con.commit()
+        except Exception:
+            if audit_con:
+                audit_con.rollback()
+            app.logger.exception("Manager toggle denial audit failed")
+        finally:
+            if audit_con:
+                audit_con.close()
         return "Access denied. GM only.", 403
 
     con = database()
-    if not verify_admin_password(con):
+    try:
+        if not verify_staff_manager_password(con):
+            write_audit_log(
+                con, "manager_account_toggle", "failed",
+                target_type="manager_account", target_id=user_id,
+                details={"reason": "invalid_gm_password"}
+            )
+            con.commit()
+            return "Incorrect account password. <a href='/'>Back</a>", 403
+
+        row = con.execute(
+            """UPDATE users
+               SET active=CASE WHEN active=1 THEN 0 ELSE 1 END
+               WHERE id=? AND role IN (
+                   'IPS Area Manager','Supervisor / Team Leader',
+                   'Operation Manager','Security Manager',
+                   'Valet Parking Area Manager'
+               )
+               RETURNING id, username, active""",
+            (user_id,)
+        ).fetchone()
+
+        if not row:
+            con.rollback()
+            write_audit_log(
+                con, "manager_account_toggle", "failed",
+                target_type="manager_account", target_id=user_id,
+                details={"reason": "manager_not_found"}
+            )
+            con.commit()
+            return "Manager account not found.", 404
+
+        write_audit_log(
+            con, "manager_account_toggle", "success",
+            target_type="manager_account", target_id=row["id"],
+            details={
+                "username": row["username"],
+                "new_active_status": bool(row["active"])
+            }
+        )
+        con.commit()
+        return redirect("/")
+
+    except Exception:
+        con.rollback()
+        raise
+    finally:
         con.close()
-        return "Incorrect GM password. <a href='/'>Back</a>", 403
-
-    con.execute(
-        """UPDATE users SET active=CASE WHEN active=1 THEN 0 ELSE 1 END
-           WHERE id=? AND role IN (
-             'Operation Manager','Security Manager',
-             'Valet Parking Area Manager'
-           )""",
-        (user_id,)
-    )
-    con.commit()
-    con.close()
-    return redirect("/")
-
-
 @app.route("/toggle_manager_staff/<int:user_id>", methods=["POST"])
 def toggle_manager_staff(user_id):
-    if not is_gm():
+    if not (is_gm() or session.get("role") == "IPS Area Manager"):
+        audit_con = None
+        try:
+            audit_con = database()
+            write_audit_log(
+                audit_con, "manager_staff_permission_toggle", "blocked",
+                target_type="manager_account", target_id=user_id,
+                details={"reason": "unauthorized_role"}
+            )
+            audit_con.commit()
+        except Exception:
+            if audit_con:
+                audit_con.rollback()
+            app.logger.exception("Manager staff permission denial audit failed")
+        finally:
+            if audit_con:
+                audit_con.close()
         return "Access denied. GM only.", 403
 
     con = database()
-    if not verify_admin_password(con):
-        con.close()
-        return "Incorrect GM password. <a href='/'>Back</a>", 403
+    try:
+        if not verify_staff_manager_password(con):
+            write_audit_log(
+                con, "manager_staff_permission_toggle", "failed",
+                target_type="manager_account", target_id=user_id,
+                details={"reason": "invalid_gm_password"}
+            )
+            con.commit()
+            return "Incorrect account password. <a href='/'>Back</a>", 403
 
-    manager = con.execute(
-        """SELECT permissions FROM users
-           WHERE id=? AND role IN (
-             'Operation Manager','Security Manager',
-             'Valet Parking Area Manager'
-           )""",
-        (user_id,)
-    ).fetchone()
+        manager = con.execute(
+            """SELECT id, username, permissions FROM users
+               WHERE id=? AND role IN (
+                   'IPS Area Manager','Supervisor / Team Leader',
+                   'Operation Manager','Security Manager',
+                   'Valet Parking Area Manager'
+               )""",
+            (user_id,)
+        ).fetchone()
 
-    if manager:
+        if not manager:
+            write_audit_log(
+                con, "manager_staff_permission_toggle", "failed",
+                target_type="manager_account", target_id=user_id,
+                details={"reason": "manager_not_found"}
+            )
+            con.commit()
+            return "Manager not found.", 404
+
         try:
             permissions = json.loads(manager["permissions"] or "{}")
             if not isinstance(permissions, dict):
@@ -2774,333 +4938,758 @@ def toggle_manager_staff(user_id):
         except (TypeError, ValueError):
             permissions = {}
 
-        permissions["manage_staff"] = not (
-            permissions.get("manage_staff") is True
-        )
+        permissions["manage_staff"] = permissions.get("manage_staff") is not True
+
         con.execute(
             "UPDATE users SET permissions=? WHERE id=?",
             (json.dumps(permissions), user_id)
         )
+
+        write_audit_log(
+            con, "manager_staff_permission_toggle", "success",
+            target_type="manager_account", target_id=manager["id"],
+            details={
+                "username": manager["username"],
+                "manage_staff": permissions["manage_staff"]
+            }
+        )
         con.commit()
+        return redirect("/")
 
-    con.close()
-    return redirect("/")
-
-
-
-
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
 @app.route("/toggle_manager_permission/<int:user_id>/<permission>", methods=["POST"])
 def toggle_manager_permission(user_id, permission):
-    if not is_gm():
+    if not (is_gm() or session.get("role") == "IPS Area Manager"):
+        audit_con = None
+        try:
+            audit_con = database()
+            write_audit_log(
+                audit_con, "manager_permission_toggle", "blocked",
+                target_type="manager_account", target_id=user_id,
+                details={"reason": "unauthorized_role", "permission": permission}
+            )
+            audit_con.commit()
+        except Exception:
+            if audit_con:
+                audit_con.rollback()
+            app.logger.exception("Manager permission denial audit failed")
+        finally:
+            if audit_con:
+                audit_con.close()
         return "Access denied. GM only.", 403
 
     allowed_permissions = (
-        "operate", "view_all_vehicles",
-        "view_reports", "manage_staff"
+        "operate", "view_all_vehicles", "view_reports", "manage_staff"
     )
-    if permission not in allowed_permissions:
-        return "Invalid permission.", 400
-
     con = database()
-    if not verify_admin_password(con):
-        con.close()
-        return "Incorrect GM password. <a href='/'>Back</a>", 403
-
-    manager = con.execute(
-        """SELECT role, permissions FROM users
-           WHERE id=? AND role IN (
-             'Operation Manager','Security Manager',
-             'Valet Parking Area Manager'
-           )""",
-        (user_id,)
-    ).fetchone()
-
-    if not manager:
-        con.close()
-        return "Manager not found.", 404
-
-    defaults = {
-        "Operation Manager": {
-            "operate": True, "view_reports": True,
-            "view_all_vehicles": True, "manage_staff": False
-        },
-        "Security Manager": {
-            "operate": False, "view_reports": True,
-            "view_all_vehicles": True, "manage_staff": False
-        },
-        "Valet Parking Area Manager": {
-            "operate": True, "view_reports": True,
-            "view_all_vehicles": True, "manage_staff": False
-        }
-    }
-
     try:
-        permissions_data = json.loads(manager["permissions"] or "{}")
-        if not isinstance(permissions_data, dict):
+        if permission not in allowed_permissions:
+            write_audit_log(
+                con, "manager_permission_toggle", "failed",
+                target_type="manager_account", target_id=user_id,
+                details={"reason": "invalid_permission", "permission": permission}
+            )
+            con.commit()
+            return "Invalid permission.", 400
+
+        if not verify_staff_manager_password(con):
+            write_audit_log(
+                con, "manager_permission_toggle", "failed",
+                target_type="manager_account", target_id=user_id,
+                details={"reason": "invalid_gm_password", "permission": permission}
+            )
+            con.commit()
+            return "Incorrect account password. <a href='/'>Back</a>", 403
+
+        manager = con.execute(
+            """SELECT id, username, role, permissions FROM users
+               WHERE id=? AND role IN (
+                   'IPS Area Manager','Supervisor / Team Leader',
+                   'Operation Manager','Security Manager',
+                   'Valet Parking Area Manager'
+               )""",
+            (user_id,)
+        ).fetchone()
+
+        if not manager:
+            write_audit_log(
+                con, "manager_permission_toggle", "failed",
+                target_type="manager_account", target_id=user_id,
+                details={"reason": "manager_not_found", "permission": permission}
+            )
+            con.commit()
+            return "Manager not found.", 404
+
+        defaults = {
+            "Operation Manager": {
+                "operate": True, "view_reports": True,
+                "view_all_vehicles": True, "manage_staff": False
+            },
+            "Security Manager": {
+                "operate": False, "view_reports": True,
+                "view_all_vehicles": True, "manage_staff": False
+            },
+            "Valet Parking Area Manager": {
+                "operate": True, "view_reports": True,
+                "view_all_vehicles": True, "manage_staff": False
+            }
+        }
+
+        try:
+            permissions_data = json.loads(manager["permissions"] or "{}")
+            if not isinstance(permissions_data, dict):
+                permissions_data = {}
+        except (TypeError, ValueError):
             permissions_data = {}
-    except (TypeError, ValueError):
-        permissions_data = {}
 
-    current = permissions_data.get(
-        permission,
-        defaults.get(manager["role"], {}).get(permission, False)
-    )
-    permissions_data[permission] = not (current is True)
+        current = permissions_data.get(
+            permission, defaults.get(manager["role"], {}).get(permission, False)
+        )
+        new_value = not (current is True)
+        permissions_data[permission] = new_value
 
-    con.execute(
-        "UPDATE users SET permissions=? WHERE id=?",
-        (json.dumps(permissions_data), user_id)
-    )
-    con.commit()
-    con.close()
-    return redirect("/")
+        con.execute(
+            "UPDATE users SET permissions=? WHERE id=?",
+            (json.dumps(permissions_data), user_id)
+        )
+
+        write_audit_log(
+            con, "manager_permission_toggle", "success",
+            target_type="manager_account", target_id=manager["id"],
+            details={
+                "username": manager["username"],
+                "permission": permission,
+                "old_value": current is True,
+                "new_value": new_value
+            }
+        )
+        con.commit()
+        return redirect("/")
+
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+def audit_staff_access_denial(action, target_id=None):
+    audit_con = None
+    try:
+        audit_con = database()
+        write_audit_log(
+            audit_con, action, "blocked",
+            target_type="staff_account",
+            target_id=target_id,
+            details={"reason": "unauthorized_role"}
+        )
+        audit_con.commit()
+    except Exception:
+        if audit_con:
+            audit_con.rollback()
+        app.logger.exception("Staff access denial audit failed")
+    finally:
+        if audit_con:
+            audit_con.close()
+
 
 @app.route("/add_staff", methods=["POST"])
 def add_staff():
     if not can_manage_staff():
+        audit_staff_access_denial("staff_create")
         return "Access denied. Admin only.", 403
 
     con = database()
-    if not verify_staff_manager_password(con):
-        con.close()
-        return "Incorrect Admin password. <a href='/'>Back</a>", 403
-
-    name = request.form.get("name", "").strip()
-    focal_id = request.form.get("focal_id", "").strip()
-    username = request.form.get("username", "").strip()
-    password = request.form.get("password", "")
-
-    if not name or not focal_id or len(username) < 3 or len(password) < 8:
-        con.close()
-        return "Check staff details. Username must be 3+ and password 8+ characters. <a href='/'>Back</a>"
-
     try:
-        cur = con.execute(
-            "INSERT INTO users (username,password,role,active) VALUES (?,?,?,1)",
-            (username, generate_password_hash(password), "staff")
-        )
-        con.execute(
-            "INSERT INTO staff (focal_id,name,active,user_id,archived) VALUES (?,?,1,?,0)",
-            (focal_id, name, cur.lastrowid)
+        if not verify_staff_manager_password(con):
+            write_audit_log(
+                con, "staff_create", "failed",
+                target_type="staff_account",
+                details={"reason": "invalid_admin_password"}
+            )
+            con.commit()
+            return "Incorrect Admin password. <a href='/'>Back</a>", 403
+
+        name = request.form.get("name", "").strip()
+        focal_id = request.form.get("focal_id", "").strip()
+        staff_role = request.form.get("staff_role", "").strip()
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+
+        if (not name or not focal_id or staff_role not in ("Security Staff", "Valet Staff")
+                or len(username) < 3 or len(password) < 8):
+            write_audit_log(
+                con, "staff_create", "failed",
+                target_type="staff_account",
+                details={"reason": "invalid_staff_details"}
+            )
+            con.commit()
+            return "Check staff details. Username must be 3+ and password 8+ characters. <a href='/'>Back</a>"
+
+        role_limit = 2 if staff_role == "Security Staff" else 4
+        existing_role_count = con.execute(
+            "SELECT COUNT(*) AS total FROM users WHERE role=?", (staff_role,)
+        ).fetchone()["total"]
+        if existing_role_count >= role_limit:
+            write_audit_log(
+                con, "staff_create", "blocked",
+                target_type="staff_account",
+                details={"reason": "role_account_limit_reached", "role": staff_role}
+            )
+            con.commit()
+            return f"The {staff_role} account limit has been reached.", 409
+
+        try:
+            cur = con.execute(
+                "INSERT INTO users (username,password,role,active) VALUES (?,?,?,1)",
+                (username, generate_password_hash(password), staff_role)
+            )
+            staff_cur = con.execute(
+                """INSERT INTO staff
+                   (focal_id,name,active,user_id,archived)
+                   VALUES (?,?,1,?,0) RETURNING id""",
+                (focal_id, name, cur.lastrowid)
+            )
+            staff = staff_cur.fetchone()
+        except psycopg.IntegrityError:
+            con.rollback()
+            write_audit_log(
+                con, "staff_create", "failed",
+                target_type="staff_account",
+                details={"reason": "duplicate_username_or_focal_id"}
+            )
+            con.commit()
+            return "Username or Focal ID already exists. <a href='/'>Back</a>"
+
+        write_audit_log(
+            con, "staff_create", "success",
+            target_type="staff_account",
+            target_id=staff["id"],
+            details={"username": username, "focal_id": focal_id, "role": staff_role}
         )
         con.commit()
-    except psycopg.IntegrityError:
-        con.rollback()
-        con.close()
-        return "Username or Focal ID already exists. <a href='/'>Back</a>"
+        return redirect("/")
     except Exception:
         con.rollback()
-        con.close()
         raise
+    finally:
+        con.close()
 
-    con.close()
-    return redirect("/")
+
+@app.route("/update_staff_role/<int:staff_id>", methods=["POST"])
+def update_staff_role(staff_id):
+    if not can_manage_staff():
+        audit_staff_access_denial("staff_role_update", staff_id)
+        return "Access denied. Staff role management permission required.", 403
+
+    new_role = request.form.get("staff_role", "").strip()
+    if new_role not in ("Security Staff", "Valet Staff"):
+        return "Select Security Staff or Valet Staff.", 400
+
+    con = database()
+    try:
+        if not verify_staff_manager_password(con):
+            write_audit_log(
+                con, "staff_role_update", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "invalid_account_password"}
+            )
+            con.commit()
+            return "Incorrect account password.", 403
+
+        staff = con.execute("""
+            SELECT s.user_id, u.role AS old_role
+            FROM staff s
+            JOIN users u ON u.id=s.user_id
+            WHERE s.id=? AND s.archived=0
+        """, (staff_id,)).fetchone()
+        if not staff or not staff["user_id"]:
+            write_audit_log(
+                con, "staff_role_update", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "staff_account_not_found"}
+            )
+            con.commit()
+            return "Active linked staff account not found.", 404
+
+        role_limit = 2 if new_role == "Security Staff" else 4
+        current_count = con.execute(
+            "SELECT COUNT(*) AS total FROM users WHERE role=? AND id<>?",
+            (new_role, staff["user_id"])
+        ).fetchone()["total"]
+        if current_count >= role_limit:
+            write_audit_log(
+                con, "staff_role_update", "blocked",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "role_account_limit_reached", "role": new_role}
+            )
+            con.commit()
+            return f"The {new_role} account limit has been reached.", 409
+
+        con.execute(
+            "UPDATE users SET role=? WHERE id=?",
+            (new_role, staff["user_id"])
+        )
+        write_audit_log(
+            con, "staff_role_update", "success",
+            target_type="staff_account", target_id=staff_id,
+            details={"old_role": staff["old_role"], "new_role": new_role}
+        )
+        con.commit()
+        return redirect("/")
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
 
 
 @app.route("/edit_staff/<int:staff_id>", methods=["POST"])
 def edit_staff(staff_id):
     if not can_manage_staff():
+        audit_staff_access_denial("staff_edit", staff_id)
         return "Access denied. Admin only.", 403
 
-    name = request.form.get("name", "").strip()
-    focal_id = request.form.get("focal_id", "").strip()
-    if not name or not focal_id:
-        return "Name and Focal ID are required. <a href='/'>Back</a>"
-
     con = database()
-    if not verify_staff_manager_password(con):
-        con.close()
-        return "Incorrect Admin password. <a href='/'>Back</a>", 403
-
     try:
-        con.execute(
-            "UPDATE staff SET name=?, focal_id=? WHERE id=? AND archived=0",
-            (name, focal_id, staff_id)
-        )
+        name = request.form.get("name", "").strip()
+        focal_id = request.form.get("focal_id", "").strip()
+
+        if not name or not focal_id:
+            write_audit_log(
+                con, "staff_edit", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "missing_name_or_focal_id"}
+            )
+            con.commit()
+            return "Name and Focal ID are required. <a href='/'>Back</a>"
+
+        if not verify_staff_manager_password(con):
+            write_audit_log(
+                con, "staff_edit", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "invalid_admin_password"}
+            )
+            con.commit()
+            return "Incorrect Admin password. <a href='/'>Back</a>", 403
+
+        try:
+            cur = con.execute(
+                """UPDATE staff SET name=?, focal_id=?
+                   WHERE id=? AND archived=0 RETURNING id""",
+                (name, focal_id, staff_id)
+            )
+        except psycopg.IntegrityError:
+            con.rollback()
+            write_audit_log(
+                con, "staff_edit", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "duplicate_focal_id"}
+            )
+            con.commit()
+            return "This Focal ID is already in use. <a href='/'>Back</a>"
+
+        updated = cur.fetchone()
+        if updated:
+            write_audit_log(
+                con, "staff_edit", "success",
+                target_type="staff_account", target_id=staff_id,
+                details={"name": name, "focal_id": focal_id}
+            )
+        else:
+            write_audit_log(
+                con, "staff_edit", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "staff_not_found"}
+            )
+
         con.commit()
-    except psycopg.IntegrityError:
-        con.rollback()
-        con.close()
-        return "This Focal ID is already in use. <a href='/'>Back</a>"
+        return redirect("/")
     except Exception:
         con.rollback()
-        con.close()
         raise
-
-    con.close()
-    return redirect("/")
+    finally:
+        con.close()
 
 
 @app.route("/update_staff_username/<int:staff_id>", methods=["POST"])
 def update_staff_username(staff_id):
     if not can_manage_staff():
+        audit_staff_access_denial("staff_username_update", staff_id)
         return "Access denied. Admin only.", 403
 
-    username = request.form.get("username", "").strip()
-    if len(username) < 3 or len(username) > 50:
-        return "Username must be 3 to 50 characters. <a href='/'>Back</a>"
-
     con = database()
-    if not verify_staff_manager_password(con):
-        con.close()
-        return "Incorrect Admin password. <a href='/'>Back</a>", 403
-
     try:
+        username = request.form.get("username", "").strip()
+        if len(username) < 3 or len(username) > 50:
+            write_audit_log(
+                con, "staff_username_update", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "invalid_username_length"}
+            )
+            con.commit()
+            return "Username must be 3 to 50 characters. <a href='/'>Back</a>"
+
+        if not verify_staff_manager_password(con):
+            write_audit_log(
+                con, "staff_username_update", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "invalid_admin_password"}
+            )
+            con.commit()
+            return "Incorrect Admin password. <a href='/'>Back</a>", 403
+
         staff = con.execute(
             "SELECT user_id FROM staff WHERE id=? AND archived=0",
             (staff_id,)
         ).fetchone()
+
         if not staff or not staff["user_id"]:
-            con.close()
+            write_audit_log(
+                con, "staff_username_update", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "staff_account_not_found"}
+            )
+            con.commit()
             return "Staff account not found. <a href='/'>Back</a>"
 
-        con.execute(
-            "UPDATE users SET username=? WHERE id=? AND role='staff'",
-            (username, staff["user_id"])
+        try:
+            cur = con.execute(
+                """UPDATE users SET username=?
+                   WHERE id=? AND role IN ('staff','Security Staff','Valet Staff') RETURNING id""",
+                (username, staff["user_id"])
+            )
+        except psycopg.IntegrityError:
+            con.rollback()
+            write_audit_log(
+                con, "staff_username_update", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "duplicate_username"}
+            )
+            con.commit()
+            return "This username is already in use. <a href='/'>Back</a>"
+
+        updated = cur.fetchone()
+        if not updated:
+            write_audit_log(
+                con, "staff_username_update", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "user_account_not_found"}
+            )
+            con.commit()
+            return "Staff account not found. <a href='/'>Back</a>"
+
+        write_audit_log(
+            con, "staff_username_update", "success",
+            target_type="staff_account", target_id=staff_id,
+            details={"username": username}
         )
         con.commit()
-    except psycopg.IntegrityError:
-        con.rollback()
-        con.close()
-        return "This username is already in use. <a href='/'>Back</a>"
+        return redirect("/")
     except Exception:
         con.rollback()
-        con.close()
         raise
-
-    con.close()
-    return redirect("/")
+    finally:
+        con.close()
 
 
 @app.route("/reset_staff_password/<int:staff_id>", methods=["POST"])
 def reset_staff_password(staff_id):
     if not can_manage_staff():
+        audit_staff_access_denial("staff_password_reset", staff_id)
         return "Access denied. Admin only.", 403
 
-    password = request.form.get("password", "")
-    if len(password) < 8:
-        return "Password must be at least 8 characters. <a href='/'>Back</a>"
-
     con = database()
-    if not verify_staff_manager_password(con):
-        con.close()
-        return "Incorrect Admin password. <a href='/'>Back</a>", 403
+    try:
+        password = request.form.get("password", "")
+        if len(password) < 8:
+            write_audit_log(
+                con, "staff_password_reset", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "password_too_short"}
+            )
+            con.commit()
+            return "Password must be at least 8 characters. <a href='/'>Back</a>"
 
-    staff = con.execute(
-        "SELECT user_id FROM staff WHERE id=? AND archived=0",
-        (staff_id,)
-    ).fetchone()
-    if not staff or not staff["user_id"]:
-        con.close()
-        return "Staff account not found. <a href='/'>Back</a>"
+        if not verify_staff_manager_password(con):
+            write_audit_log(
+                con, "staff_password_reset", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "invalid_admin_password"}
+            )
+            con.commit()
+            return "Incorrect Admin password. <a href='/'>Back</a>", 403
 
-    con.execute(
-        "UPDATE users SET password=? WHERE id=? AND role='staff'",
-        (generate_password_hash(password), staff["user_id"])
-    )
-    con.commit()
-    con.close()
-    return redirect("/")
+        staff = con.execute(
+            "SELECT user_id FROM staff WHERE id=? AND archived=0",
+            (staff_id,)
+        ).fetchone()
+
+        if not staff or not staff["user_id"]:
+            write_audit_log(
+                con, "staff_password_reset", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "staff_account_not_found"}
+            )
+            con.commit()
+            return "Staff account not found. <a href='/'>Back</a>"
+
+        cur = con.execute(
+            """UPDATE users SET password=?
+               WHERE id=? AND role IN ('staff','Security Staff','Valet Staff') RETURNING id""",
+            (generate_password_hash(password), staff["user_id"])
+        )
+        updated = cur.fetchone()
+
+        if not updated:
+            write_audit_log(
+                con, "staff_password_reset", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "user_account_not_found"}
+            )
+            con.commit()
+            return "Staff account not found. <a href='/'>Back</a>"
+
+        write_audit_log(
+            con, "staff_password_reset", "success",
+            target_type="staff_account", target_id=staff_id,
+            details={"result": "password_reset"}
+        )
+        con.commit()
+        return redirect("/")
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
 
 
 @app.route("/toggle_staff/<int:staff_id>", methods=["POST"])
 def toggle_staff(staff_id):
     if not can_manage_staff():
+        audit_staff_access_denial("staff_account_toggle", staff_id)
         return "Access denied. Admin only.", 403
 
     con = database()
-    if not verify_staff_manager_password(con):
-        con.close()
-        return "Incorrect Admin password. <a href='/'>Back</a>", 403
+    try:
+        if not verify_staff_manager_password(con):
+            write_audit_log(
+                con, "staff_account_toggle", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "invalid_admin_password"}
+            )
+            con.commit()
+            return "Incorrect Admin password. <a href='/'>Back</a>", 403
 
-    staff = con.execute(
-        "SELECT * FROM staff WHERE id=? AND archived=0",
-        (staff_id,)
-    ).fetchone()
-    if not staff:
-        con.close()
-        return "Staff account not found. <a href='/'>Back</a>"
+        staff = con.execute(
+            "SELECT id, user_id, active FROM staff WHERE id=? AND archived=0",
+            (staff_id,)
+        ).fetchone()
 
-    status = 0 if staff["active"] else 1
-    con.execute("UPDATE staff SET active=? WHERE id=?", (status, staff_id))
-    if staff["user_id"]:
-        con.execute(
-            "UPDATE users SET active=? WHERE id=? AND role='staff'",
+        if not staff:
+            write_audit_log(
+                con, "staff_account_toggle", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "staff_not_found"}
+            )
+            con.commit()
+            return "Staff account not found. <a href='/'>Back</a>"
+
+        if not staff["user_id"]:
+            con.rollback()
+            write_audit_log(
+                con, "staff_account_toggle", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "linked_user_account_missing"}
+            )
+            con.commit()
+            return "Linked staff login account not found. <a href='/'>Back</a>", 409
+
+        status = 0 if staff["active"] else 1
+        user_cur = con.execute(
+            "UPDATE users SET active=? WHERE id=? AND role IN ('staff','Security Staff','Valet Staff') RETURNING id",
             (status, staff["user_id"])
         )
-    con.commit()
-    con.close()
-    return redirect("/")
+
+        if not user_cur.fetchone():
+            con.rollback()
+            write_audit_log(
+                con, "staff_account_toggle", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "linked_user_account_not_found"}
+            )
+            con.commit()
+            return "Linked staff login account not found. <a href='/'>Back</a>", 409
+
+        con.execute(
+            "UPDATE staff SET active=? WHERE id=?",
+            (status, staff_id)
+        )
+        write_audit_log(
+            con, "staff_account_toggle", "success",
+            target_type="staff_account", target_id=staff_id,
+            details={"new_active_status": bool(status)}
+        )
+        con.commit()
+        return redirect("/")
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
 
 
 @app.route("/remove_staff/<int:staff_id>", methods=["POST"])
 def remove_staff(staff_id):
     if not can_manage_staff():
+        audit_staff_access_denial("staff_remove", staff_id)
         return "Access denied. Admin only.", 403
 
     con = database()
-    if not verify_staff_manager_password(con):
-        con.close()
-        return "Incorrect Admin password. <a href='/'>Back</a>", 403
+    try:
+        if not verify_staff_manager_password(con):
+            write_audit_log(
+                con, "staff_remove", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "invalid_admin_password"}
+            )
+            con.commit()
+            return "Incorrect Admin password. <a href='/'>Back</a>", 403
 
-    staff = con.execute(
-        "SELECT user_id FROM staff WHERE id=? AND archived=0",
-        (staff_id,)
-    ).fetchone()
-    if not staff:
-        con.close()
-        return "Staff account not found. <a href='/'>Back</a>"
+        staff = con.execute(
+            "SELECT id, user_id FROM staff WHERE id=? AND archived=0",
+            (staff_id,)
+        ).fetchone()
 
-    con.execute(
-        "UPDATE staff SET active=0, archived=1 WHERE id=?",
-        (staff_id,)
-    )
-    if staff["user_id"]:
-        con.execute(
-            "UPDATE users SET active=0 WHERE id=? AND role='staff'",
+        if not staff:
+            write_audit_log(
+                con, "staff_remove", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "staff_not_found"}
+            )
+            con.commit()
+            return "Staff account not found. <a href='/'>Back</a>"
+
+        if not staff["user_id"]:
+            write_audit_log(
+                con, "staff_remove", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "linked_user_account_missing"}
+            )
+            con.commit()
+            return "Linked staff login account not found. <a href='/'>Back</a>", 409
+
+        user_cur = con.execute(
+            "UPDATE users SET active=0 WHERE id=? AND role IN ('staff','Security Staff','Valet Staff') RETURNING id",
             (staff["user_id"],)
         )
-    con.commit()
-    con.close()
-    return redirect("/")
+
+        if not user_cur.fetchone():
+            write_audit_log(
+                con, "staff_remove", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "linked_user_account_not_found"}
+            )
+            con.commit()
+            return "Linked staff login account not found. <a href='/'>Back</a>", 409
+
+        con.execute(
+            "UPDATE staff SET active=0, archived=1 WHERE id=?",
+            (staff_id,)
+        )
+        write_audit_log(
+            con, "staff_remove", "success",
+            target_type="staff_account", target_id=staff_id,
+            details={"result": "staff_archived"}
+        )
+        con.commit()
+        return redirect("/")
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
 
 
 @app.route("/restore_staff/<int:staff_id>", methods=["POST"])
 def restore_staff(staff_id):
     if not can_manage_staff():
+        audit_staff_access_denial("staff_restore", staff_id)
         return "Access denied. Admin only.", 403
 
     con = database()
-    if not verify_staff_manager_password(con):
-        con.close()
-        return "Incorrect Admin password. <a href='/'>Back</a>", 403
+    try:
+        if not verify_staff_manager_password(con):
+            write_audit_log(
+                con, "staff_restore", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "invalid_admin_password"}
+            )
+            con.commit()
+            return "Incorrect Admin password. <a href='/'>Back</a>", 403
 
-    staff = con.execute(
-        "SELECT user_id FROM staff WHERE id=? AND archived=1",
-        (staff_id,)
-    ).fetchone()
-    if not staff:
-        con.close()
-        return "Archived staff not found. <a href='/'>Back</a>"
+        staff = con.execute(
+            "SELECT id, user_id FROM staff WHERE id=? AND archived=1",
+            (staff_id,)
+        ).fetchone()
 
-    con.execute(
-        "UPDATE staff SET active=1, archived=0 WHERE id=?",
-        (staff_id,)
-    )
-    if staff["user_id"]:
-        con.execute(
-            "UPDATE users SET active=1 WHERE id=? AND role='staff'",
+        if not staff:
+            write_audit_log(
+                con, "staff_restore", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "archived_staff_not_found"}
+            )
+            con.commit()
+            return "Archived staff not found. <a href='/'>Back</a>"
+
+        if not staff["user_id"]:
+            write_audit_log(
+                con, "staff_restore", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "linked_user_account_missing"}
+            )
+            con.commit()
+            return "Linked staff login account not found. <a href='/'>Back</a>", 409
+
+        user_cur = con.execute(
+            "UPDATE users SET active=1 WHERE id=? AND role IN ('staff','Security Staff','Valet Staff') RETURNING id",
             (staff["user_id"],)
         )
-    con.commit()
-    con.close()
-    return redirect("/")
+
+        if not user_cur.fetchone():
+            write_audit_log(
+                con, "staff_restore", "failed",
+                target_type="staff_account", target_id=staff_id,
+                details={"reason": "linked_user_account_not_found"}
+            )
+            con.commit()
+            return "Linked staff login account not found. <a href='/'>Back</a>", 409
+
+        con.execute(
+            "UPDATE staff SET active=1, archived=0 WHERE id=?",
+            (staff_id,)
+        )
+        write_audit_log(
+            con, "staff_restore", "success",
+            target_type="staff_account", target_id=staff_id,
+            details={"result": "staff_restored"}
+        )
+        con.commit()
+        return redirect("/")
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
 
 
 @app.route("/ticket_setting", methods=["POST"])
 def ticket_setting():
-    if not is_gm():
-        return redirect("/")
+    if not has_permission("manage_ticket_settings"):
+        return "Access denied. Ticket settings permission required.", 403
 
     number = request.form["next_ticket"].strip()
     if not number.isdigit() or int(number) < 1:
@@ -3115,20 +5704,248 @@ def ticket_setting():
     return redirect("/")
 
 
+def check_second_vehicle_room_rule(con, room_number):
+    """Return an approved second-vehicle authorization when a room already has a parked vehicle."""
+    room = str(room_number or "").strip()
+    if not room:
+        return None, None
+    parked = con.execute("""
+        SELECT COUNT(*) AS total FROM vehicles
+        WHERE COALESCE(archived,0)=0
+          AND (delivery_time IS NULL OR delivery_time='')
+          AND TRIM(COALESCE(room_number,''))=?
+    """, (room,)).fetchone()
+    count = int(parked["total"] or 0)
+    if count == 0:
+        stale = con.execute("""SELECT id FROM second_vehicle_approvals
+            WHERE room_number=? AND status='approved' FOR UPDATE""", (room,)).fetchall()
+        if stale:
+            con.execute("""UPDATE second_vehicle_approvals
+                SET status='revoked', revoked_by='system', revoked_role='system',
+                    revoked_at=NOW(),
+                    revoke_reason='Expired because no parked vehicle remained in the room.'
+                WHERE room_number=? AND status='approved'""", (room,))
+            for approval in stale:
+                write_audit_log(con, "second_vehicle_approval_auto_expired", "success",
+                                "second_vehicle_approval", approval["id"],
+                                {"room_number": room, "reason": "no_parked_vehicle_remained"},
+                                actor_username="system", actor_role="system")
+        return None, None
+    if count >= 2:
+        return None, "This room already has two parked vehicles. A third vehicle is not allowed."
+    approval = con.execute("""
+        SELECT * FROM second_vehicle_approvals
+        WHERE room_number=? AND status='approved'
+        ORDER BY approved_at DESC, id DESC
+        LIMIT 1 FOR UPDATE
+    """, (room,)).fetchone()
+    if not approval:
+        return None, "This room already has a parked vehicle. Supervisor approval is required before receiving a second vehicle."
+    return approval, None
+
+
+@app.route("/second_vehicle_approvals", methods=["GET", "POST"])
+def second_vehicle_approvals():
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("approve_second_vehicle"):
+        return "Access denied. Second-vehicle approval permission required.", 403
+    con = database()
+    try:
+        if request.method == "POST":
+            room = request.form.get("room_number", "").strip()[:40]
+            reason = request.form.get("reason", "").strip()[:500]
+            if not room or len(reason) < 3:
+                return "Room number and approval reason (at least 3 characters) are required.", 400
+            con.execute("LOCK TABLE vehicles IN SHARE ROW EXCLUSIVE MODE")
+            parked = con.execute("""
+                SELECT COUNT(*) AS total FROM vehicles
+                WHERE COALESCE(archived,0)=0
+                  AND (delivery_time IS NULL OR delivery_time='')
+                  AND TRIM(COALESCE(room_number,''))=?
+            """, (room,)).fetchone()
+            count = int(parked["total"] or 0)
+            if count != 1:
+                return ("Approval can only be created when exactly one vehicle is currently parked for this room." if count != 0 else "No parked vehicle was found for this room."), 409
+            existing = con.execute("""
+                SELECT id FROM second_vehicle_approvals
+                WHERE room_number=? AND status='approved'
+                LIMIT 1 FOR UPDATE
+            """, (room,)).fetchone()
+            if existing:
+                return "An unused approval already exists for this room. Revoke it before creating another.", 409
+            con.execute("""
+                INSERT INTO second_vehicle_approvals
+                    (room_number, reason, approved_by, approved_role)
+                VALUES (?, ?, ?, ?)
+            """, (room, reason, session.get("user", ""), session.get("role", "")))
+            write_audit_log(con, "second_vehicle_approved", "success", "room", room,
+                            {"reason": reason, "parked_vehicle_count": count})
+            con.commit()
+            return redirect("/second_vehicle_approvals")
+
+        rows = con.execute("""
+            SELECT a.*, v.ticket_number AS used_ticket, v.plate_number AS used_plate
+            FROM second_vehicle_approvals a
+            LEFT JOIN vehicles v ON v.id=a.used_vehicle_id
+            ORDER BY a.id DESC LIMIT 200
+        """).fetchall()
+        parked_rooms = con.execute("""
+            SELECT room_number, COUNT(*) AS parked_count,
+                   STRING_AGG(COALESCE(ticket_number, plate_number), ', ' ORDER BY id) AS vehicles
+            FROM vehicles
+            WHERE COALESCE(archived,0)=0
+              AND (delivery_time IS NULL OR delivery_time='')
+              AND TRIM(COALESCE(room_number,''))<>''
+            GROUP BY room_number ORDER BY room_number
+        """).fetchall()
+        con.close()
+        page = """<!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'><title>Second Vehicle Approval</title>
+        <style>body{font-family:Arial;background:#f1f5f9;color:#172033;padding:16px}.panel{background:white;padding:16px;border-radius:12px;margin:12px 0}input,textarea,button{box-sizing:border-box;width:100%;padding:12px;margin:6px 0}button{background:#075985;color:white;border:0;border-radius:7px}table{width:100%;border-collapse:collapse}td,th{padding:9px;border-bottom:1px solid #ddd;text-align:left}a{color:#075985}.wrap{overflow:auto}</style></head><body>
+        <p><a href='/'>← Dashboard</a></p><h2>Second Vehicle Approval</h2>
+        <div class=panel><h3>Approve one additional vehicle</h3><p>Approval is allowed only when exactly one vehicle is currently parked for that room. Each approval can be used once.</p>
+        <form method=post><input name=room_number maxlength=40 placeholder='Room number' required><textarea name=reason minlength=3 maxlength=500 placeholder='Reason for second vehicle approval' required></textarea><button type=submit>Approve Second Vehicle</button></form></div>
+        <div class=panel><h3>Currently parked rooms</h3><div class=wrap><table><tr><th>Room</th><th>Parked count</th><th>Ticket / Plate</th></tr>{% for r in parked_rooms %}<tr><td>{{r['room_number']}}</td><td>{{r['parked_count']}}</td><td>{{r['vehicles']}}</td></tr>{% else %}<tr><td colspan=3>No parked room records.</td></tr>{% endfor %}</table></div></div>
+        <div class=panel><h3>Approval history</h3><div class=wrap><table><tr><th>Room</th><th>Status</th><th>Reason</th><th>Approved by</th><th>Date</th><th>Used vehicle</th><th>Action</th></tr>{% for a in rows %}<tr><td>{{a['room_number']}}</td><td>{{a['status']}}</td><td>{{a['reason']}}</td><td>{{a['approved_by']}} ({{a['approved_role']}})</td><td>{{a['approved_at']}}</td><td>{{a['used_ticket'] or a['used_plate'] or '-'}}</td><td>{% if a['status']=='approved' %}<form method=post action='/revoke_second_vehicle_approval/{{a['id']}}'><input name=reason placeholder='Revocation reason' minlength=3 required><button type=submit>Revoke</button></form>{% else %}-{% endif %}</td></tr>{% else %}<tr><td colspan=7>No approvals yet.</td></tr>{% endfor %}</table></div></div></body></html>"""
+        return render_template_string(page, rows=rows, parked_rooms=parked_rooms)
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        try: con.close()
+        except Exception: pass
+
+
+@app.route("/revoke_second_vehicle_approval/<int:approval_id>", methods=["POST"])
+def revoke_second_vehicle_approval(approval_id):
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("revoke_second_vehicle"):
+        return "Access denied. Second-vehicle revocation permission required.", 403
+    reason = request.form.get("reason", "").strip()[:500]
+    if len(reason) < 3:
+        return "A revocation reason of at least 3 characters is required.", 400
+    con = database()
+    try:
+        approval = con.execute("""SELECT * FROM second_vehicle_approvals
+            WHERE id=? AND status='approved' FOR UPDATE""", (approval_id,)).fetchone()
+        if not approval:
+            return "Only an unused approval can be revoked.", 409
+        con.execute("""UPDATE second_vehicle_approvals
+            SET status='revoked', revoked_by=?, revoked_role=?, revoked_at=NOW(), revoke_reason=?
+            WHERE id=? AND status='approved'""", (session.get("user", ""), session.get("role", ""), reason, approval_id))
+        write_audit_log(con, "second_vehicle_approval_revoked", "success", "second_vehicle_approval", approval_id,
+                        {"room_number": approval["room_number"], "reason": reason})
+        con.commit()
+        return redirect("/second_vehicle_approvals")
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
+def persist_condition_report(con, vehicle_id, stage, payload, actor, role):
+    """Validate and persist a receiving/delivery condition report in the caller transaction."""
+    if not isinstance(payload, dict):
+        return None
+    conditions = {"Neat & Clean", "Major Scratch", "Normal Scratch", "Major Dent",
+                  "Normal Dent", "Major Damage", "Normal Damage", "Broken", "Missing",
+                  "Door Not Closing", "Door Not Opening", "Other"}
+    condition = str(payload.get("condition_label", "Neat & Clean")).strip()
+    if condition not in conditions:
+        raise ValueError("Invalid condition category.")
+    remarks = str(payload.get("remarks", "")).strip()[:2000]
+    reason = str(payload.get("reason", "")).strip()[:300]
+    if len(reason) < 3:
+        raise ValueError("Condition report reason must contain at least 3 characters.")
+    raw_marks = payload.get("damage_marks", [])
+    if isinstance(raw_marks, str):
+        raw_marks = json.loads(raw_marks or "[]")
+    if not isinstance(raw_marks, list) or len(raw_marks) > 100:
+        raise ValueError("Invalid damage marking data.")
+    marks = []
+    for mark in raw_marks:
+        if not isinstance(mark, dict):
+            raise ValueError("Invalid damage marking data.")
+        x, y = float(mark.get("x")), float(mark.get("y"))
+        if not (0 <= x <= 600 and 0 <= y <= 300):
+            raise ValueError("Damage marking is outside the vehicle diagram.")
+        marks.append({"x": round(x, 1), "y": round(y, 1)})
+
+    photo_bytes = photo_mime = photo_filename = None
+    upload = payload.get("photo")
+    if upload is not None and getattr(upload, "filename", ""):
+        photo_bytes = upload.read(5 * 1024 * 1024 + 1)
+        photo_mime = (upload.mimetype or "").lower()
+        photo_filename = os.path.basename(upload.filename)[:180]
+    elif payload.get("photo_base64"):
+        encoded = str(payload.get("photo_base64", ""))
+        if len(encoded) > 7_000_000:
+            raise ValueError("Photo must be 5 MB or smaller.")
+        try:
+            photo_bytes = base64.b64decode(encoded, validate=True)
+        except Exception as exc:
+            raise ValueError("Invalid offline photo data.") from exc
+        photo_mime = str(payload.get("photo_mime", "")).lower()
+        photo_filename = os.path.basename(str(payload.get("photo_filename", "condition-photo")))[:180]
+
+    if photo_bytes is not None:
+        signatures = {
+            "image/jpeg": photo_bytes.startswith(b"\xff\xd8\xff"),
+            "image/png": photo_bytes.startswith(b"\x89PNG\r\n\x1a\n"),
+            "image/webp": len(photo_bytes) >= 12 and photo_bytes[:4] == b"RIFF" and photo_bytes[8:12] == b"WEBP",
+        }
+        if len(photo_bytes) > 5 * 1024 * 1024:
+            raise ValueError("Photo must be 5 MB or smaller.")
+        if photo_mime not in signatures or not signatures[photo_mime]:
+            raise ValueError("Only valid JPG, PNG or WEBP photos are allowed.")
+
+    cur = con.execute("""
+        INSERT INTO vehicle_condition_reports
+        (vehicle_id, report_stage, condition_label, damage_marks, remarks,
+         photo_bytes, photo_mime, photo_filename, created_by, created_role)
+        VALUES (?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)
+        RETURNING id
+    """, (vehicle_id, stage, condition, json.dumps(marks), remarks,
+          photo_bytes, photo_mime, photo_filename, actor, role))
+    report = cur.fetchone()
+    write_audit_log(con, "vehicle_condition_report_created", "success",
+                    target_type="vehicle", target_id=vehicle_id,
+                    details={"report_id": report["id"] if report else None,
+                             "stage": stage, "condition": condition,
+                             "damage_mark_count": len(marks),
+                             "photo_attached": bool(photo_bytes), "reason": reason})
+    return report["id"] if report else None
+
+
+def condition_payload_from_form(stage):
+    return {
+        "condition_label": request.form.get("condition_label", "Neat & Clean"),
+        "damage_marks": request.form.get("damage_marks", "[]"),
+        "remarks": request.form.get("condition_remarks", ""),
+        "reason": request.form.get("condition_reason", ""),
+        "photo": request.files.get("condition_photo"),
+    }
+
+
 @app.route("/receive", methods=["POST"])
 def receive():
     if not session.get("user"):
+        audit_vehicle_operation_attempt("vehicle_receive", "blocked", details={"reason": "not_logged_in"})
         return redirect("/")
     if not has_permission("operate"):
+        audit_vehicle_operation_attempt("vehicle_receive", "blocked", details={"reason": "missing_operate_permission"})
         return "Access denied. You do not have vehicle receiving permission.", 403
 
     con = database()
     try:
         received_by = request.form.get("received_staff_id", "")
 
-        if session.get("role") == "staff":
+        if is_linked_staff_role():
             current_staff_id = get_current_staff_id(con)
             if current_staff_id is None:
+                audit_vehicle_operation_attempt("vehicle_receive", "blocked", details={"reason": "staff_not_linked"})
                 return "Staff account is not linked to an active staff record.", 403
             received_by = str(current_staff_id)
 
@@ -3141,10 +5958,14 @@ def receive():
             ).fetchone()
 
         if not staff and received_by != "self":
+
+            audit_vehicle_operation_attempt("vehicle_receive", "failed", details={"reason": "invalid_or_inactive_staff"})
+
             return "Please select an active staff member. <a href='/'>Back</a>"
 
         ticket_type = request.form.get("received_ticket_type", "with_ticket")
         if ticket_type not in ("with_ticket", "without_ticket"):
+            audit_vehicle_operation_attempt("vehicle_receive", "failed", details={"reason": "invalid_ticket_type"})
             return "Invalid receiving type. <a href='/'>Back</a>"
 
         ticket = request.form.get("ticket_number", "").strip()
@@ -3152,6 +5973,7 @@ def receive():
 
         if ticket_type == "with_ticket":
             if not ticket:
+                audit_vehicle_operation_attempt("vehicle_receive", "failed", details={"reason": "ticket_number_missing"})
                 return "Ticket number required. <a href='/'>Back</a>"
 
             exists = con.execute(
@@ -3159,6 +5981,7 @@ def receive():
                 (ticket,)
             ).fetchone()
             if exists:
+                audit_vehicle_operation_attempt("vehicle_receive", "failed", details={"reason": "duplicate_ticket"})
                 return "This ticket number already exists. <a href='/'>Back</a>"
         else:
             ticket = "WT-" + datetime.now().strftime("%Y%m%d%H%M%S%f")
@@ -3168,38 +5991,112 @@ def receive():
             ).fetchone():
                 ticket = "WT-" + datetime.now().strftime("%Y%m%d%H%M%S%f")
 
+        payment_amount_raw = request.form.get("payment_amount", "").strip()
+        payment_method = request.form.get("payment_method", "").strip() or None
+        payment_reference = request.form.get("payment_reference", "").strip() or None
+        payment_status = request.form.get("payment_status", "unpaid").strip()
+        if payment_method not in (None, "Card", "Cash", "Online", "Bank"):
+            audit_vehicle_operation_attempt("vehicle_receive", "failed", details={"reason": "invalid_payment_method"})
+            return "Invalid payment method. <a href='/'>Back</a>", 400
+        if payment_status not in ("unpaid", "paid", "partial", "refunded"):
+            return "Invalid payment status.", 400
+        try:
+            payment_amount = round(float(payment_amount_raw), 2) if payment_amount_raw else None
+            if payment_amount is not None and (payment_amount < 0 or payment_amount > 99999999):
+                raise ValueError
+        except (TypeError, ValueError):
+            return "Payment amount must be a valid non-negative amount.", 400
+
+        guest_contact_country = request.form.get("guest_contact_country", "").strip()
+        guest_contact_country_code = request.form.get("guest_contact_country_code", "").strip()
+        guest_contact_number = "".join(ch for ch in request.form.get("guest_contact_number", "") if ch.isdigit())
+        guest_codes = {
+            "United Arab Emirates": "+971", "Pakistan": "+92", "Saudi Arabia": "+966",
+            "India": "+91", "Oman": "+968", "Bahrain": "+973", "Qatar": "+974",
+            "Kuwait": "+965", "United Kingdom": "+44", "United States / Canada": "+1"
+        }
+        if guest_contact_number:
+            if len(guest_contact_number) < 6 or len(guest_contact_number) > 15:
+                return "Please enter a valid guest contact number.", 400
+            if guest_codes.get(guest_contact_country) != guest_contact_country_code:
+                return "Please select the matching guest contact country and country code.", 400
+        else:
+            guest_contact_country = guest_contact_country_code = ""
+        mulkiya_number = request.form.get("mulkiya_number", "").strip()[:60]
+        mulkiya_expiry_date = request.form.get("mulkiya_expiry_date", "").strip() or None
+        if mulkiya_expiry_date:
+            try:
+                mulkiya_expiry_date = datetime.strptime(mulkiya_expiry_date, "%Y-%m-%d").date()
+            except ValueError:
+                return "Please enter a valid Mulkiya expiry date.", 400
+        key_status = request.form.get("key_status", "").strip()
+        if key_status not in ("", "Key with Guest", "Key Forgotten in Car", "Key in the Car"):
+            return "Invalid key status.", 400
+        vehicle_issue = request.form.get("vehicle_issue", "").strip()
+        if vehicle_issue not in ("", "Battery Down", "Car Not Starting", "Tyre Punctured", "Other"):
+            return "Invalid vehicle issue.", 400
+        vehicle_issue_details = request.form.get("vehicle_issue_details", "").strip()[:300]
+        vehicle_model = request.form.get("vehicle_model", "").strip()[:80]
+
+        room_number = request.form.get("room_number", "").strip()
+        guest_type = request.form.get("guest_type", "").strip()
+        if guest_type == "Room Guest" and not room_number:
+            return "Room number is required for a Room Guest vehicle.", 400
+        con.execute("LOCK TABLE vehicles IN SHARE ROW EXCLUSIVE MODE")
+        second_approval, room_error = check_second_vehicle_room_rule(con, room_number)
+        if room_error:
+            return room_error, 409
+
         received_time = datetime.now().strftime("%Y-%m-%dT%H:%M")
         staff_name = staff["name"] if staff else "Self-Parked by Guest"
         received_by_type = "staff" if staff else "self"
 
         con.execute("""
             INSERT INTO vehicles (
-                ticket_number, plate_number, plate_code, emirate,
+                ticket_number, plate_number, plate_code, emirate, emirate_arabic,
                 plate_category, car_type, color, shift, guest_type,
                 received_time, received_staff_id, received_staff_name,
                 received_focal_id, remarks, guest_name, room_number,
-                parking_location, received_ticket_type, received_by_type
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                parking_location, received_ticket_type, received_by_type,
+                payment_amount, payment_method, payment_reference, payment_status,
+                guest_contact_country, guest_contact_country_code, guest_contact_number,
+                vehicle_model, mulkiya_number, mulkiya_expiry_date,
+                key_status, vehicle_issue, vehicle_issue_details
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """, (
             ticket,
             request.form.get("plate_number", "").strip(),
             request.form.get("plate_code", "").strip(),
             request.form.get("emirate", ""),
+            request.form.get("emirate_arabic", "").strip(),
             request.form.get("plate_category", ""),
             request.form.get("car_type", "").strip(),
             request.form.get("color", ""),
             request.form.get("shift", "Morning"),
-            request.form.get("guest_type", ""),
+            guest_type,
             received_time,
             staff["id"] if staff else None,
             staff_name,
             staff["focal_id"] if staff else None,
             request.form.get("remarks", "").strip(),
             request.form.get("guest_name", "").strip(),
-            request.form.get("room_number", "").strip(),
+            room_number,
             request.form.get("parking_location", "").strip(),
             ticket_type,
-            received_by_type
+            received_by_type,
+            payment_amount,
+            payment_method,
+            payment_reference,
+            payment_status,
+            guest_contact_country,
+            guest_contact_country_code,
+            guest_contact_number,
+            vehicle_model,
+            mulkiya_number,
+            mulkiya_expiry_date,
+            key_status,
+            vehicle_issue,
+            vehicle_issue_details
         ))
 
         if ticket_type == "with_ticket" and ticket == suggested and ticket.isdigit():
@@ -3214,6 +6111,21 @@ def receive():
         ).fetchone()
 
         if vehicle:
+            try:
+                persist_condition_report(con, vehicle["id"], "receiving",
+                                         condition_payload_from_form("receiving"),
+                                         session.get("user", ""), session.get("role", ""))
+            except ValueError as exc:
+                con.rollback()
+                return str(exc), 400
+
+        if vehicle and second_approval:
+            con.execute("""UPDATE second_vehicle_approvals
+                SET status='used', used_vehicle_id=?, used_at=NOW()
+                WHERE id=? AND status='approved'""", (vehicle["id"], second_approval["id"]))
+            write_audit_log(con, "second_vehicle_approval_used", "success", "second_vehicle_approval",
+                            second_approval["id"], {"room_number": room_number, "vehicle_id": vehicle["id"]})
+
             event_type = (
                 "received_without_ticket"
                 if ticket_type == "without_ticket"
@@ -3239,10 +6151,19 @@ def receive():
                 session.get("user", "")
             ))
 
+        write_audit_log(con, "vehicle_receive", "success", target_type="vehicle", target_id=vehicle["id"] if vehicle else None, details={"ticket_type": ticket_type, "received_by_type": received_by_type,
+                                                                 "payment": {"amount": payment_amount, "method": payment_method,
+                                                                             "reference": payment_reference, "status": payment_status}})
+
+        create_notification(con, "vehicle_received", "Vehicle received",
+                            f"{vehicle.get('plate_number') or 'Vehicle'} received by {staff_name or session.get('user', 'staff')}.",
+                            list(ROLE_PERMISSION_DEFAULTS.keys()) + list(ADMIN_ROLES),
+                            "vehicle", vehicle["id"] if vehicle else None, "/vehicle_search")
         con.commit()
         return redirect("/")
     except Exception:
         con.rollback()
+        audit_vehicle_operation_attempt("vehicle_receive", "failed", details={"reason": "unexpected_error"})
         raise
     finally:
         con.close()
@@ -3251,23 +6172,27 @@ def receive():
 @app.route("/deliver/<int:vehicle_id>", methods=["GET", "POST"])
 def deliver(vehicle_id):
     if not session.get("user"):
+        audit_vehicle_operation_attempt("vehicle_deliver", "blocked", target_id=vehicle_id, details={"reason": "not_logged_in"})
         return redirect("/")
 
     if not has_permission("operate"):
+        audit_vehicle_operation_attempt("vehicle_deliver", "blocked", target_id=vehicle_id, details={"reason": "missing_operate_permission"})
         return "Access denied. You do not have vehicle delivery permission.", 403
 
     con = database()
     vehicle = con.execute(
-        "SELECT * FROM vehicles WHERE id=?", (vehicle_id,)
+        "SELECT * FROM vehicles WHERE id=? AND COALESCE(archived,0)=0", (vehicle_id,)
     ).fetchone()
 
     if not vehicle:
+        audit_vehicle_operation_attempt("vehicle_deliver", "failed", target_id=vehicle_id, details={"reason": "vehicle_not_found"})
         con.close()
         return "Vehicle not found"
 
 
 
     if vehicle["delivery_time"]:
+        audit_vehicle_operation_attempt("vehicle_deliver", "failed", target_id=vehicle_id, details={"reason": "already_delivered"})
         con.close()
         return "This vehicle is already delivered. <a href='/'>Back</a>"
 
@@ -3283,21 +6208,42 @@ def deliver(vehicle_id):
         delivery_mobile = ""
         country_code = request.form.get("delivery_country_code", "+971").strip()
         delivery_remarks = request.form.get("delivery_remarks", "").strip()
+        payment_method = request.form.get("payment_method", "").strip() or None
+        payment_reference = request.form.get("payment_reference", "").strip() or None
+        payment_status = request.form.get("payment_status", "unpaid").strip()
+        payment_amount_raw = request.form.get("payment_amount", "").strip()
+        if payment_method not in (None, "Card", "Cash", "Online", "Bank"):
+            con.close()
+            return "Invalid payment method.", 400
+        if payment_status not in ("unpaid", "paid", "partial", "refunded"):
+            con.close()
+            return "Invalid payment status.", 400
+        try:
+            payment_amount = round(float(payment_amount_raw), 2) if payment_amount_raw else None
+            if payment_amount is not None and (payment_amount < 0 or payment_amount > 99999999):
+                raise ValueError
+        except (TypeError, ValueError):
+            con.close()
+            return "Payment amount must be a valid non-negative amount.", 400
 
         if delivery_reason not in ("normal_ticket", "missing_ticket", "without_ticket"):
+            audit_vehicle_operation_attempt("vehicle_deliver", "failed", target_id=vehicle_id, details={"reason": "invalid_delivery_reason"})
             con.close()
             return "Please select a valid ticket status. <a href='/'>Back</a>"
 
         if delivery_reason != "normal_ticket":
             if identity_type not in ("emirates_id", "passport", "driving_licence", "mobile"):
+                audit_vehicle_operation_attempt("vehicle_deliver", "failed", target_id=vehicle_id, details={"reason": "invalid_identity_type"})
                 con.close()
                 return "Please select an identity type. <a href='/'>Back</a>"
             if not identity_number:
+                audit_vehicle_operation_attempt("vehicle_deliver", "failed", target_id=vehicle_id, details={"reason": "identity_missing"})
                 con.close()
                 return "Identity number or mobile number is required. <a href='/'>Back</a>"
             if identity_type == "mobile":
                 allowed_codes = ("+971", "+92", "+966", "+91", "+968", "+973", "+974", "+965", "+44", "+1")
                 if country_code not in allowed_codes:
+                    audit_vehicle_operation_attempt("vehicle_deliver", "failed", target_id=vehicle_id, details={"reason": "invalid_mobile_country_code"})
                     con.close()
                     return "Please select a valid mobile country code. <a href='/'>Back</a>"
                 digits = "".join(ch for ch in identity_number if ch.isdigit())
@@ -3314,6 +6260,7 @@ def deliver(vehicle_id):
                             digits = digits[1:]
                         delivery_mobile = country_code + digits
                 if len(delivery_mobile) < 8 or len(delivery_mobile) > 16:
+                    audit_vehicle_operation_attempt("vehicle_deliver", "failed", target_id=vehicle_id, details={"reason": "invalid_mobile_number"})
                     con.close()
                     return "Please enter a valid mobile number. <a href='/'>Back</a>"
                 identity_number = delivery_mobile
@@ -3322,6 +6269,20 @@ def deliver(vehicle_id):
         receiver_name = ""
         focal_id = None
         staff_id = None
+        delivery_operator_staff_id = None
+        delivery_operator_staff_name = session.get("user", "")
+        if is_linked_staff_role():
+            delivery_operator_staff_id = get_current_staff_id(con)
+            operator = con.execute(
+                "SELECT name FROM staff WHERE id=? AND active=1",
+                (delivery_operator_staff_id,)
+            ).fetchone() if delivery_operator_staff_id is not None else None
+            if not operator:
+                audit_vehicle_operation_attempt("vehicle_deliver", "blocked", target_id=vehicle_id,
+                                                details={"reason": "delivery_operator_not_linked"})
+                con.close()
+                return "Valet account is not linked to an active staff record.", 403
+            delivery_operator_staff_name = operator["name"]
 
         if receiver_type == "staff":
             staff_id = request.form.get("delivery_staff_id", "")
@@ -3330,6 +6291,7 @@ def deliver(vehicle_id):
                 (staff_id,)
             ).fetchone()
             if not selected:
+                audit_vehicle_operation_attempt("vehicle_deliver", "failed", target_id=vehicle_id, details={"reason": "invalid_or_inactive_receiver_staff"})
                 con.close()
                 return "Please select an active staff member. <a href='/'>Back</a>"
             receiver_name = selected["name"]
@@ -3338,6 +6300,7 @@ def deliver(vehicle_id):
         elif receiver_type == "guest":
             receiver_name = request.form.get("guest_receiver_name", "").strip()
             if not receiver_name:
+                audit_vehicle_operation_attempt("vehicle_deliver", "failed", target_id=vehicle_id, details={"reason": "guest_receiver_name_missing"})
                 con.close()
                 return "Guest name is required. <a href='/'>Back</a>"
 
@@ -3345,6 +6308,7 @@ def deliver(vehicle_id):
             receiver_name = "Self-Collected by Guest"
 
         else:
+            audit_vehicle_operation_attempt("vehicle_deliver", "failed", target_id=vehicle_id, details={"reason": "invalid_receiver_type"})
             con.close()
             return "Please select Staff, Guest or Self. <a href='/'>Back</a>"
 
@@ -3359,8 +6323,14 @@ def deliver(vehicle_id):
                 delivery_identity_type=?,
                 delivery_identity_number=?,
                 delivery_mobile=?,
-                delivery_remarks=?
-            WHERE id=? AND delivery_time IS NULL
+                delivery_remarks=?,
+                delivery_operator_staff_id=?,
+                delivery_operator_staff_name=?,
+                payment_amount=COALESCE(?, payment_amount),
+                payment_method=COALESCE(?, payment_method),
+                payment_reference=COALESCE(?, payment_reference),
+                payment_status=?
+            WHERE id=? AND COALESCE(archived,0)=0 AND delivery_time IS NULL
         """, (
             request.form["delivery_date"] + "T" +
             request.form["delivery_hour"] + ":" +
@@ -3374,13 +6344,29 @@ def deliver(vehicle_id):
             identity_number if delivery_reason != "normal_ticket" else None,
             delivery_mobile,
             delivery_remarks,
+            delivery_operator_staff_id,
+            delivery_operator_staff_name,
+            payment_amount,
+            payment_method,
+            payment_reference,
+            payment_status,
             vehicle_id
         ))
 
         if cur.rowcount != 1:
             con.rollback()
+            audit_vehicle_operation_attempt("vehicle_deliver", "failed", target_id=vehicle_id, details={"reason": "delivery_conflict"})
             con.close()
             return "Delivery could not be completed. Please refresh and check the vehicle status. <a href='/'>Back</a>", 409
+
+        try:
+            persist_condition_report(con, vehicle_id, "delivery",
+                                     condition_payload_from_form("delivery"),
+                                     session.get("user", ""), session.get("role", ""))
+        except ValueError as exc:
+            con.rollback()
+            con.close()
+            return str(exc), 400
 
         delivery_time = (
             request.form["delivery_date"] + "T" +
@@ -3408,7 +6394,9 @@ def deliver(vehicle_id):
                     'mobile', ?,
                     'receiver_type', ?,
                     'receiver_name', ?,
-                    'remarks', ?
+                    'remarks', ?,
+                    'delivery_operator_staff_id', ?,
+                    'delivery_operator_staff_name', ?
                 ),
                 ?
             )
@@ -3424,9 +6412,20 @@ def deliver(vehicle_id):
             receiver_type,
             receiver_name,
             delivery_remarks,
+            delivery_operator_staff_id,
+            delivery_operator_staff_name,
             session.get("user", "")
         ))
 
+        write_audit_log(con, "vehicle_deliver", "success", target_type="vehicle", target_id=vehicle_id, details={"delivery_reason": delivery_reason, "receiver_type": receiver_type,
+                         "delivery_operator_staff_id": delivery_operator_staff_id,
+                         "delivery_operator_staff_name": delivery_operator_staff_name,
+                         "payment": {"amount": payment_amount, "method": payment_method,
+                                     "reference": payment_reference, "status": payment_status}})
+        create_notification(con, "vehicle_delivered", "Vehicle delivered",
+                            f"{vehicle.get('plate_number') or 'Vehicle'} delivered by {delivery_operator_staff_name or session.get('user', 'staff')}.",
+                            list(ROLE_PERMISSION_DEFAULTS.keys()) + list(ADMIN_ROLES),
+                            "vehicle", vehicle_id, "/vehicle_search")
         con.commit()
         con.close()
         return redirect("/")
@@ -3440,11 +6439,633 @@ def deliver(vehicle_id):
 
 
 
+@app.route("/vehicle_mulkiya/<int:vehicle_id>", methods=["GET", "POST"])
+def vehicle_mulkiya(vehicle_id):
+    # Privately store and display Mulkiya documents; never expose public file paths.
+    if not session.get("user"):
+        return redirect("/")
+    if request.method == "POST" and not (has_permission("receive_vehicle") or is_gm()):
+        audit_vehicle_operation_attempt("mulkiya_document_upload", "blocked", target_id=vehicle_id,
+                                        details={"reason": "missing_receive_permission"})
+        return "Access denied.", 403
+    if request.method == "GET" and not (has_permission("view_vehicle_records") or is_gm()):
+        return "Access denied.", 403
+
+    con = database()
+    try:
+        vehicle = con.execute(
+            "SELECT id, ticket_number, plate_number, mulkiya_number, mulkiya_expiry_date "
+            "FROM vehicles WHERE id=? AND COALESCE(archived,0)=0", (vehicle_id,)
+        ).fetchone()
+        if not vehicle:
+            return "Vehicle record not found.", 404
+
+        if request.method == "POST":
+            upload = request.files.get("mulkiya_document")
+            if not upload or not upload.filename:
+                return "Please select a Mulkiya document.", 400
+            data = upload.read(10 * 1024 * 1024 + 1)
+            if not data:
+                return "The selected document is empty.", 400
+            if len(data) > 10 * 1024 * 1024:
+                return "Mulkiya document must be 10 MB or smaller.", 400
+            mime = (upload.mimetype or "").lower()
+            signatures = {
+                "application/pdf": data.startswith(b"%PDF-"),
+                "image/jpeg": data.startswith(b"\xff\xd8\xff"),
+                "image/png": data.startswith(b"\x89PNG\r\n\x1a\n"),
+                "image/webp": len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP",
+            }
+            if mime not in signatures or not signatures[mime]:
+                return "Only valid PDF, JPG, PNG or WEBP documents are allowed.", 400
+            filename = os.path.basename(upload.filename.replace("\\", "/"))[:180]
+            con.execute("""
+                INSERT INTO vehicle_mulkiya_documents
+                (vehicle_id, document_bytes, document_mime, document_filename, uploaded_by, uploaded_role)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (vehicle_id, data, mime, filename, session.get("user", ""), session.get("role", "")))
+            doc = con.execute(
+                "SELECT id FROM vehicle_mulkiya_documents WHERE vehicle_id=? ORDER BY id DESC LIMIT 1",
+                (vehicle_id,)
+            ).fetchone()
+            write_audit_log(con, "mulkiya_document_uploaded", "success", target_type="vehicle",
+                            target_id=vehicle_id, details={"document_id": doc["id"] if doc else None,
+                                                          "mime": mime, "size_bytes": len(data)})
+            con.commit()
+            return redirect(f"/vehicle_mulkiya/{vehicle_id}")
+
+        docs = con.execute("""
+            SELECT id, document_mime, document_filename, uploaded_by, uploaded_role, uploaded_at
+            FROM vehicle_mulkiya_documents WHERE vehicle_id=? ORDER BY uploaded_at DESC
+        """, (vehicle_id,)).fetchall()
+        can_view = has_permission("view_vehicle_photos") or is_gm()
+        can_upload = has_permission("receive_vehicle") or is_gm()
+        page = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mulkiya Documents</title>
+        <style>body{font-family:Arial;background:#eef2f7;margin:0;padding:14px;color:#183047}.wrap{max-width:760px;margin:auto;background:white;padding:18px;border-radius:12px}input,button{font:inherit;padding:11px;margin:8px 0;max-width:100%;box-sizing:border-box}button{background:#173e5c;color:white;border:0;border-radius:7px}.doc{padding:12px;border:1px solid #d5dee6;border-radius:8px;margin:10px 0}.muted{color:#5b6b7b;font-size:13px}</style></head><body><main class="wrap">
+        <h2>Mulkiya / Registration Documents</h2><p><b>Ticket:</b> {{ vehicle.ticket_number }} · <b>Plate:</b> {{ vehicle.plate_number }}</p>
+        <p><b>Mulkiya number:</b> {{ vehicle.mulkiya_number or '-' }} · <b>Expiry:</b> {{ vehicle.mulkiya_expiry_date or '-' }}</p>
+        {% if can_upload %}<form method="post" enctype="multipart/form-data"><input type="hidden" name="_csrf_token" value="{{ csrf }}"><label>Upload Mulkiya PDF or photo (max 10 MB)</label><input type="file" name="mulkiya_document" accept="application/pdf,image/jpeg,image/png,image/webp" required><button type="submit">SAVE MULKIYA DOCUMENT</button></form>{% endif %}
+        <h3>Saved documents</h3>{% for d in docs %}<div class="doc"><b>{{ d.document_filename or ('Mulkiya document #' ~ d.id) }}</b><div class="muted">{{ d.document_mime }} · {{ d.uploaded_at }} · {{ d.uploaded_by }} ({{ d.uploaded_role }})</div>{% if can_view %}<p><a href="/vehicle_mulkiya_file/{{ d.id }}">Open / Download document</a></p>{% else %}<p class="muted">Document access is restricted by your role.</p>{% endif %}</div>{% else %}<p>No Mulkiya documents uploaded.</p>{% endfor %}
+        <p><a href="/vehicle_search">Vehicle Search</a> · <a href="/">Dashboard</a></p></main></body></html>"""
+        return render_template_string(page, vehicle=vehicle, docs=docs, can_view=can_view,
+                                      can_upload=can_upload, csrf=session.get("_csrf_token", ""))
+    finally:
+        con.close()
+
+
+@app.route("/vehicle_mulkiya_file/<int:document_id>", methods=["GET"])
+def vehicle_mulkiya_file(document_id):
+    if not session.get("user"):
+        return redirect("/")
+    if not (has_permission("view_vehicle_photos") or is_gm()):
+        audit_vehicle_operation_attempt("mulkiya_document_view", "blocked", target_type="vehicle_mulkiya_document",
+                                        target_id=document_id, details={"reason": "missing_document_view_permission"})
+        return "Access denied.", 403
+    con = database()
+    try:
+        doc = con.execute("SELECT document_bytes, document_mime, document_filename FROM vehicle_mulkiya_documents WHERE id=?",
+                          (document_id,)).fetchone()
+        if not doc or not doc["document_bytes"]:
+            return "Mulkiya document not found.", 404
+        from flask import Response
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", doc["document_filename"] or "mulkiya-document")[:120]
+        return Response(bytes(doc["document_bytes"]), mimetype=doc["document_mime"],
+                        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+                                 "Content-Disposition": f'attachment; filename="{safe_name}"'})
+    finally:
+        con.close()
+
+
+@app.route("/vehicle_condition/<int:vehicle_id>", methods=["GET", "POST"])
+def vehicle_condition(vehicle_id):
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("view_condition_reports"):
+        audit_vehicle_operation_attempt("vehicle_condition_view", "blocked", target_id=vehicle_id,
+                                        details={"reason": "missing_view_condition_reports"})
+        return "Access denied.", 403
+
+    conditions = ("Neat & Clean", "Major Scratch", "Normal Scratch", "Major Dent",
+                  "Normal Dent", "Major Damage", "Normal Damage", "Broken",
+                  "Missing", "Door Not Closing", "Door Not Opening", "Other")
+    con = database()
+    try:
+        vehicle = con.execute(
+            "SELECT id, ticket_number, plate_number, guest_name, room_number FROM vehicles "
+            "WHERE id=? AND COALESCE(archived,0)=0", (vehicle_id,)
+        ).fetchone()
+        if not vehicle:
+            return "Vehicle record not found.", 404
+
+        if request.method == "POST":
+            stage = request.form.get("report_stage", "").strip()
+            condition = request.form.get("condition_label", "").strip()
+            remarks = request.form.get("remarks", "").strip()[:2000]
+            reason = request.form.get("reason", "").strip()
+            if stage not in ("receiving", "delivery") or condition not in conditions:
+                return "Invalid condition report details.", 400
+            permission = "receive_vehicle" if stage == "receiving" else "deliver_vehicle"
+            if not (has_permission(permission) or is_gm()):
+                audit_vehicle_operation_attempt("vehicle_condition_create", "blocked", target_id=vehicle_id,
+                                                details={"stage": stage, "reason": "missing_operation_permission"})
+                return "You cannot create this condition report.", 403
+            if len(reason) < 3:
+                return "Please enter a reason or short note (at least 3 characters).", 400
+            try:
+                marks = json.loads(request.form.get("damage_marks", "[]"))
+                if not isinstance(marks, list) or len(marks) > 100:
+                    raise ValueError
+                normalized = []
+                for mark in marks:
+                    if not isinstance(mark, dict):
+                        raise ValueError
+                    x, y = float(mark.get("x")), float(mark.get("y"))
+                    if not (0 <= x <= 600 and 0 <= y <= 300):
+                        raise ValueError
+                    normalized.append({"x": round(x, 1), "y": round(y, 1)})
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return "Invalid damage marking data.", 400
+
+            photo_bytes = photo_mime = photo_filename = None
+            upload = request.files.get("condition_photo")
+            if upload and upload.filename:
+                photo_bytes = upload.read(5 * 1024 * 1024 + 1)
+                photo_mime = (upload.mimetype or "").lower()
+                if len(photo_bytes) > 5 * 1024 * 1024:
+                    return "Photo must be 5 MB or smaller.", 400
+                signatures = {
+                    "image/jpeg": photo_bytes.startswith(b"\xff\xd8\xff"),
+                    "image/png": photo_bytes.startswith(b"\x89PNG\r\n\x1a\n"),
+                    "image/webp": len(photo_bytes) >= 12 and photo_bytes[:4] == b"RIFF" and photo_bytes[8:12] == b"WEBP",
+                }
+                if photo_mime not in signatures or not signatures[photo_mime]:
+                    return "Only valid JPG, PNG or WEBP photos are allowed.", 400
+                photo_filename = os.path.basename(upload.filename)[:180]
+
+            con.execute("""
+                INSERT INTO vehicle_condition_reports
+                (vehicle_id, report_stage, condition_label, damage_marks, remarks,
+                 photo_bytes, photo_mime, photo_filename, created_by, created_role)
+                VALUES (?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)
+            """, (vehicle_id, stage, condition, json.dumps(normalized), remarks,
+                  photo_bytes, photo_mime, photo_filename, session.get("user"), session.get("role")))
+            report = con.execute(
+                "SELECT id FROM vehicle_condition_reports WHERE vehicle_id=? ORDER BY id DESC LIMIT 1",
+                (vehicle_id,)
+            ).fetchone()
+            write_audit_log(con, "vehicle_condition_report_created", "success",
+                            target_type="vehicle", target_id=vehicle_id,
+                            details={"report_id": report["id"] if report else None, "stage": stage,
+                                     "condition": condition, "damage_mark_count": len(normalized),
+                                     "photo_attached": bool(photo_bytes), "reason": reason})
+            con.commit()
+            return redirect(f"/vehicle_condition/{vehicle_id}")
+
+        reports = con.execute("""
+            SELECT id, report_stage, condition_label, damage_marks, remarks, photo_mime,
+                   created_by, created_role, created_at
+            FROM vehicle_condition_reports WHERE vehicle_id=? ORDER BY created_at DESC
+        """, (vehicle_id,)).fetchall()
+        can_view_photos = has_permission("view_vehicle_photos")
+        page = '''
+        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Vehicle Condition Report</title><style>
+        body{font-family:Arial;background:#eef2f7;margin:0;padding:12px;color:#172b40}.wrap{max-width:900px;margin:auto;background:#fff;padding:16px;border-radius:12px}
+        input,select,textarea,button{font:inherit;padding:10px;margin:5px 0;max-width:100%;box-sizing:border-box}input,select,textarea{width:100%;border:1px solid #bbc7d2;border-radius:7px}
+        button{background:#123653;color:white;border:0;border-radius:7px}.car{width:100%;max-width:600px;background:#f6f8fa;border:1px solid #ccd5dd;touch-action:manipulation}
+        .mark{fill:#d21f3c;stroke:#fff;stroke-width:2}.report{border:1px solid #d6dee6;border-radius:8px;padding:12px;margin:12px 0}.muted{color:#586b7c;font-size:13px}
+        </style></head><body><div class="wrap"><h2>Vehicle Condition & Damage Report</h2>
+        <p><b>Ticket:</b> {{ vehicle.ticket_number }} · <b>Plate:</b> {{ vehicle.plate_number }} · <b>Room:</b> {{ vehicle.room_number }}</p>
+        <p class="muted">Tap the vehicle diagram to mark each visible damage position.</p>
+        <form method="post" enctype="multipart/form-data"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+        <label>Report stage</label><select name="report_stage" required><option value="receiving">Receiving condition</option><option value="delivery">Delivery condition</option></select>
+        <label>Condition / Damage type</label><select name="condition_label" required>{% for item in conditions %}<option>{{ item }}</option>{% endfor %}</select>
+        <svg id="carDiagram" class="car" viewBox="0 0 600 300" role="img" aria-label="Vehicle top view damage marking diagram">
+          <rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/>
+          <rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/>
+          <rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/>
+          <path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/><g id="marksLayer"></g>
+        </svg>
+        <input type="hidden" id="damageMarks" name="damage_marks" value="[]"><p><button type="button" id="clearMarks">Clear marks</button> <span id="markCount" class="muted">0 marks</span></p>
+        <label>Remarks</label><textarea name="remarks" rows="3" maxlength="2000"></textarea>
+        <label>Photo (optional, JPG/PNG/WEBP, max 5 MB)</label><input type="file" name="condition_photo" accept="image/jpeg,image/png,image/webp" capture="environment">
+        <label>Reason / note (required)</label><input name="reason" required minlength="3" maxlength="300" placeholder="e.g. Initial receiving inspection">
+        <button type="submit">SAVE CONDITION REPORT</button></form><h3>Previous reports</h3>
+        {% for r in reports %}<div class="report"><b>{{ r.report_stage|title }} — {{ r.condition_label }}</b><p>{{ r.remarks }}</p>
+        <div class="muted">{{ r.created_by }} ({{ r.created_role }}) · {{ r.created_at }} · {{ r.damage_marks|length }} marks</div>
+        {% if r.photo_mime %}{% if can_view_photos %}<p><a href="/vehicle_condition_photo/{{ r.id }}">View attached photo</a></p>{% else %}<p class="muted">Photo attached (restricted by your role).</p>{% endif %}{% endif %}</div>{% else %}<p>No condition reports yet.</p>{% endfor %}
+        <p><a href="/vehicle_search">Back to Vehicle Search</a> · <a href="/">Dashboard</a></p></div>
+        <script>const svg=document.getElementById('carDiagram'),layer=document.getElementById('marksLayer'),hidden=document.getElementById('damageMarks'),count=document.getElementById('markCount');let marks=[];
+        function draw(){layer.innerHTML='';marks.forEach(m=>{const c=document.createElementNS('http://www.w3.org/2000/svg','circle');c.setAttribute('cx',m.x);c.setAttribute('cy',m.y);c.setAttribute('r','9');c.setAttribute('class','mark');layer.appendChild(c)});hidden.value=JSON.stringify(marks);count.textContent=marks.length+' marks'}
+        svg.addEventListener('click',e=>{const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());if(q.x>=0&&q.x<=600&&q.y>=0&&q.y<=300&&marks.length<100){marks.push({x:Math.round(q.x*10)/10,y:Math.round(q.y*10)/10});draw()}});
+        document.getElementById('clearMarks').addEventListener('click',()=>{marks=[];draw()});draw();</script></body></html>'''
+        return render_template_string(page, vehicle=vehicle, reports=reports, conditions=conditions,
+                                      can_view_photos=can_view_photos, csrf_token=session.get("_csrf_token", ""))
+    finally:
+        con.close()
+
+
+@app.route("/vehicle_condition_photo/<int:report_id>", methods=["GET"])
+def vehicle_condition_photo(report_id):
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("view_vehicle_photos"):
+        audit_vehicle_operation_attempt("vehicle_condition_photo_view", "blocked", target_type="vehicle_condition_report",
+                                        target_id=report_id, details={"reason": "missing_view_vehicle_photos"})
+        return "Access denied.", 403
+    con = database()
+    try:
+        photo = con.execute("SELECT photo_bytes, photo_mime FROM vehicle_condition_reports WHERE id=?", (report_id,)).fetchone()
+        if not photo or not photo["photo_bytes"]:
+            return "Photo not found.", 404
+        from flask import Response
+        return Response(bytes(photo["photo_bytes"]), mimetype=photo["photo_mime"],
+                        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
+    finally:
+        con.close()
+
+
+@app.route("/print_ticket/<int:vehicle_id>", methods=["GET"])
+def print_vehicle_ticket(vehicle_id):
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("view_vehicle_records"):
+        return "Access denied.", 403
+    con = database()
+    try:
+        vehicle = con.execute("SELECT * FROM vehicles WHERE id=?", (vehicle_id,)).fetchone()
+        if not vehicle:
+            return "Vehicle record not found.", 404
+        reports = con.execute("""
+            SELECT report_stage, condition_label, damage_marks, remarks, created_by, created_role, created_at
+            FROM vehicle_condition_reports WHERE vehicle_id=? ORDER BY created_at
+        """, (vehicle_id,)).fetchall()
+        receive_report = next((r for r in reversed(reports) if r["report_stage"] == "receiving"), None)
+        delivery_report = next((r for r in reversed(reports) if r["report_stage"] == "delivery"), None)
+        page = '''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>IPS Valet Ticket</title>
+<style>body{font-family:Arial,sans-serif;margin:0;color:#172b40}.sheet{width:100%;max-width:760px;margin:18px auto;padding:22px;border:1px solid #9aaaba;box-sizing:border-box;min-height:440px;page-break-after:always}.head{display:flex;justify-content:space-between;border-bottom:3px solid #173e5c;padding-bottom:12px}.brand{font-size:20px;font-weight:800;color:#173e5c}.ticket{font-size:26px;font-weight:800}.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:20px}.field{border-bottom:1px solid #9aaaba;padding:8px 2px;min-height:30px}.diagram{width:100%;max-width:420px;border:1px solid #b7c5d1;background:#f6f8fa}.marks{fill:#d21f3c;stroke:white;stroke-width:2}.muted{color:#526779;font-size:12px}.sign{display:grid;grid-template-columns:1fr 1fr;gap:35px;margin-top:45px}.sign div{border-top:1px solid #445;margin-top:28px;padding-top:7px}.print{position:fixed;right:16px;top:16px;padding:11px 18px;background:#173e5c;color:white;border:0;border-radius:8px}@media print{.print{display:none}.sheet{margin:0 auto;border:0;min-height:100vh}}@media(max-width:520px){.sheet{padding:12px}.fields{grid-template-columns:1fr}.ticket{font-size:20px}}</style></head><body><button class="print" onclick="window.print()">Print Ticket (Front &amp; Back)</button>
+<section class="sheet"><div class="head"><div><div class="brand">INTEGRATED PARKING SERVICES</div><div class="muted">VEHICLE TRACKING SYSTEM · VALET TICKET</div></div><div class="ticket">{{ vehicle.ticket_number }}</div></div><div class="fields"><div class="field"><b>Plate:</b> {{ vehicle.plate_number }} {{ vehicle.plate_code or '' }}</div><div class="field"><b>Emirate:</b> {{ vehicle.emirate }}</div><div class="field"><b>Vehicle:</b> {{ vehicle.car_type }} {{ vehicle.vehicle_model or '' }} · {{ vehicle.color or '-' }}</div><div class="field"><b>Guest Contact:</b> {{ vehicle.guest_contact_country or '-' }} {{ (vehicle.guest_contact_country_code or '') + (vehicle.guest_contact_number or '') if vehicle.guest_contact_number else '-' }}</div><div class="field"><b>Key / Issue:</b> {{ vehicle.key_status or '-' }} · {{ vehicle.vehicle_issue or '-' }}</div><div class="field"><b>Guest:</b> {{ vehicle.guest_name or '-' }}</div><div class="field"><b>Room:</b> {{ vehicle.room_number or '-' }}</div><div class="field"><b>Received:</b> {{ vehicle.received_time or '-' }}</div><div class="field"><b>Received by:</b> {{ vehicle.received_staff_name or '-' }}</div><div class="field"><b>Parking:</b> {{ vehicle.parking_location or '-' }}</div></div><div class="sign"><div>Guest Signature</div><div>Valet Staff Signature</div></div><p class="muted">Keep this ticket for vehicle collection. Please present it at the valet desk.</p></section>
+<section class="sheet"><div class="head"><div><div class="brand">IPS · VEHICLE CONDITION</div><div class="muted">TICKET REVERSE — RECEIVING &amp; DELIVERY DAMAGE CHECK</div></div><div class="ticket">{{ vehicle.ticket_number }}</div></div><h3>Vehicle Damage Diagram</h3><p class="muted">Receiving marks are red. Delivery marks are blue. Compare the two inspections.</p><div class="fields"><div><b>Receiving Condition:</b> {{ receive_report.condition_label if receive_report else 'Not recorded' }}<svg class="diagram" viewBox="0 0 600 300"><rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/><rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/>{% if receive_report %}{% for mark in receive_report.damage_marks %}<circle cx="{{mark.x}}" cy="{{mark.y}}" r="9" fill="#d21f3c" stroke="white" stroke-width="2"/>{% endfor %}{% endif %}</svg><p class="muted">{{ receive_report.remarks if receive_report else 'No receiving report' }}</p></div><div><b>Delivery Condition:</b> {{ delivery_report.condition_label if delivery_report else 'Not recorded' }}<svg class="diagram" viewBox="0 0 600 300"><rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/><rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/>{% if delivery_report %}{% for mark in delivery_report.damage_marks %}<circle cx="{{mark.x}}" cy="{{mark.y}}" r="9" fill="#28669b" stroke="white" stroke-width="2"/>{% endfor %}{% endif %}</svg><p class="muted">{{ delivery_report.remarks if delivery_report else 'No delivery report' }}</p></div></div><div class="sign"><div>Receiving Inspection / Staff</div><div>Delivery Inspection / Staff</div></div></section></body></html>'''
+        return render_template_string(page, vehicle=vehicle, reports=reports,
+                                      receive_report=receive_report, delivery_report=delivery_report)
+    finally:
+        con.close()
+
+
+@app.route("/edit_vehicle/<int:vehicle_id>", methods=["GET", "POST"])
+def edit_vehicle(vehicle_id):
+    if not session.get("user"):
+        return redirect("/")
+
+    role = session.get("role")
+    is_manager = is_gm() or role in ("IPS Area Manager", "Supervisor / Team Leader")
+    is_valet = role == "Valet Staff"
+    if not (is_manager and has_permission("edit_vehicle_records")) and not (
+        is_valet and has_permission("edit_other_staff_guest_payment_details")
+    ):
+        audit_vehicle_operation_attempt("vehicle_edit", "blocked", target_id=vehicle_id,
+                                        details={"reason": "missing_edit_permission"})
+        return "Access denied. Vehicle record editing is not permitted.", 403
+
+    con = database()
+    try:
+        vehicle = con.execute(
+            "SELECT * FROM vehicles WHERE id=? AND COALESCE(archived,0)=0 FOR UPDATE",
+            (vehicle_id,)
+        ).fetchone()
+        if not vehicle:
+            return "Active vehicle record not found.", 404
+
+        if request.method == "POST":
+            reason = request.form.get("reason", "").strip()
+            if len(reason) < 3:
+                return "Please enter a correction reason (at least 3 characters).", 400
+
+            # Valet users may correct guest/payment details across all valet records,
+            # but cannot alter ticket, plate, parking or receiving/delivery history.
+            allowed = (
+                ("guest_name", "room_number", "guest_contact_country", "guest_contact_country_code",
+                 "guest_contact_number", "payment_amount", "payment_method", "payment_reference", "payment_status")
+                if is_valet and not is_manager else
+                ("guest_name", "room_number", "guest_contact_country", "guest_contact_country_code",
+                 "guest_contact_number", "plate_number", "plate_code", "emirate", "plate_category",
+                 "car_type", "vehicle_model", "color", "mulkiya_number", "mulkiya_expiry_date",
+                 "key_status", "vehicle_issue", "vehicle_issue_details", "parking_location", "remarks",
+                 "payment_amount", "payment_method", "payment_reference", "payment_status")
+            )
+            payment_fields = {"payment_amount", "payment_method", "payment_reference", "payment_status"}
+            if vehicle["payment_archived"]:
+                allowed = tuple(field for field in allowed if field not in payment_fields)
+            changes = {}
+            for field in allowed:
+                if field not in request.form:
+                    continue
+                value = request.form.get(field, "").strip()
+                if field == "guest_contact_number":
+                    value = "".join(ch for ch in value if ch.isdigit())
+                    if value and not (6 <= len(value) <= 15):
+                        return "Please enter a valid guest contact number.", 400
+                elif field == "guest_contact_country_code":
+                    value = value or None
+                    allowed_codes = ("+971", "+92", "+966", "+91", "+968", "+973", "+974", "+965", "+44", "+1")
+                    if value and value not in allowed_codes:
+                        return "Invalid guest contact country code.", 400
+                elif field == "mulkiya_expiry_date":
+                    if value:
+                        try:
+                            datetime.strptime(value, "%Y-%m-%d")
+                        except ValueError:
+                            return "Please enter a valid Mulkiya expiry date.", 400
+                    value = value or None
+                elif field == "key_status" and value not in ("", "Key with Guest", "Key Forgotten in Car", "Key in the Car"):
+                    return "Invalid key status.", 400
+                elif field == "vehicle_issue" and value not in ("", "Battery Down", "Car Not Starting", "Tyre Punctured", "Other"):
+                    return "Invalid vehicle issue.", 400
+                elif field == "payment_amount":
+                    if value:
+                        try:
+                            amount = round(float(value), 2)
+                            if amount < 0 or amount > 99999999:
+                                raise ValueError
+                            value = amount
+                        except (TypeError, ValueError):
+                            return "Payment amount must be a valid non-negative amount.", 400
+                    else:
+                        value = None
+                elif field == "payment_method":
+                    if value and value not in ("Card", "Cash", "Online", "Bank"):
+                        return "Invalid payment method.", 400
+                    value = value or None
+                elif field == "payment_status":
+                    if value not in ("unpaid", "paid", "partial", "refunded"):
+                        return "Invalid payment status.", 400
+                else:
+                    value = value or None
+                old_value = vehicle[field]
+                if str(old_value if old_value is not None else "") != str(value if value is not None else ""):
+                    changes[field] = {"old": str(old_value) if old_value is not None else None,
+                                      "new": str(value) if value is not None else None}
+
+            final_contact_country = changes.get("guest_contact_country", {}).get("new", vehicle["guest_contact_country"] or "")
+            final_contact_code = changes.get("guest_contact_country_code", {}).get("new", vehicle["guest_contact_country_code"] or "")
+            final_contact_number = changes.get("guest_contact_number", {}).get("new", vehicle["guest_contact_number"] or "")
+            guest_codes = {"United Arab Emirates": "+971", "Pakistan": "+92", "Saudi Arabia": "+966", "India": "+91", "Oman": "+968", "Bahrain": "+973", "Qatar": "+974", "Kuwait": "+965", "United Kingdom": "+44", "United States / Canada": "+1"}
+            if final_contact_number and guest_codes.get(final_contact_country) != final_contact_code:
+                return "Please select the matching guest contact country and country code.", 400
+            if not changes:
+                return "No changes were submitted.", 400
+
+            set_sql = ", ".join(f"{field}=?" for field in changes)
+            params = [
+                (float(changes[f]["new"]) if f == "payment_amount" and changes[f]["new"] is not None
+                 else datetime.strptime(changes[f]["new"], "%Y-%m-%d").date() if f == "mulkiya_expiry_date" and changes[f]["new"]
+                 else changes[f]["new"])
+                for f in changes
+            ]
+            params.append(vehicle_id)
+            cur = con.execute(
+                f"UPDATE vehicles SET {set_sql} WHERE id=? AND COALESCE(archived,0)=0",
+                tuple(params)
+            )
+            if cur.rowcount != 1:
+                con.rollback()
+                return "Record changed or archived by another user. Refresh and retry.", 409
+
+            write_audit_log(
+                con, "vehicle_record_corrected", "success", "vehicle", vehicle_id,
+                {"reason": reason, "changes": changes}
+            )
+            con.commit()
+            return redirect("/?q=" + str(vehicle["ticket_number"] or ""))
+
+        csrf = session.get("_csrf_token", "")
+        fields = [
+            ("guest_name", "Guest name"), ("room_number", "Room number"),
+            ("guest_contact_country", "Guest contact country"),
+            ("guest_contact_country_code", "Guest contact country code"),
+            ("guest_contact_number", "Guest permanent contact number"),
+            ("plate_number", "Plate number"), ("plate_code", "Plate code"),
+            ("emirate", "Emirate"), ("plate_category", "Plate category"),
+            ("car_type", "Car make / brand"), ("vehicle_model", "Vehicle model"),
+            ("color", "Vehicle colour"), ("mulkiya_number", "Mulkiya number"),
+            ("mulkiya_expiry_date", "Mulkiya expiry date"), ("key_status", "Key status"),
+            ("vehicle_issue", "Vehicle issue"), ("vehicle_issue_details", "Issue details"),
+            ("parking_location", "Parking location"), ("remarks", "Remarks"),
+            ("payment_amount", "Payment amount"), ("payment_method", "Payment method"),
+            ("payment_reference", "Transaction / bill reference"),
+            ("payment_status", "Payment status")
+        ]
+        if is_valet and not is_manager:
+            fields = fields[:5] + fields[-4:]
+        if vehicle["payment_archived"]:
+            fields = [item for item in fields if not item[0].startswith("payment_")]
+        controls = []
+        for field, label in fields:
+            value = vehicle[field] if field in vehicle else ""
+            value = "" if value is None else html.escape(str(value), quote=True)
+            if field == "guest_contact_country":
+                options = ("United Arab Emirates", "Pakistan", "Saudi Arabia", "India", "Oman", "Bahrain", "Qatar", "Kuwait", "United Kingdom", "United States / Canada")
+                control = '<select name="guest_contact_country"><option value="">Not selected</option>' + ''.join(f'<option value="{v}" {"selected" if value == v else ""}>{v}</option>' for v in options) + '</select>'
+            elif field == "guest_contact_country_code":
+                options = ("+971", "+92", "+966", "+91", "+968", "+973", "+974", "+965", "+44", "+1")
+                control = '<select name="guest_contact_country_code"><option value="">Not selected</option>' + ''.join(f'<option value="{v}" {"selected" if value == v else ""}>{v}</option>' for v in options) + '</select>'
+            elif field == "key_status":
+                options = ("Key with Guest", "Key Forgotten in Car", "Key in the Car")
+                control = '<select name="key_status"><option value="">Not recorded</option>' + ''.join(f'<option value="{v}" {"selected" if value == v else ""}>{v}</option>' for v in options) + '</select>'
+            elif field == "vehicle_issue":
+                options = ("Battery Down", "Car Not Starting", "Tyre Punctured", "Other")
+                control = '<select name="vehicle_issue"><option value="">None / Not recorded</option>' + ''.join(f'<option value="{v}" {"selected" if value == v else ""}>{v}</option>' for v in options) + '</select>'
+            elif field == "mulkiya_expiry_date":
+                control = f'<input type="date" name="{field}" value="{value}">'
+            elif field == "payment_method":
+                control = '<select name="payment_method">' + ''.join(
+                    f'<option value="{v}" {"selected" if value == v else ""}>{v}</option>'
+                    for v in ("Card", "Cash", "Online", "Bank")
+                ) + '</select>'
+            elif field == "payment_status":
+                control = '<select name="payment_status">' + ''.join(
+                    f'<option value="{v}" {"selected" if value == v else ""}>{v.title()}</option>'
+                    for v in ("unpaid", "paid", "partial", "refunded")
+                ) + '</select>'
+            else:
+                input_type = "number" if field == "payment_amount" else "text"
+                step = ' step="0.01" min="0"' if field == "payment_amount" else ""
+                control = f'<input type="{input_type}" name="{field}" value="{value}"{step}>'
+            controls.append(f'<label>{label}{control}</label>')
+        page = """<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Edit Vehicle</title>
+        <style>body{font-family:Arial;background:#eef2f7;padding:14px}.wrap{max-width:650px;margin:auto;background:white;padding:20px;border-radius:12px}label{display:block;margin:12px 0;font-weight:bold}input,select{box-sizing:border-box;width:100%;padding:11px;margin-top:5px;border:1px solid #bdcbd8;border-radius:7px}button{padding:12px 20px;background:#173e5c;color:white;border:0;border-radius:8px;font-weight:bold}.muted{color:#526779;font-size:13px}</style></head><body><div class="wrap"><h2>Correct Vehicle Record</h2><p class="muted">Ticket: {{ticket}} · Original receiving and delivery attribution remain unchanged.</p><form method="post"><input type="hidden" name="_csrf_token" value="{{csrf}}">{{controls|safe}}<label>Correction reason<input name="reason" required minlength="3"></label><button type="submit">Save with Audit History</button></form><p><a href="/">Back to Dashboard</a></p></div></body></html>"""
+        return render_template_string(page, ticket=vehicle["ticket_number"], csrf=csrf,
+                                      controls="".join(controls))
+    finally:
+        con.close()
+
+
+@app.route("/archive_vehicle/<int:vehicle_id>", methods=["POST"])
+def archive_vehicle(vehicle_id):
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("archive_vehicle_records") or session.get("role") == "Valet Staff":
+        audit_vehicle_operation_attempt("vehicle_archive", "blocked", target_id=vehicle_id,
+                                        details={"reason": "missing_archive_permission"})
+        return "Access denied. Vehicle archive permission required.", 403
+    reason = request.form.get("reason", "").strip()
+    if len(reason) < 3:
+        return "Please enter an archive reason.", 400
+    con = database()
+    try:
+        cur = con.execute("""
+            UPDATE vehicles SET archived=1, archived_at=NOW(), archived_by=?, archive_reason=?
+            WHERE id=? AND COALESCE(archived,0)=0
+        """, (session.get("user"), reason, vehicle_id))
+        if cur.rowcount != 1:
+            con.rollback()
+            return "Active vehicle record not found or already archived.", 404
+        write_audit_log(con, "vehicle_record_archived", "success", "vehicle", vehicle_id,
+                        {"reason": reason, "recoverable": True})
+        con.commit()
+        return redirect("/")
+    finally:
+        con.close()
+
+
+@app.route("/archive_payment/<int:vehicle_id>", methods=["POST"])
+def archive_payment(vehicle_id):
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("archive_payments") or session.get("role") == "Valet Staff":
+        audit_vehicle_operation_attempt("payment_archive", "blocked", target_id=vehicle_id,
+                                        details={"reason": "missing_archive_permission"})
+        return "Access denied. Payment archive permission required.", 403
+    reason = request.form.get("reason", "").strip()
+    if len(reason) < 3:
+        return "Please enter an archive reason.", 400
+    con = database()
+    try:
+        cur = con.execute("""
+            UPDATE vehicles SET payment_archived=1, payment_archived_at=NOW(),
+                payment_archived_by=?, payment_archive_reason=?
+            WHERE id=? AND COALESCE(archived,0)=0 AND COALESCE(payment_archived,0)=0
+              AND (payment_amount IS NOT NULL OR payment_method IS NOT NULL OR payment_reference IS NOT NULL)
+        """, (session.get("user"), reason, vehicle_id))
+        if cur.rowcount != 1:
+            con.rollback()
+            return "Active payment record not found or already archived.", 404
+        write_audit_log(con, "payment_record_archived", "success", "vehicle_payment", vehicle_id,
+                        {"reason": reason, "recoverable": True})
+        con.commit()
+        return redirect("/")
+    finally:
+        con.close()
+
+
+@app.route("/archived_payments", methods=["GET"])
+def archived_payments():
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("archive_payments") or session.get("role") == "Valet Staff":
+        return "Access denied.", 403
+    con = database()
+    try:
+        rows = con.execute("""
+            SELECT id, ticket_number, plate_number, guest_name, room_number,
+                   payment_amount, payment_method, payment_reference, payment_status,
+                   payment_archived_at, payment_archived_by, payment_archive_reason
+            FROM vehicles WHERE COALESCE(payment_archived,0)=1
+            ORDER BY payment_archived_at DESC, id DESC LIMIT 500
+        """).fetchall()
+    finally:
+        con.close()
+    page = """<!doctype html><html><head><meta name=viewport content='width=device-width, initial-scale=1'><title>Archived Payments</title>
+    <style>body{font-family:Arial;background:#eef2f7;padding:12px}.wrap{max-width:1000px;margin:auto;background:white;padding:18px;border-radius:12px}article{border-bottom:1px solid #ddd;padding:12px 0}input,button{padding:10px;margin:5px;border-radius:7px;border:1px solid #ccd}button{background:#173e5c;color:white}</style></head><body><div class=wrap><h2>Recoverable Archived Payment Records</h2>
+    {% for v in rows %}<article><b>Ticket:</b> {{v.ticket_number}} · <b>Plate:</b> {{v.plate_number}}<br><b>Guest / Room:</b> {{v.guest_name or '-'}} / {{v.room_number or '-'}}<br><b>Amount:</b> {{v.payment_amount}} · <b>Method:</b> {{v.payment_method or '-'}} · <b>Status:</b> {{v.payment_status}}<br><b>Reference:</b> {{v.payment_reference or '-'}}<br><b>Archived:</b> {{v.payment_archived_at}} by {{v.payment_archived_by}}<br><b>Reason:</b> {{v.payment_archive_reason}}
+    <form method=post action='/restore_payment/{{v.id}}'><input name=reason placeholder='Restore reason' required minlength=3><button>Restore Payment</button></form></article>{% else %}<p>No archived payment records.</p>{% endfor %}<a href='/'>Back to Dashboard</a></div></body></html>"""
+    return render_template_string(page, rows=rows)
+
+
+@app.route("/restore_payment/<int:vehicle_id>", methods=["POST"])
+def restore_payment(vehicle_id):
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("archive_payments") or session.get("role") == "Valet Staff":
+        return "Access denied. Payment restore permission required.", 403
+    reason = request.form.get("reason", "").strip()
+    if len(reason) < 3:
+        return "Please enter a restore reason.", 400
+    con = database()
+    try:
+        cur = con.execute("""
+            UPDATE vehicles SET payment_archived=0, payment_archived_at=NULL,
+                payment_archived_by=NULL, payment_archive_reason=NULL
+            WHERE id=? AND COALESCE(payment_archived,0)=1
+        """, (vehicle_id,))
+        if cur.rowcount != 1:
+            con.rollback()
+            return "Archived payment record not found.", 404
+        write_audit_log(con, "payment_record_restored", "success", "vehicle_payment", vehicle_id,
+                        {"reason": reason})
+        con.commit()
+        return redirect("/")
+    finally:
+        con.close()
+
+
+@app.route("/archived_vehicles", methods=["GET"])
+def archived_vehicles():
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("archive_vehicle_records") or session.get("role") == "Valet Staff":
+        return "Access denied.", 403
+    con = database()
+    try:
+        rows = con.execute("""
+            SELECT id, ticket_number, plate_number, plate_code, guest_name,
+                   room_number, archived_at, archived_by, archive_reason
+            FROM vehicles WHERE COALESCE(archived,0)=1
+            ORDER BY archived_at DESC, id DESC LIMIT 500
+        """).fetchall()
+    finally:
+        con.close()
+    page = """<!doctype html><html><head><meta name=viewport content='width=device-width, initial-scale=1'><title>Archived Vehicles</title>
+    <style>body{font-family:Arial;background:#eef2f7;padding:12px}.wrap{max-width:1000px;margin:auto;background:white;padding:18px;border-radius:12px}article{border-bottom:1px solid #ddd;padding:12px 0}input,button{padding:10px;margin:5px;border-radius:7px;border:1px solid #ccd}button{background:#173e5c;color:white}</style></head><body><div class=wrap><h2>Recoverable Archived Vehicle Records</h2>
+    {% for v in rows %}<article><b>Ticket:</b> {{v.ticket_number}} · <b>Plate:</b> {{v.plate_number}} {{v.plate_code}}<br><b>Guest / Room:</b> {{v.guest_name or '-'}} / {{v.room_number or '-'}}<br><b>Archived:</b> {{v.archived_at}} by {{v.archived_by}}<br><b>Reason:</b> {{v.archive_reason}}
+    <form method=post action='/restore_vehicle/{{v.id}}'><input name=reason placeholder='Restore reason' required minlength=3><button>Restore Record</button></form></article>{% else %}<p>No archived vehicle records.</p>{% endfor %}<a href='/'>Back to Dashboard</a></div></body></html>"""
+    return render_template_string(page, rows=rows)
+
+
+@app.route("/restore_vehicle/<int:vehicle_id>", methods=["POST"])
+def restore_vehicle(vehicle_id):
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("archive_vehicle_records") or session.get("role") == "Valet Staff":
+        return "Access denied. Vehicle restore permission required.", 403
+    reason = request.form.get("reason", "").strip()
+    if len(reason) < 3:
+        return "Please enter a restore reason.", 400
+    con = database()
+    try:
+        cur = con.execute("""
+            UPDATE vehicles SET archived=0, archived_at=NULL, archived_by=NULL, archive_reason=NULL
+            WHERE id=? AND COALESCE(archived,0)=1
+        """, (vehicle_id,))
+        if cur.rowcount != 1:
+            con.rollback()
+            return "Archived vehicle record not found.", 404
+        write_audit_log(con, "vehicle_record_restored", "success", "vehicle", vehicle_id,
+                        {"reason": reason})
+        con.commit()
+        return redirect("/")
+    finally:
+        con.close()
+
 
 @app.route("/guest_checkout", methods=["GET", "POST"])
 def guest_checkout():
     if not session.get("user"):
+        audit_vehicle_operation_attempt("guest_checkout", "blocked", target_type="guest_checkout", details={"reason": "not_logged_in"})
         return redirect("/")
+    if not has_permission("guest_checkout"):
+        audit_vehicle_operation_attempt("guest_checkout", "blocked", target_type="guest_checkout", details={"reason": "missing_guest_checkout_permission"})
+        return "Access denied. Guest check-out permission required.", 403
 
     con = database()
 
@@ -3454,6 +7075,7 @@ def guest_checkout():
         remarks = request.form.get("remarks", "").strip()
 
         if not guest_name and not room:
+            audit_vehicle_operation_attempt("guest_checkout", "failed", target_type="guest_checkout", details={"reason": "guest_name_and_room_missing"})
             con.close()
             return "Guest Name or Room Number required. <a href='/guest_checkout'>Back</a>", 400
 
@@ -3466,13 +7088,15 @@ def guest_checkout():
         hour, minute = time_value.split(":", 1) if ":" in time_value else ("", "")
 
         if not date or not hour or not minute:
+            audit_vehicle_operation_attempt("guest_checkout", "failed", target_type="guest_checkout", details={"reason": "checkout_date_or_time_missing"})
             con.close()
             return "Check-Out date and time required. <a href='/guest_checkout'>Back</a>", 400
 
         staff_name = session.get("user", "Unknown")
-        if session.get("role") == "staff":
+        if is_linked_staff_role():
             staff_id = get_current_staff_id(con)
             if staff_id is None:
+                audit_vehicle_operation_attempt("guest_checkout", "blocked", target_type="guest_checkout", details={"reason": "staff_not_linked"})
                 con.close()
                 return "Staff account is not linked to an active staff record.", 403
             staff = con.execute(
@@ -3509,7 +7133,12 @@ def guest_checkout():
             sql += " AND guest_name=?"
             params.append(guest_name)
 
-        con.execute(sql, tuple(params))
+        linked = con.execute(sql, tuple(params))
+        write_audit_log(con, "guest_checkout", "success", target_type="guest_checkout", target_id=checkout_id, details={"linked_vehicle_count": linked.rowcount})
+        create_notification(con, "guest_checkout", "Guest checked out",
+                            f"Guest {guest_name or ''} checked out. Linked vehicles: {linked.rowcount}.",
+                            list(ROLE_PERMISSION_DEFAULTS.keys()) + list(ADMIN_ROLES),
+                            "guest_checkout", checkout_id, "/guest_checkout_history")
         con.commit()
         con.close()
         return redirect("/guest_checkout?done=1")
@@ -3955,7 +7584,7 @@ def reports():
         con.close()
         return "Access denied. You do not have report permission.", 403
 
-    vehicle_scope = ""
+    vehicle_scope = " AND COALESCE(archived,0)=0"
     scope_params = []
 
     if session.get("role") == "staff":
@@ -3963,11 +7592,11 @@ def reports():
         if staff_id is None:
             con.close()
             return "Staff account is not linked to an active staff record.", 403
-        vehicle_scope = " AND received_staff_id=?"
+        vehicle_scope += " AND received_staff_id=?"
         scope_params = [staff_id]
 
     elif not has_permission("view_all_vehicles"):
-        vehicle_scope = " AND 1=0"
+        vehicle_scope += " AND 1=0"
 
     daily = con.execute("""
         SELECT
@@ -4268,7 +7897,7 @@ def export_excel():
         return "Access denied. You do not have export permission.", 403
 
     con = database()
-    scope_sql = ""
+    scope_sql = " WHERE COALESCE(archived,0)=0"
     scope_params = []
 
     if session.get("role") == "staff":
@@ -4276,15 +7905,15 @@ def export_excel():
         if staff_id is None:
             con.close()
             return "Staff account is not linked to an active staff record.", 403
-        scope_sql = " WHERE received_staff_id=?"
+        scope_sql = " WHERE COALESCE(archived,0)=0 AND received_staff_id=?"
         scope_params = [staff_id]
     elif not has_permission("view_all_vehicles"):
-        scope_sql = " WHERE 1=0"
+        scope_sql = " WHERE COALESCE(archived,0)=0 AND 1=0"
 
     data = con.execute("""
         SELECT ticket_number, plate_number, plate_code, emirate,
                car_type, color, received_time, received_staff_name,
-               delivery_time, delivery_staff_name, guest_status
+               delivery_time, delivery_staff_name, delivery_operator_staff_name, guest_status
         FROM vehicles
     """ + scope_sql + " ORDER BY CASE WHEN delivery_time IS NULL OR delivery_time = '' THEN 0 ELSE 1 END, id DESC", tuple(scope_params)).fetchall()
     con.close()
@@ -4294,7 +7923,7 @@ def export_excel():
     writer.writerow([
         "Ticket", "Plate Number", "Plate Code", "Emirate",
         "Car Type", "Color", "Received Time", "Received By",
-        "Delivery Time", "Delivered By", "Status"
+        "Delivery Time", "Vehicle Collected By", "Actual Delivered By", "Status"
     ])
 
     for v in data:
@@ -4303,6 +7932,7 @@ def export_excel():
             v["emirate"], v["car_type"], v["color"],
             v["received_time"], v["received_staff_name"],
             v["delivery_time"], v["delivery_staff_name"],
+            v["delivery_operator_staff_name"],
             "Delivered" if v["delivery_time"] else "Pending"
         ])
 
@@ -4330,7 +7960,7 @@ def export_pdf():
         return "Access denied. You do not have export permission.", 403
 
     con = database()
-    scope_sql = ""
+    scope_sql = " WHERE COALESCE(archived,0)=0"
     scope_params = []
 
     if session.get("role") == "staff":
@@ -4338,15 +7968,15 @@ def export_pdf():
         if staff_id is None:
             con.close()
             return "Staff account is not linked to an active staff record.", 403
-        scope_sql = " WHERE received_staff_id=?"
+        scope_sql = " WHERE COALESCE(archived,0)=0 AND received_staff_id=?"
         scope_params = [staff_id]
     elif not has_permission("view_all_vehicles"):
-        scope_sql = " WHERE 1=0"
+        scope_sql = " WHERE COALESCE(archived,0)=0 AND 1=0"
 
     records = con.execute("""
         SELECT ticket_number, plate_number, plate_code, emirate,
                car_type, received_time, received_staff_name,
-               delivery_time, delivery_staff_name
+               delivery_time, delivery_staff_name, delivery_operator_staff_name
         FROM vehicles
     """ + scope_sql + " ORDER BY id DESC", tuple(scope_params)).fetchall()
     con.close()
@@ -4379,7 +8009,7 @@ def export_pdf():
     headers = [
         "Ticket", "Plate No.", "Code", "Emirate",
         "Car Type", "Received Time", "Received By",
-        "Delivery Time", "Delivered By", "Status"
+        "Delivery Time", "Vehicle Collected By", "Actual Delivered By", "Status"
     ]
 
     table_data = [[Paragraph(x, cell_style) for x in headers]]
@@ -4390,6 +8020,7 @@ def export_pdf():
             v["emirate"], v["car_type"], v["received_time"],
             v["received_staff_name"], v["delivery_time"] or "Pending",
             v["delivery_staff_name"] or "-",
+            v["delivery_operator_staff_name"] or "-",
             "Delivered" if v["delivery_time"] else "Pending"
         ]
         table_data.append([
@@ -4398,7 +8029,7 @@ def export_pdf():
 
     report_table = Table(
         table_data,
-        colWidths=[65, 48, 38, 62, 65, 88, 75, 88, 75, 55],
+        colWidths=[58, 45, 35, 55, 58, 78, 66, 75, 65, 75, 48],
         repeatRows=1
     )
     report_table.setStyle(TableStyle([
@@ -4430,6 +8061,8 @@ def export_pdf():
 def scan():
     if not session.get("user"):
         return redirect("/")
+    if not (has_permission("use_barcode_scanner") and has_permission("use_qr_scanner")):
+        return "Access denied. Barcode / QR scanner permission required.", 403
 
     page = """
     <!DOCTYPE html>
@@ -4810,6 +8443,8 @@ async function startScanner(){
 def scan_lookup():
     if not session.get("user"):
         return redirect("/")
+    if not (has_permission("use_barcode_scanner") and has_permission("use_qr_scanner")):
+        return "Access denied. Barcode / QR scanner permission required.", 403
 
     from urllib.parse import quote
 
@@ -4821,7 +8456,7 @@ def scan_lookup():
     scope_sql = ""
     scope_params = []
 
-    if session.get("role") != "staff" and not has_permission("view_all_vehicles"):
+    if not has_permission("view_all_vehicles"):
         con.close()
         return "Access denied. You cannot view this vehicle.", 403
 
@@ -5045,6 +8680,854 @@ window.addEventListener("load",()=>setTimeout(playErrorSound,180));
     """
 
 
+
+@app.route("/plate_scanner", methods=["GET"])
+def plate_scanner():
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("use_photo_plate_scanner"):
+        return "Access denied. Photo plate scanner permission required.", 403
+
+    term = request.args.get("q", "").strip()
+    search_key = "".join(ch for ch in term.upper() if ch.isalnum())
+    results = []
+
+    if search_key:
+        con = database()
+        try:
+            scope_sql = ""
+            if not has_permission("view_all_vehicles"):
+                scope_sql = " AND 1=0"
+
+            normalized_plate = """
+                UPPER(REPLACE(REPLACE(REPLACE(COALESCE(plate_number,''),' ',''),'-',''),'.',''))
+            """
+            normalized_code = """
+                UPPER(REPLACE(REPLACE(REPLACE(COALESCE(plate_code,''),' ',''),'-',''),'.',''))
+            """
+            normalized_both = """
+                UPPER(REPLACE(REPLACE(REPLACE(
+                    COALESCE(plate_number,'') || COALESCE(plate_code,''),
+                    ' ',''),'-',''),'.',''))
+            """
+
+            pattern = "%" + search_key + "%"
+            results = con.execute(
+                "SELECT * FROM vehicles WHERE (" +
+                normalized_plate + " LIKE ? OR " +
+                normalized_code + " LIKE ? OR " +
+                normalized_both + " LIKE ?)" +
+                scope_sql + " ORDER BY id DESC",
+                (pattern, pattern, pattern)
+            ).fetchall()
+        finally:
+            con.close()
+
+    page = """
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>IPS Smart Number Plate Scanner</title>
+    <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#edf2f7;color:#203448;font-family:Arial,sans-serif}
+    .header{background:linear-gradient(125deg,#102b46,#28669b);color:white;text-align:center;padding:23px 14px;border-bottom:4px solid #328342}
+    .header img{max-width:145px;max-height:65px;object-fit:contain;background:white;padding:6px;border-radius:9px}
+    .header h2{font-size:21px;margin:12px 0 5px}
+    .header p{font-size:13px;color:#d7e5f1;margin:0}
+    .container{max-width:760px;margin:18px auto;padding:0 12px}
+    .panel{background:white;padding:17px;border-radius:14px;margin-bottom:15px;box-shadow:0 5px 18px #102b4612}
+.container > .panel:nth-child(1){
+  background:linear-gradient(110deg,#eff6ff,#ffffff 65%,#f0f9ff);
+  border:1px solid #bfdbfe;
+  border-left:6px solid #60a5fa;
+  box-shadow:0 5px 18px #3b82f620;
+}
+.container > .panel:nth-child(2){
+  background:linear-gradient(110deg,#ecfdf5,#ffffff 65%,#f0fdf4);
+  border:1px solid #bbf7d0;
+  border-left:6px solid #4ade80;
+  box-shadow:0 5px 18px #22c55e20;
+}
+.container > .panel:nth-child(3){
+  background:linear-gradient(110deg,#ecfeff,#ffffff 65%,#eff6ff);
+  border:1px solid #a5f3fc;
+  border-left:6px solid #2dd4bf;
+  box-shadow:0 5px 18px #14b8a620;
+}
+.container > .panel{
+  position:relative;
+  overflow:hidden;
+}
+.container > .panel::after{
+  content:"";
+  position:absolute;
+  top:0;
+  left:-70%;
+  width:45%;
+  height:4px;
+  background:linear-gradient(90deg,transparent,#ffffff,transparent);
+  animation:scannerHighlight 3.5s ease-in-out infinite;
+  pointer-events:none;
+}
+@keyframes scannerHighlight{
+  0%{left:-70%;opacity:.2}
+  50%{opacity:.9}
+  100%{left:120%;opacity:.2}
+}
+.header h2::after{
+  content:"";
+  display:block;
+  width:85px;
+  height:4px;
+  margin:10px auto 0;
+  border-radius:5px;
+  background:linear-gradient(90deg,#60a5fa,#4ade80);
+}
+
+    h3{font-size:17px;color:#173e5c;margin:0 0 10px}
+    .sub{font-size:13px;color:#718096;line-height:1.5}
+    button{width:100%;padding:13px;border:0;border-radius:9px;background:linear-gradient(120deg,#173e5c,#28669b);color:white;font-weight:bold;font-size:14px;margin:7px 0;cursor:pointer}
+    button:disabled{opacity:.5}
+    input{width:100%;padding:13px;border:1px solid #cbd5e1;border-radius:9px;font-size:16px;margin:8px 0;background:#fbfdff}
+    select{width:100%;padding:13px;border:1px solid #cbd5e1;border-radius:9px;font-size:16px;margin:8px 0;background:#fbfdff}
+    .camera-view{position:relative;width:100%;margin-top:10px;background:#07111c;border-radius:12px;overflow:hidden;}
+    video{display:block;width:100%;max-height:430px;min-height:210px;object-fit:contain;background:#07111c;border-radius:10px;}
+    .plate-guide{position:absolute;left:8%;right:8%;top:34%;height:32%;border:2px solid #54d28b;border-radius:10px;box-shadow:0 0 0 999px rgba(0,0,0,.18);pointer-events:none;}
+    .plate-guide:after{content:"CENTRE NUMBER PLATE HERE";position:absolute;left:0;right:0;bottom:-28px;text-align:center;color:#fff;font-size:11px;font-weight:700;letter-spacing:.7px;text-shadow:0 1px 3px #000;}
+    .camera-controls{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:center;margin-top:8px;}
+    .camera-controls label{font-size:13px;font-weight:700;color:#173e5c;}
+    .camera-controls input{margin:5px 0;}
+    #cameraBox{display:none}
+    #scanStatus{font-size:13px;line-height:1.6;color:#24527d;background:#edf4f9;padding:10px;border-radius:8px;overflow-wrap:anywhere}
+    .item{border:1px solid #dce6ee;border-radius:11px;padding:14px;margin-top:12px;background:#fbfdff;overflow-wrap:anywhere}
+    .ticket{font-weight:bold;color:#173e5c;font-size:17px}
+    .details{font-size:13px;line-height:1.9;color:#34465b;margin-top:9px}
+    .status{display:inline-block;margin-top:9px;padding:6px 10px;border-radius:7px;background:#fff1d6;color:#8a5a00;font-size:12px;font-weight:bold}
+    .delivered{background:#dcfce7;color:#166534}
+    .back{display:block;text-align:center;padding:12px;margin:8px 0;color:#24527d;text-decoration:none;border:1px solid #d8e5ee;border-radius:9px;background:white;font-weight:bold}
+    .empty{padding:18px;text-align:center;background:#f7fafc;border-radius:9px;color:#718096}
+    @media(min-width:560px){.container{padding:0 18px}.panel{padding:21px}}
+    </style>
+    </head>
+    <body>
+    <div class="header">
+      <img src="/static/ips_logo.png" alt="IPS Logo">
+      <h2>SMART NUMBER PLATE SCANNER</h2>
+      <p>Camera OCR • Gallery Upload • Manual Search</p>
+    </div>
+
+    <div class="container">
+      <div class="panel">
+        <h3>1. Live Camera Scan</h3>
+        <p class="sub">Gaari ki number plate camera ke saamne rakhein, phir capture karein.</p>
+        <button type="button" onclick="startPlateCamera()">OPEN LIVE CAMERA</button>
+        <div id="cameraBox">
+          <div class="camera-view">
+            <video id="plateVideo" autoplay playsinline muted></video>
+            <div class="plate-guide"></div>
+          </div>
+          <div class="camera-controls">
+            <label for="plateZoom">Camera Zoom: <span id="plateZoomValue">1.0x</span>
+              <input id="plateZoom" type="range" min="1" max="4" step="0.25" value="1" oninput="setPlateZoom(this.value)" style="width:100%">
+            </label>
+            <button type="button" id="plateTorchButton" onclick="togglePlateTorch()">TURN ON FLASH</button>
+          </div>
+          <p class="sub">Green frame ke andar plate ko seedha aur clear rakhein. Zoom aur flash phone support ke mutabiq kaam karenge.</p>
+          <button type="button" onclick="capturePlate()">AUTO ZOOM & READ PLATE</button>
+          <button type="button" onclick="stopPlateCamera()">STOP CAMERA</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>2. Upload Number Plate Photo</h3>
+        <p class="sub">Phone gallery se number plate ki tasveer select karein.</p>
+        <input type="file" id="platePhoto" accept="image/*" onchange="readUploadedPlate(event)">
+        <button type="button" onclick="readUploadedPlate()">READ PLATE FROM PHOTO</button>
+      </div>
+
+      <div class="panel">
+        <h3>3. Verify Plate & Search</h3>
+        <p class="sub">OCR se nikla hua number aur code check karein. UAE ke 7 emirates aur GCC countries available hain. Agar plate par region ka naam/code nazar na aaye to country/emirate manually select karein—system andaza laga kar ghalat region save nahi karega.</p>
+        <form id="plateSearchForm" method="GET" action="/plate_scanner" onsubmit="preparePlateSearch()">
+          <label for="plateRegion"><b>Country / Emirate</b></label>
+          <select id="plateRegion">
+            <option value="">Select / Not identified</option>
+            <option>United Arab Emirates</option>
+            <option>Dubai</option>
+            <option>Abu Dhabi</option>
+            <option>Sharjah</option>
+            <option>Ajman</option>
+            <option>Umm Al Quwain</option>
+            <option>Ras Al Khaimah</option>
+            <option>Fujairah</option>
+            <option>Saudi Arabia</option>
+            <option>Qatar</option>
+            <option>Oman</option>
+            <option>Bahrain</option>
+            <option>Kuwait</option>
+          </select>
+          <label for="plateCode"><b>Plate Code</b></label>
+          <input id="plateCode" placeholder="Example: A, B, 1" autocomplete="off">
+          <label for="plateNumber"><b>Plate Number</b></label>
+          <input id="plateNumber" placeholder="Example: 12345" autocomplete="off" required>
+          <input type="hidden" id="plateText" name="q" value="{{term}}">
+          <button type="submit">SEARCH COMPLETE VEHICLE HISTORY</button>
+        </form>
+        <p id="scanStatus">Camera ya gallery se plate read karein, ya number manually enter karein.</p>
+        <canvas id="plateCanvas" style="display:none"></canvas>
+      </div>
+
+      {% if term %}
+      <div class="panel">
+        <h3>Vehicle History Results</h3>
+        <p class="sub">Search: {{term}} | Matching records: {{results|length}}</p>
+        {% if results %}
+          {% for v in results %}
+          <div class="item">
+            <div class="ticket">Ticket: {{'WITHOUT TICKET' if v['received_ticket_type'] == 'without_ticket' else v['ticket_number']}}</div>
+            <div class="details">
+              <b>Plate:</b> {{v['plate_number'] or '-'}} {{v['plate_code'] or ''}}<br>
+              <b>Emirate / Country:</b> {{v['emirate'] or '-'}}<br>
+              <b>Plate Category:</b> {{v['plate_category'] or '-'}}<br>
+              <b>Car Brand / Type:</b> {{v['car_type'] or '-'}}<br>
+              <b>Colour:</b> {{v['color'] or '-'}}<br>
+              <b>Guest Name:</b> {{v['guest_name'] or '-'}}<br>
+              <b>Room:</b> {{v['room_number'] or '-'}}<br>
+              <b>Guest Type / Purpose:</b> {{v['guest_type'] or '-'}}<br>
+              <b>Parking Location:</b> {{v['parking_location'] or '-'}}<br>
+              <b>Received Date & Time:</b> {{v['received_time'] or '-'}}<br>
+              <b>Received By:</b> {{v['received_staff_name'] or v['received_staff'] or '-'}}<br>
+              <b>Receiving Remarks:</b> {{v['remarks'] or '-'}}<br>
+              <b>Delivered Date & Time:</b> {{v['delivery_time'] or '-'}}<br>
+              <b>Delivered By:</b> {{v['delivery_staff_name'] or v['delivery_staff'] or '-'}}<br>
+              {% if v['delivery_reason'] and v['delivery_reason'] != 'normal_ticket' %}
+              <b>Delivery Type:</b> {{'Missing / Forgot Ticket' if v['delivery_reason'] == 'missing_ticket' else 'Without Ticket'}}<br>
+              <b>Delivery Remarks:</b> {{v['delivery_remarks'] or '-'}}<br>
+              {% endif %}
+            </div>
+            <span class="status {{'delivered' if v['delivery_time'] else ''}}">
+              {{'DELIVERED' if v['delivery_time'] else 'PARKED / PENDING'}}
+            </span>
+            <a class="back" href="/?prefill_vehicle_id={{v['id']}}">USE DETAILS IN RECEIVING FORM</a>
+          </div>
+          {% endfor %}
+        {% else %}
+          <div class="empty">No matching vehicle found. Plate number check karein ya manually correct karke dobara search karein.</div>
+        {% endif %}
+      </div>
+      {% endif %}
+
+      <a class="back" href="/scan">← Central Barcode Scanner</a>
+      <a class="back" href="/">← Dashboard</a>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <script>
+    let plateStream = null;
+    let plateManualZoom = 1;
+    let plateTorchOn = false;
+
+    function setPlateStatus(message){
+      document.getElementById("scanStatus").innerText = message;
+    }
+
+    function playCameraStartSound(){
+      try{
+        const AudioClass = window.AudioContext || window.webkitAudioContext;
+        if(!AudioClass) return;
+
+        const audio = new AudioClass();
+        audio.resume().then(function(){
+          const oscillator = audio.createOscillator();
+          const gain = audio.createGain();
+
+          oscillator.type = "sine";
+          oscillator.frequency.setValueAtTime(700, audio.currentTime);
+          oscillator.frequency.setValueAtTime(1000, audio.currentTime + 0.12);
+
+          gain.gain.setValueAtTime(0.001, audio.currentTime);
+          gain.gain.linearRampToValueAtTime(0.18, audio.currentTime + 0.025);
+          gain.gain.setValueAtTime(0.18, audio.currentTime + 0.16);
+          gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.24);
+
+          oscillator.connect(gain);
+          gain.connect(audio.destination);
+          oscillator.start();
+          oscillator.stop(audio.currentTime + 0.25);
+          oscillator.onended = function(){ audio.close(); };
+        }).catch(function(){ audio.close(); });
+      }catch(e){}
+    }
+
+    async function startPlateCamera(){
+      try{
+        if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+          setPlateStatus("Camera access available nahi. HTTPS browser use karein ya gallery upload karein.");
+          return;
+        }
+        stopPlateCamera();
+        plateManualZoom = 1;
+        plateTorchOn = false;
+        const video = document.getElementById("plateVideo");
+        plateStream = await navigator.mediaDevices.getUserMedia({
+          video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}},
+          audio:false
+        });
+        video.srcObject = plateStream;
+        await video.play();
+        document.getElementById("cameraBox").style.display = "block";
+        document.getElementById("plateZoom").value = "1";
+        document.getElementById("plateZoomValue").textContent = "1.0x";
+        const track = plateStream.getVideoTracks()[0];
+        const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+        const zoomControl = document.getElementById("plateZoom");
+        if(caps.zoom){
+          zoomControl.min = String(Math.max(1, caps.zoom.min || 1));
+          zoomControl.max = String(Math.min(4, caps.zoom.max || 4));
+          zoomControl.disabled = Number(zoomControl.max) <= Number(zoomControl.min);
+        }else{
+          zoomControl.min = "1"; zoomControl.max = "4"; zoomControl.disabled = false;
+        }
+        document.getElementById("plateTorchButton").disabled = !(caps.torch);
+        if(track && track.applyConstraints && caps.focusMode && caps.focusMode.includes("continuous")){
+          try{ await track.applyConstraints({advanced:[{focusMode:"continuous"}]}); }catch(e){}
+        }
+        playCameraStartSound();
+        setPlateStatus("Back camera active. Green frame mein plate ko centre karein. Zoom control adjust kar sakte hain.");
+      }catch(e){
+        setPlateStatus("Camera error: " + e.message + ". Camera permission allow karein.");
+      }
+    }
+
+    async function setPlateZoom(value){
+      plateManualZoom = Math.max(1, Math.min(4, Number(value) || 1));
+      document.getElementById("plateZoomValue").textContent = plateManualZoom.toFixed(2).replace(/0$/,'') + "x";
+      const track = plateStream && plateStream.getVideoTracks()[0];
+      const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+      if(track && caps.zoom){
+        const zoom = Math.max(caps.zoom.min || 1, Math.min(caps.zoom.max || 4, plateManualZoom));
+        try{ await track.applyConstraints({advanced:[{zoom}]}); }catch(e){
+          document.getElementById("plateVideo").style.transform = "scale(" + plateManualZoom + ")";
+        }
+      }else{
+        document.getElementById("plateVideo").style.transform = "scale(" + plateManualZoom + ")";
+      }
+    }
+
+    async function togglePlateTorch(){
+      const track = plateStream && plateStream.getVideoTracks()[0];
+      const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+      if(!track || !caps.torch){ setPlateStatus("Is phone camera mein flash/torch control available nahi."); return; }
+      try{
+        plateTorchOn = !plateTorchOn;
+        await track.applyConstraints({advanced:[{torch:plateTorchOn}]});
+        document.getElementById("plateTorchButton").textContent = plateTorchOn ? "TURN OFF FLASH" : "TURN ON FLASH";
+      }catch(e){ setPlateStatus("Flash control phone/browser ne support nahi kiya: " + e.message); }
+    }
+
+    function stopPlateCamera(){
+      if(plateStream){
+        plateStream.getTracks().forEach(track => track.stop());
+        plateStream = null;
+      }
+      const video = document.getElementById("plateVideo");
+      if(video){ video.srcObject = null; video.style.transform = "none"; }
+      plateTorchOn = false;
+      const torchButton = document.getElementById("plateTorchButton");
+      if(torchButton){ torchButton.textContent = "TURN ON FLASH"; torchButton.disabled = false; }
+      const box = document.getElementById("cameraBox");
+      if(box) box.style.display = "none";
+    }
+
+    function playCameraShutterSound(){
+      try{
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if(!AudioContextClass) return;
+
+        const audio = new AudioContextClass();
+        audio.resume().then(function(){
+          const duration = 0.07;
+          const length = Math.floor(audio.sampleRate * duration);
+          const buffer = audio.createBuffer(1, length, audio.sampleRate);
+          const data = buffer.getChannelData(0);
+
+          for(let i = 0; i < length; i++){
+            data[i] = (Math.random() * 2 - 1) * (1 - i / length);
+          }
+
+          const source = audio.createBufferSource();
+          const gain = audio.createGain();
+          source.buffer = buffer;
+          gain.gain.setValueAtTime(0.25, audio.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + duration);
+          source.connect(gain);
+          gain.connect(audio.destination);
+          source.onended = function(){ audio.close(); };
+          source.start();
+        }).catch(function(){ audio.close(); });
+      }catch(e){}
+    }
+
+    async function capturePlate(){
+      const video = document.getElementById("plateVideo");
+      const button = document.querySelector('#cameraBox button[onclick="capturePlate()"]');
+
+      if(!video.videoWidth){
+        setPlateStatus("Camera image is not ready. Please try again.");
+        return;
+      }
+
+      playCameraShutterSound();
+
+      if(button){
+        button.disabled = true;
+        button.textContent = "SCANNING MULTIPLE ZOOM LEVELS...";
+      }
+
+      try{
+        await runPlateOCR(video, true);
+      }finally{
+        stopPlateCamera();
+        if(button){
+          button.disabled = false;
+          button.textContent = "AUTO ZOOM & READ PLATE";
+        }
+      }
+    }
+
+    function readUploadedPlate(event){
+      const photoInput = document.getElementById("platePhoto");
+      const file = (event && event.target && event.target.files && event.target.files[0])
+        || (photoInput.files && photoInput.files[0]);
+
+      if(!file){
+        setPlateStatus("Select a number plate photo from your gallery first.");
+        return;
+      }
+
+      if(!file.type.startsWith("image/")){
+        setPlateStatus("Please select an image file.");
+        return;
+      }
+
+      setPlateStatus("Loading gallery photo...");
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+
+      img.onload = async function(){
+        try{
+          await runPlateOCR(img);
+        }catch(e){
+          setPlateStatus("Gallery error: " + (e.message || e));
+        }finally{
+          URL.revokeObjectURL(url);
+        }
+      };
+
+      img.onerror = function(){
+        URL.revokeObjectURL(url);
+        setPlateStatus("Could not open the photo. Please try another JPG or PNG image.");
+      };
+
+      img.src = url;
+    }
+
+    function preparePlateSearch(){
+      const number = document.getElementById("plateNumber").value.trim();
+      const code = document.getElementById("plateCode").value.trim();
+      document.getElementById("plateText").value = [number, code].filter(Boolean).join(" ");
+    }
+
+    function normalizePlateDigits(value){
+      const arabic = "٠١٢٣٤٥٦٧٨٩";
+      const persian = "۰۱۲۳۴۵۶۷۸۹";
+      return String(value || "")
+        .replace(/[٠-٩]/g, c => arabic.indexOf(c))
+        .replace(/[۰-۹]/g, c => persian.indexOf(c));
+    }
+
+    function normalizePlateArabic(value){
+      return String(value || "")
+        .normalize("NFKC")
+        .replace(/[أإآٱ]/g,"ا")
+        .replace(/ى/g,"ي")
+        .replace(/ة/g,"ه")
+        .replace(/[\u064B-\u065F\u0670ـ]/g,"")
+        .toLowerCase();
+    }
+
+    function detectPlateRegion(raw){
+      const t = normalizePlateArabic(raw);
+      const codeRegions = {
+        UAE:"United Arab Emirates",
+        DXB:"Dubai", AD:"Abu Dhabi", AUH:"Abu Dhabi",
+        SHJ:"Sharjah", AJM:"Ajman", UAQ:"Umm Al Quwain",
+        RAK:"Ras Al Khaimah", FUJ:"Fujairah",
+        KSA:"Saudi Arabia", QTR:"Qatar", OMN:"Oman",
+        BHR:"Bahrain", BAH:"Bahrain", KWT:"Kuwait"
+      };
+
+      const tokens = t.toUpperCase().match(/[A-Z0-9]+/g) || [];
+      for(const token of tokens){
+        if(codeRegions[token]) return codeRegions[token];
+      }
+
+      const regions = [
+        ["United Arab Emirates", ["united arab emirates","uae","الامارات العربية المتحدة","الامارات"]],
+        ["Dubai", ["dubai","دبي"]],
+        ["Abu Dhabi", ["abu dhabi","ابوظبي","ابو ظبي"]],
+        ["Sharjah", ["sharjah","الشارقة"]],
+        ["Ajman", ["ajman","عجمان"]],
+        ["Umm Al Quwain", ["umm al quwain","ام القيوين"]],
+        ["Ras Al Khaimah", ["ras al khaimah","راس الخيمة"]],
+        ["Fujairah", ["fujairah","الفجيرة"]],
+        ["Saudi Arabia", ["saudi arabia","المملكة العربية السعودية","السعودية"]],
+        ["Qatar", ["qatar","قطر"]],
+        ["Oman", ["oman","سلطنة عمان","عمان"]],
+        ["Bahrain", ["bahrain","البحرين"]],
+        ["Kuwait", ["kuwait","الكويت"]]
+      ];
+
+      for(const item of regions){
+        if(item[1].some(name => t.includes(name))) return item[0];
+      }
+      return "";
+    }
+
+    function parsePlateText(raw, selectedRegion){
+  const normalized = normalizePlateDigits(raw);
+  const detectedRegion = detectPlateRegion(normalized);
+  const region = selectedRegion || detectedRegion;
+  const tokens = normalized.match(/[A-Za-z]+|[0-9]+/g) || [];
+  const numbers = tokens.filter(x => /^[0-9]+$/.test(x));
+  const letters = tokens.filter(x => /^[A-Za-z]+$/.test(x));
+
+  const regionWords = new Set([
+    "UAE","DXB","AD","AUH","SHJ","AJM","UAQ","RAK","FUJ",
+    "KSA","QTR","OMN","BHR","BAH","KWT",
+    "UNITED","ARAB","EMIRATES","DUBAI","ABU","DHABI",
+    "SHARJAH","AJMAN","UMM","AL","QUWAIN","RAS",
+    "KHAIMAH","FUJAIRAH","SAUDI","ARABIA","QATAR",
+    "OMAN","BAHRAIN","KUWAIT"
+  ]);
+
+  const plateLetters = letters.filter(x =>
+    !regionWords.has(x.toUpperCase()) && x.length <= 2
+  );
+
+  const sortedNumbers = numbers.slice().sort((a,b) => b.length-a.length);
+  let plateNumber = sortedNumbers[0] || "";
+  let plateCode = "";
+
+  const shortNumbers = sortedNumbers.slice(1).filter(x => x.length <= 2);
+
+  if(region === "Abu Dhabi" || region === "Sharjah"){
+    plateCode = shortNumbers[0] || "";
+  }else if(plateLetters.length){
+    plateCode = plateLetters[0].toUpperCase();
+  }else{
+    plateCode = shortNumbers[0] || "";
+  }
+
+  const searchText = [plateNumber, plateCode].filter(Boolean).join(" ");
+  return {region, plateNumber, plateCode, searchText, raw:normalized, reviewNote:""};
+}
+
+async function runPlateOCR(source, autoZoom=false){
+      if(!window.Tesseract){
+        setPlateStatus("OCR library is not loaded. Check your internet connection.");
+        return;
+      }
+
+      try{
+        const width = source.videoWidth || source.naturalWidth || source.width;
+        const height = source.videoHeight || source.naturalHeight || source.height;
+
+        if(!width || !height){
+          setPlateStatus("Image size could not be read. Please try again.");
+          return;
+        }
+
+        const canvas = document.getElementById("plateCanvas");
+        const ctx = canvas.getContext("2d");
+        const regionSelect = document.getElementById("plateRegion");
+        const selectedRegion = regionSelect.value.trim();
+
+        let track = null;
+        let hardwareZoom = false;
+        let baseZoom = 1;
+        let zoomValues = [1];
+
+        if(autoZoom && source === document.getElementById("plateVideo") && plateStream){
+          track = plateStream.getVideoTracks()[0];
+
+          if(track && track.getCapabilities){
+            const caps = track.getCapabilities();
+            const settings = track.getSettings ? track.getSettings() : {};
+
+            if(caps.zoom){
+              hardwareZoom = true;
+              baseZoom = settings.zoom || caps.zoom.min || 1;
+
+              zoomValues = [1, 1.25, 1.5].map(factor =>
+                Math.max(caps.zoom.min || 1,
+                  Math.min(caps.zoom.max || factor, baseZoom * factor))
+              );
+
+              zoomValues = [...new Set(zoomValues)];
+            }
+          }
+        }
+
+        if(autoZoom && !hardwareZoom){
+          const startZoom = Math.max(1, Math.min(4, plateManualZoom || 1));
+          zoomValues = [startZoom, startZoom * 1.25, startZoom * 1.5]
+            .map(value => Math.min(4, value));
+          zoomValues = [...new Set(zoomValues)];
+        }
+
+        let best = null;
+        const total = zoomValues.length;
+
+        for(let i = 0; i < total; i++){
+          const zoom = zoomValues[i];
+          let cropFactor = hardwareZoom ? 1 : zoom;
+
+          if(hardwareZoom && track){
+            try{
+              await track.applyConstraints({advanced:[{zoom:zoom}]});
+              await new Promise(resolve => setTimeout(resolve, 500));
+            }catch(e){
+              hardwareZoom = false;
+              cropFactor = zoom;
+            }
+          }
+
+          const scale = Math.min(1, 2000 / width);
+          canvas.width = Math.round(width * scale);
+          canvas.height = Math.round(height * scale);
+
+          const cropWidth = width / cropFactor;
+          const cropHeight = height / cropFactor;
+          const cropX = (width - cropWidth) / 2;
+          const cropY = (height - cropHeight) / 2;
+
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(
+            source,
+            cropX, cropY, cropWidth, cropHeight,
+            0, 0, canvas.width, canvas.height
+          );
+
+          setPlateStatus(
+            "Scanning image " + (i + 1) + " of " + total +
+            " (" + zoom + "x zoom). Please keep the plate centered."
+          );
+
+          // Run OCR on both the original crop and a contrast-enhanced, enlarged copy.
+          // This improves readability on small plates without pretending OCR is infallible.
+          const enhanced = document.createElement("canvas");
+          enhanced.width = Math.min(3000, Math.round(canvas.width * 1.5));
+          enhanced.height = Math.min(1800, Math.round(canvas.height * 1.5));
+          const enhancedCtx = enhanced.getContext("2d", {willReadFrequently:true});
+          enhancedCtx.imageSmoothingEnabled = true;
+          enhancedCtx.imageSmoothingQuality = "high";
+          enhancedCtx.drawImage(canvas, 0, 0, enhanced.width, enhanced.height);
+          const pixels = enhancedCtx.getImageData(0, 0, enhanced.width, enhanced.height);
+          const data = pixels.data;
+          for(let px = 0; px < data.length; px += 4){
+            const gray = 0.299 * data[px] + 0.587 * data[px + 1] + 0.114 * data[px + 2];
+            const contrast = Math.max(0, Math.min(255, (gray - 128) * 1.45 + 128));
+            data[px] = contrast; data[px + 1] = contrast; data[px + 2] = contrast;
+          }
+          enhancedCtx.putImageData(pixels, 0, 0);
+
+          const candidates = [];
+          for(const candidateCanvas of [canvas, enhanced]){
+            const result = await Tesseract.recognize(candidateCanvas, "eng", {
+              logger:function(m){
+                if(m.status === "recognizing text"){
+                  setPlateStatus(
+                    "Scan " + (i + 1) + "/" + total +
+                    " — OCR progress: " +
+                    Math.round((m.progress || 0) * 100) + "%"
+                  );
+                }
+              }
+            });
+            const rawText = result.data.text || "";
+            const parsed = parsePlateText(rawText, selectedRegion);
+            const confidence = Number(result.data.confidence || 0);
+            let score = confidence;
+            if(parsed.plateNumber) score += 30;
+            if(parsed.plateCode) score += 10;
+            if(parsed.region) score += 5;
+            if((parsed.plateNumber || "").length >= 3) score += 5;
+            // Penalise implausibly short/noisy reads rather than selecting them as valid plates.
+            if((parsed.plateNumber || "").length < 3) score -= 15;
+            candidates.push({score, confidence, parsed, zoom, rawText});
+          }
+          for(const candidate of candidates){
+            if(!best || candidate.score > best.score) best = candidate;
+          }
+        }
+
+        if(best){
+          const parsed = best.parsed;
+
+          if(!selectedRegion && parsed.region){
+            regionSelect.value = parsed.region;
+          }
+
+          document.getElementById("plateNumber").value =
+            parsed.plateNumber || "";
+          document.getElementById("plateCode").value =
+            parsed.plateCode || "";
+
+          if(parsed.plateNumber){
+            let message = "Best scan: " + parsed.plateNumber;
+            if(parsed.plateCode) message += " | Plate code: " + parsed.plateCode;
+            if(parsed.region) message += " | Region: " + parsed.region;
+            else message += " | Region not detected: select Country / Emirate manually";
+
+            message += " | Zoom: " + best.zoom + "x";
+            message += " | OCR confidence: " +
+              Math.round(best.confidence) + "%";
+            message += ". Please verify the number and code before searching.";
+
+            if(parsed.reviewNote) message += " " + parsed.reviewNote;
+            setPlateStatus(message);
+          }else{
+            setPlateStatus(
+              "Could not confidently read the plate. Keep it centered, try better lighting, or enter it manually."
+            );
+          }
+        }
+      }catch(e){
+        setPlateStatus(
+          "OCR error: " + (e.message || e) +
+          ". You can enter the plate number manually."
+        );
+      }
+    }
+</script>
+    </body>
+    </html>
+    """
+
+    return render_template_string(page, term=term, results=results)
+
+
+@app.route("/vehicle_fine_check/<int:vehicle_id>", methods=["GET", "POST"])
+def vehicle_fine_check(vehicle_id):
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("police_fine_check"):
+        audit_vehicle_operation_attempt(
+            "vehicle_fine_check", "blocked", "vehicle", vehicle_id,
+            {"reason": "permission_denied"}
+        )
+        return ("Access denied", 403)
+
+    official_url = "https://www.dubaipolice.gov.ae/app/services/?serv=1"
+    allowed_statuses = ("no_fines", "fine_found", "unable_to_check", "review_required")
+    allowed_methods = ("vehicle_plate", "traffic_code", "driving_licence", "fine_number")
+    con = database()
+    try:
+        vehicle = con.execute(
+            "SELECT id, ticket_number, guest_name, room_number, plate_number, plate_code, "
+            "emirate, emirate_arabic, delivery_time FROM vehicles "
+            "WHERE id=? AND COALESCE(archived,0)=0", (vehicle_id,)
+        ).fetchone()
+        if not vehicle:
+            return ("Vehicle not found", 404)
+
+        if request.method == "POST":
+            status = request.form.get("check_status", "").strip()
+            method = request.form.get("check_method", "vehicle_plate").strip()
+            amount_text = request.form.get("fine_amount", "").strip()
+            reference = request.form.get("fine_reference", "").strip()[:120]
+            date_text = request.form.get("fine_date", "").strip()
+            details = request.form.get("fine_details", "").strip()[:1000]
+            remarks = request.form.get("remarks", "").strip()[:1000]
+            if status not in allowed_statuses or method not in allowed_methods:
+                return ("Invalid fine-check status or method", 400)
+            if len(remarks) < 3:
+                return ("Please enter a short check remark (at least 3 characters).", 400)
+            if status == "fine_found" and not (details or reference or amount_text):
+                return ("For a fine found, enter at least amount, reference, or fine details.", 400)
+            amount = None
+            if amount_text:
+                try:
+                    amount = Decimal(amount_text)
+                    if not amount.is_finite() or amount < 0 or amount > Decimal("9999999999.99"):
+                        raise InvalidOperation
+                    amount = amount.quantize(Decimal("0.01"))
+                except (InvalidOperation, ValueError):
+                    return ("Invalid fine amount", 400)
+            fine_date = None
+            if date_text:
+                try:
+                    fine_date = datetime.strptime(date_text, "%Y-%m-%d").date()
+                except ValueError:
+                    return ("Invalid fine date", 400)
+            con.execute("""
+                INSERT INTO vehicle_fine_checks
+                    (vehicle_id, check_status, fine_amount, fine_reference, fine_date,
+                     fine_details, check_method, checked_by, checked_role, remarks)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (vehicle_id, status, amount, reference, fine_date, details,
+                  method, session.get("user", "")[:256], session.get("role", "")[:80], remarks))
+            write_audit_log(
+                con, "vehicle_fine_check_recorded", "success", "vehicle", vehicle_id,
+                {"check_status": status, "fine_amount": str(amount) if amount is not None else None,
+                 "fine_reference": reference, "fine_date": date_text or None,
+                 "check_method": method, "checked_by": session.get("user", ""),
+                 "official_source": "Dubai Police"}
+            )
+            con.commit()
+            return redirect(f"/vehicle_fine_check/{vehicle_id}")
+
+        history = con.execute("""
+            SELECT id, check_status, fine_amount, fine_reference, fine_date,
+                   fine_details, check_method, checked_by, checked_role, checked_at, remarks
+            FROM vehicle_fine_checks WHERE vehicle_id=?
+            ORDER BY checked_at DESC, id DESC LIMIT 30
+        """, (vehicle_id,)).fetchall()
+        page = r"""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Police Fine Check - IPS</title><style>
+body{margin:0;padding:16px;background:#eef2f7;font-family:Arial;color:#172b3a}.wrap{max-width:760px;margin:20px auto}
+.panel{background:#fff;padding:19px;border-radius:13px;margin-bottom:15px;box-shadow:0 4px 15px #102b4612}
+h2{color:#173e5c}label{display:block;font-weight:bold;margin:12px 0 5px}input,select,textarea{box-sizing:border-box;width:100%;padding:11px;border:1px solid #cbd5e1;border-radius:8px;font-size:15px}
+textarea{min-height:75px}button,.link{display:block;width:100%;box-sizing:border-box;padding:12px;margin-top:12px;background:#173e5c;color:#fff;text-align:center;text-decoration:none;border:0;border-radius:8px;font-weight:bold}
+.muted{color:#64748b;font-size:13px;line-height:1.6}.record{border:1px solid #dbe5ee;border-radius:9px;padding:13px;margin-top:11px;line-height:1.65;overflow-wrap:anywhere}.tag{font-weight:bold;color:#1d5d88}
+</style></head><body><div class="wrap"><div class="panel"><h2>Dubai Police Traffic Fine Check</h2>
+<p class="muted">Use the official Dubai Police service to check the vehicle, then manually save the result below. IPS does not connect to or retrieve fine data directly.</p>
+<p><b>Guest:</b> {{ vehicle['guest_name'] or '-' }}<br><b>Room:</b> {{ vehicle['room_number'] or '-' }}<br><b>Vehicle:</b> {{ vehicle['plate_number'] or '-' }} {{ vehicle['plate_code'] or '' }}<br><b>Ticket:</b> {{ vehicle['ticket_number'] or '-' }}</p>
+<a class="link" href="{{ official_url }}" target="_blank" rel="noopener noreferrer">OPEN OFFICIAL DUBAI POLICE SERVICES</a>
+<p class="muted">Dubai Police lists Fines Inquiry and Payment as a service for traffic fines linked to vehicle plates, driving licence numbers or traffic codes. You may need to complete the official site's verification steps.</p></div>
+<div class="panel"><h3>Save Manual Check Result</h3><form method="post">
+<label>Check Result</label><select name="check_status" required><option value="">Select result</option><option value="no_fines">No fines found</option><option value="fine_found">Fine found</option><option value="unable_to_check">Unable to check</option><option value="review_required">Needs further review</option></select>
+<label>Search Method</label><select name="check_method"><option value="vehicle_plate">Vehicle plate</option><option value="traffic_code">Traffic code</option><option value="driving_licence">Driving licence</option><option value="fine_number">Fine number</option></select>
+<label>Fine Amount (AED, if applicable)</label><input name="fine_amount" type="number" min="0" step="0.01" placeholder="e.g. 500.00">
+<label>Fine Reference / Ticket Number</label><input name="fine_reference" maxlength="120">
+<label>Fine Date</label><input name="fine_date" type="date">
+<label>Fine Details</label><textarea name="fine_details" maxlength="1000" placeholder="Violation description / details"></textarea>
+<label>Check Remarks (required)</label><textarea name="remarks" minlength="3" maxlength="1000" required placeholder="Where and how the check was completed"></textarea>
+<button type="submit">SAVE CHECK WITH AUDIT HISTORY</button></form></div>
+<div class="panel"><h3>Fine Check History</h3>{% if history %}{% for h in history %}<div class="record"><span class="tag">{{ {'no_fines':'NO FINES FOUND','fine_found':'FINE FOUND','unable_to_check':'UNABLE TO CHECK','review_required':'REVIEW REQUIRED'}.get(h['check_status'],h['check_status']) }}</span><br><b>Amount:</b> {{ ('AED ' ~ h['fine_amount']) if h['fine_amount'] is not none else '-'}}<br><b>Reference:</b> {{h['fine_reference'] or '-'}}<br><b>Fine date:</b> {{h['fine_date'] or '-'}}<br><b>Details:</b> {{h['fine_details'] or '-'}}<br><b>Method:</b> {{h['check_method']}}<br><b>Checked by:</b> {{h['checked_by']}} ({{h['checked_role']}})<br><b>Checked at:</b> {{h['checked_at']}}<br><b>Remarks:</b> {{h['remarks']}}</div>{% endfor %}{% else %}<p class="muted">No fine checks recorded for this vehicle.</p>{% endif %}</div>
+<a class="link" href="/vehicle_search?by=plate&amp;q={{ vehicle['plate_number']|urlencode }}">BACK TO VEHICLE SEARCH</a><a class="link" href="/">DASHBOARD</a></div></body></html>"""
+        return render_template_string(page, vehicle=vehicle, history=history, official_url=official_url)
+    except Exception:
+        con.rollback()
+        app.logger.exception("Vehicle fine check failed")
+        return ("Unable to process fine check right now", 500)
+    finally:
+        con.close()
+
+
 @app.route("/vehicle_search", methods=["GET"])
 def vehicle_search():
     if not session.get("user"):
@@ -5059,7 +9542,7 @@ def vehicle_search():
         scope_sql = ""
         scope_params = []
 
-        if session.get("role") != "staff" and not has_permission("view_all_vehicles"):
+        if not has_permission("view_all_vehicles"):
             scope_sql = " AND 1=0"
 
         if mode == "name":
@@ -5076,7 +9559,7 @@ def vehicle_search():
             search_params = ["%" + term + "%"]
 
         results = con.execute(
-            "SELECT * FROM vehicles WHERE " + where_sql +
+            "SELECT * FROM vehicles WHERE COALESCE(archived,0)=0 AND " + where_sql +
             scope_sql + " ORDER BY id DESC",
             tuple(search_params + scope_params)
         ).fetchall()
@@ -5411,10 +9894,34 @@ async function startBarcodeSearchScanner(){
 
             </div>
             <span class="status {{'delivered' if v['delivery_time'] else ''}}">{{'DELIVERED' if v['delivery_time'] else 'PENDING / PARKED'}}</span>
-            {% if not v['delivery_time'] %}
+            {% if not v['delivery_time'] and has_permission('operate') %}
               <a class="action" href="/deliver/{{v['id']}}">OPEN DELIVERY</a>
             {% else %}
               <a class="action" href="/?q={{'WITHOUT TICKET' if v['received_ticket_type'] == 'without_ticket' else v['ticket_number']}}">VIEW RECORD</a>
+            {% endif %}
+            {% if has_permission('view_condition_reports') %}
+              <a class="action" href="/vehicle_condition/{{v['id']}}">CONDITION / DAMAGE REPORTS</a>
+            {% endif %}
+            {% if has_permission('police_fine_check') %}
+              <a class="action" href="/vehicle_fine_check/{{v['id']}}">DUBAI POLICE FINE CHECK / HISTORY</a>
+            {% endif %}
+            {% if has_permission('view_vehicle_records') %}
+              <a class="action" href="/print_ticket/{{v['id']}}" target="_blank">PRINT VALET TICKET (FRONT / BACK)</a>
+            {% endif %}
+            {% if has_permission('edit_vehicle_records') or has_permission('edit_other_staff_guest_payment_details') %}
+              <a class="action" href="/edit_vehicle/{{v['id']}}">EDIT / PAYMENT</a>
+            {% endif %}
+            {% if has_permission('archive_vehicle_records') and session_role not in ['Valet Staff'] %}
+              <form method="post" action="/archive_vehicle/{{v['id']}}" style="margin-top:8px">
+                <input name="reason" placeholder="Archive reason" required minlength="3">
+                <button type="submit">ARCHIVE VEHICLE</button>
+              </form>
+            {% endif %}
+            {% if has_permission('archive_payments') and session_role not in ['Valet Staff'] and not v['payment_archived'] and (v['payment_amount'] is not none or v['payment_method'] or v['payment_reference']) %}
+              <form method="post" action="/archive_payment/{{v['id']}}" style="margin-top:8px">
+                <input name="reason" placeholder="Payment archive reason" required minlength="3">
+                <button type="submit">ARCHIVE PAYMENT</button>
+              </form>
             {% endif %}
           </div>
           {% endfor %}
@@ -5430,19 +9937,356 @@ async function startBarcodeSearchScanner(){
     </body>
     </html>
     """
-    return render_template_string(page, mode=mode, term=term, results=results)
+    return render_template_string(page, mode=mode, term=term, results=results,
+                                  has_permission=has_permission,
+                                  session_role=session.get("role"),
+                                  csrf_token=session.get("_csrf_token", ""))
+
+
+def _parse_received_datetime(value):
+    """Parse receiving timestamps; normalize explicit offsets to Dubai local time."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone().replace(tzinfo=None)
+        return parsed
+    except (TypeError, ValueError):
+        return None
+
+
+def refresh_long_parking_alerts(con, now=None):
+    """Create one durable alert per pending vehicle at 7 and 15 days."""
+    now = now or datetime.now()
+    pending = con.execute("""
+        SELECT id, received_time, ticket_number, plate_number
+        FROM vehicles
+        WHERE COALESCE(archived,0)=0
+          AND (delivery_time IS NULL OR delivery_time='')
+        ORDER BY id DESC
+    """).fetchall()
+    created = []
+    for vehicle in pending:
+        received = _parse_received_datetime(vehicle.get("received_time"))
+        if received is None:
+            continue
+        age_days = max(0, (now - received).days)
+        for threshold, alert_type in ((7, "7_day"), (15, "15_day")):
+            if age_days < threshold:
+                continue
+            exists = con.execute("""
+                SELECT id FROM parking_alerts
+                WHERE vehicle_id=? AND alert_type=?
+            """, (vehicle["id"], alert_type)).fetchone()
+            if exists:
+                continue
+            inserted = con.execute("""
+                INSERT INTO parking_alerts
+                    (vehicle_id, alert_type, received_time, age_days)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (vehicle_id, alert_type) DO NOTHING
+                RETURNING id
+            """, (vehicle["id"], alert_type, str(vehicle.get("received_time") or ""), age_days)).fetchone()
+            if not inserted:
+                continue
+            created.append({"vehicle_id": vehicle["id"], "alert_type": alert_type,
+                            "age_days": age_days, "ticket_number": vehicle.get("ticket_number"),
+                            "plate_number": vehicle.get("plate_number")})
+            write_audit_log(con, "long_parking_alert_created", "success", "vehicle",
+                            vehicle["id"], {"alert_type": alert_type, "age_days": age_days})
+            create_notification(
+                con, "long_parking_" + alert_type,
+                "15-day long parking alert" if alert_type == "15_day" else "7-day long parking alert",
+                f"Vehicle {vehicle.get('plate_number') or ''} has remained parked for {age_days} days.",
+                notification_roles_for_permission("view_long_parking"),
+                "vehicle", vehicle["id"], "/parking_monitoring")
+    return created
+
+
+@app.route("/parking_monitoring", methods=["GET", "POST"])
+def parking_monitoring():
+    if not session.get("user"):
+        return redirect("/")
+    if not (has_permission("view_long_parking") or has_permission("view_without_ticket") or has_permission("view_wrong_parking")):
+        return "Access denied. Parking monitoring permission required.", 403
+
+    con = database()
+    try:
+        if request.method == "POST":
+            if not has_permission("record_parking_observation"):
+                return "Access denied. Manual parking observation permission required.", 403
+            observation_type = request.form.get("observation_type", "").strip()
+            plate = request.form.get("plate_number", "").strip()[:40]
+            if observation_type not in ("without_ticket", "wrong_parking") or not plate:
+                return "Select an observation type and enter the vehicle plate number.", 400
+            fields = {
+                "plate_code": request.form.get("plate_code", "").strip()[:20],
+                "emirate": request.form.get("emirate", "").strip()[:40],
+                "vehicle_description": request.form.get("vehicle_description", "").strip()[:120],
+                "room_number": request.form.get("room_number", "").strip()[:40],
+                "guest_name": request.form.get("guest_name", "").strip()[:120],
+                "contact_number": request.form.get("contact_number", "").strip()[:40],
+                "parking_location": request.form.get("parking_location", "").strip()[:120],
+                "notes": request.form.get("notes", "").strip()[:1000],
+            }
+            con.execute("""
+                INSERT INTO parking_observations
+                    (observation_type, plate_number, plate_code, emirate,
+                     vehicle_description, room_number, guest_name, contact_number,
+                     parking_location, notes, created_by, created_role)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (observation_type, plate, fields["plate_code"], fields["emirate"],
+                  fields["vehicle_description"], fields["room_number"], fields["guest_name"],
+                  fields["contact_number"], fields["parking_location"], fields["notes"],
+                  session.get("user", ""), session.get("role", "")))
+            obs = con.execute("SELECT id FROM parking_observations ORDER BY id DESC LIMIT 1").fetchone()
+            write_audit_log(con, "parking_observation_created", "success", "parking_observation",
+                            obs["id"] if obs else None,
+                            {"observation_type": observation_type, "plate_number": plate,
+                             "source": "manual_observation", "created_by": session.get("user", "")})
+            con.commit()
+            return redirect("/parking_monitoring")
+
+        refresh_long_parking_alerts(con)
+        con.commit()
+        pending_rows = con.execute("""
+            SELECT v.*, a7.id AS alert_7_id, a15.id AS alert_15_id,
+                   a7.created_at AS alert_7_created, a15.created_at AS alert_15_created
+            FROM vehicles v
+            LEFT JOIN parking_alerts a7 ON a7.vehicle_id=v.id AND a7.alert_type='7_day'
+            LEFT JOIN parking_alerts a15 ON a15.vehicle_id=v.id AND a15.alert_type='15_day'
+            WHERE COALESCE(v.archived,0)=0
+              AND (v.delivery_time IS NULL OR v.delivery_time='')
+            ORDER BY v.id DESC
+        """).fetchall()
+        long_parking = []
+        without_ticket = []
+        now = datetime.now()
+        for row in pending_rows:
+            received = _parse_received_datetime(row.get("received_time"))
+            row["parking_age_days"] = max(0, (now - received).days) if received else None
+            if row.get("parking_age_days") is not None and row["parking_age_days"] >= 7:
+                long_parking.append(row)
+            if row.get("received_ticket_type") == "without_ticket":
+                without_ticket.append(row)
+        wrong_observations = con.execute("""
+            SELECT * FROM parking_observations
+            WHERE status='active' AND observation_type='wrong_parking'
+            ORDER BY observed_at DESC LIMIT 300
+        """).fetchall() if has_permission("view_wrong_parking") else []
+        manual_without_ticket = con.execute("""
+            SELECT * FROM parking_observations
+            WHERE status='active' AND observation_type='without_ticket'
+            ORDER BY observed_at DESC LIMIT 300
+        """).fetchall() if has_permission("view_without_ticket") else []
+        alert_history = con.execute("""
+            SELECT a.*, v.ticket_number, v.plate_number, v.plate_code, v.room_number
+            FROM parking_alerts a
+            JOIN vehicles v ON v.id=a.vehicle_id
+            ORDER BY a.created_at DESC LIMIT 200
+        """).fetchall()
+        con.close()
+        page = """<!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'><title>Parking Monitoring</title>
+        <style>body{font-family:Arial;background:#eef2f7;color:#172033;padding:12px}.wrap{max-width:1200px;margin:auto}.panel{background:#fff;border-radius:12px;padding:15px;margin:12px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}input,select,textarea,button{box-sizing:border-box;width:100%;padding:10px;margin:5px 0;border:1px solid #cbd5e1;border-radius:7px}button{background:#075985;color:white;border:0;font-weight:bold}.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:9px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}th{background:#102b46;color:white}.alert7{color:#a16207;font-weight:bold}.alert15{color:#b91c1c;font-weight:bold}.muted{color:#64748b;font-size:12px}.tag{padding:3px 6px;border-radius:5px;background:#fef3c7}.danger{background:#fee2e2}</style></head><body><div class=wrap>
+        <p><a href='/'>← Dashboard</a></p><h2>Long Parking &amp; Vehicle Observation</h2>
+        <p class=muted>Verified receiving records and manually observed vehicles are shown separately. A manual observation does not create a hotel vehicle receiving record.</p>
+        {% if can_record %}<div class=panel><h3>Record manually observed vehicle</h3><form method=post><div class=grid>
+        <select name=observation_type required><option value=''>Observation Type</option><option value=without_ticket>Without Ticket</option><option value=wrong_parking>Wrong Parking</option></select>
+        <input name=plate_number placeholder='Plate number' required maxlength=40><input name=plate_code placeholder='Plate code'><input name=emirate placeholder='Emirate'>
+        <input name=vehicle_description placeholder='Vehicle make / colour'><input name=room_number placeholder='Room number'><input name=guest_name placeholder='Guest name'><input name=contact_number placeholder='Contact number'><input name=parking_location placeholder='Parking location'>
+        </div><textarea name=notes placeholder='Observation details / remarks' maxlength=1000></textarea><button type=submit>Save Manual Observation</button></form></div>{% endif %}
+        {% if can_long %}<div class=panel><h3>Long Parking — 7 / 15 Days</h3><div class=tablewrap><table><tr><th>Age</th><th>Ticket</th><th>Plate</th><th>Room / Guest</th><th>Location</th><th>Received</th><th>Receiving Staff</th><th>Alert</th></tr>
+        {% for v in long_parking %}<tr><td class={{'alert15' if v['parking_age_days']>=15 else 'alert7'}}>{{v['parking_age_days']}} days</td><td>{{v['ticket_number']}}</td><td>{{v['plate_number']}} {{v['plate_code']}}<br>{{v['emirate']}}</td><td>{{v['room_number'] or '-'}} / {{v['guest_name'] or '-'}}</td><td>{{v['parking_location'] or '-'}}</td><td>{{v['received_time']}}</td><td>{{v['received_staff_name'] or '-'}}</td><td>{% if v['parking_age_days']>=15 %}<span class='tag danger'>15-DAY ALERT</span>{% else %}<span class=tag>7-DAY ALERT</span>{% endif %}</td></tr>{% else %}<tr><td colspan=8>No long-parking vehicles.</td></tr>{% endfor %}</table></div></div>{% endif %}
+        {% if can_without %}<div class=panel><h3>Verified Receiving — Without Ticket</h3><div class=tablewrap><table><tr><th>Ticket Ref</th><th>Plate</th><th>Guest / Room</th><th>Received</th><th>Staff</th><th>Status</th></tr>{% for v in without_ticket %}<tr><td>{{v['ticket_number']}}</td><td>{{v['plate_number']}} {{v['plate_code']}}</td><td>{{v['guest_name'] or '-'}} / {{v['room_number'] or '-'}}</td><td>{{v['received_time']}}</td><td>{{v['received_staff_name'] or '-'}}</td><td>{{'Delivered' if v['delivery_time'] else 'Pending'}}</td></tr>{% else %}<tr><td colspan=6>No verified without-ticket receiving records.</td></tr>{% endfor %}</table></div></div>{% endif %}
+        {% if can_wrong %}<div class=panel><h3>Manual Wrong Parking Observations</h3><div class=tablewrap><table><tr><th>Plate</th><th>Room / Guest / Contact</th><th>Location / Notes</th><th>Observed</th><th>Entered By</th><th>Action</th></tr>{% for o in wrong_observations %}<tr><td>{{o['plate_number']}} {{o['plate_code']}}<br>{{o['emirate']}}<br>{{o['vehicle_description']}}</td><td>{{o['room_number'] or '-'}} / {{o['guest_name'] or '-'}} / {{o['contact_number'] or '-'}}</td><td>{{o['parking_location'] or '-'}}<br>{{o['notes'] or '-'}}</td><td>{{o['observed_at']}}</td><td>{{o['created_by']}} ({{o['created_role']}})</td><td>{% if can_resolve %}<form method=post action='/resolve_parking_observation/{{o['id']}}'><input name=resolution_note placeholder='Resolution note' required minlength=3><button type=submit>Resolve</button></form>{% else %}-{% endif %}</td></tr>{% else %}<tr><td colspan=6>No active wrong-parking observations.</td></tr>{% endfor %}</table></div></div>{% endif %}
+        {% if can_without %}<div class=panel><h3>Manual Without Ticket Observations</h3><div class=tablewrap><table><tr><th>Plate</th><th>Room / Guest / Contact</th><th>Location / Notes</th><th>Observed</th><th>Entered By</th><th>Action</th></tr>{% for o in manual_without_ticket %}<tr><td>{{o['plate_number']}} {{o['plate_code']}}<br>{{o['emirate']}}<br>{{o['vehicle_description']}}</td><td>{{o['room_number'] or '-'}} / {{o['guest_name'] or '-'}} / {{o['contact_number'] or '-'}}</td><td>{{o['parking_location'] or '-'}}<br>{{o['notes'] or '-'}}</td><td>{{o['observed_at']}}</td><td>{{o['created_by']}} ({{o['created_role']}})</td><td>{% if can_resolve %}<form method=post action='/resolve_parking_observation/{{o['id']}}'><input name=resolution_note placeholder='Resolution note' required minlength=3><button type=submit>Resolve</button></form>{% else %}-{% endif %}</td></tr>{% else %}<tr><td colspan=6>No active without-ticket observations.</td></tr>{% endfor %}</table></div></div>{% endif %}
+        <div class=panel><h3>Alert History</h3><div class=tablewrap><table><tr><th>Alert</th><th>Ticket / Plate</th><th>Room</th><th>Age at alert</th><th>Created</th></tr>{% for a in alert_history %}<tr><td>{{a['alert_type'].replace('_',' ').upper()}}</td><td>{{a['ticket_number']}} / {{a['plate_number']}}</td><td>{{a['room_number'] or '-'}}</td><td>{{a['age_days']}} days</td><td>{{a['created_at']}}</td></tr>{% else %}<tr><td colspan=5>No alerts generated yet.</td></tr>{% endfor %}</table></div></div>
+        </div></body></html>"""
+        return render_template_string(page, long_parking=long_parking, without_ticket=without_ticket,
+                                      wrong_observations=wrong_observations,
+                                      manual_without_ticket=manual_without_ticket,
+                                      alert_history=alert_history,
+                                      can_record=has_permission("record_parking_observation"),
+                                      can_long=has_permission("view_long_parking"),
+                                      can_without=has_permission("view_without_ticket"),
+                                      can_wrong=has_permission("view_wrong_parking"),
+                                      can_resolve=has_permission("resolve_parking_observation"))
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        try: con.close()
+        except Exception: pass
+
+
+@app.route("/resolve_parking_observation/<int:observation_id>", methods=["POST"])
+def resolve_parking_observation(observation_id):
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("resolve_parking_observation"):
+        return "Access denied. Observation resolution permission required.", 403
+    note = request.form.get("resolution_note", "").strip()[:500]
+    if len(note) < 3:
+        return "A resolution note of at least 3 characters is required.", 400
+    con = database()
+    try:
+        row = con.execute("SELECT * FROM parking_observations WHERE id=? AND status='active' FOR UPDATE",
+                          (observation_id,)).fetchone()
+        if not row:
+            return "Active parking observation not found.", 404
+        con.execute("""UPDATE parking_observations SET status='resolved', resolved_by=?,
+                      resolved_at=NOW(), resolution_note=? WHERE id=? AND status='active'""",
+                    (session.get("user", ""), note, observation_id))
+        write_audit_log(con, "parking_observation_resolved", "success", "parking_observation",
+                        observation_id, {"observation_type": row["observation_type"],
+                                         "plate_number": row["plate_number"], "resolution_note": note})
+        con.commit()
+        return redirect("/parking_monitoring")
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
+@app.route("/api/notifications", methods=["GET"])
+def api_notifications():
+    if not session.get("user"):
+        return jsonify({"error": "authentication_required"}), 401
+    username = session.get("user")
+    role = session.get("role", "")
+    con = database()
+    try:
+        rows = con.execute("""
+            SELECT n.id, n.event_type, n.title, n.message, n.target_type,
+                   n.target_id, n.action_url, n.created_at,
+                   CASE WHEN r.id IS NULL THEN FALSE ELSE TRUE END AS is_read
+            FROM app_notifications n
+            LEFT JOIN app_notification_reads r
+              ON r.notification_id=n.id AND r.username=?
+            WHERE n.target_roles @> ?::jsonb
+            ORDER BY n.id DESC LIMIT 40
+        """, (username, json.dumps([role]))).fetchall()
+        unread = sum(1 for row in rows if not row.get("is_read"))
+        return jsonify({"notifications": rows, "unread_count": unread})
+    finally:
+        con.close()
+
+
+@app.route("/api/notifications/<int:notification_id>/read", methods=["POST"])
+def api_notification_read(notification_id):
+    if not session.get("user"):
+        return jsonify({"error": "authentication_required"}), 401
+    con = database()
+    try:
+        visible = con.execute("""
+            SELECT id FROM app_notifications
+            WHERE id=? AND target_roles @> ?::jsonb
+        """, (notification_id, json.dumps([session.get("role", "")]))).fetchone()
+        if not visible:
+            return jsonify({"error": "not_found"}), 404
+        con.execute("""
+            INSERT INTO app_notification_reads (notification_id, username)
+            VALUES (?, ?) ON CONFLICT (notification_id, username) DO NOTHING
+        """, (notification_id, session.get("user")))
+        con.commit()
+        return jsonify({"ok": True})
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
+@app.route("/api/notifications/read-all", methods=["POST"])
+def api_notifications_read_all():
+    if not session.get("user"):
+        return jsonify({"error": "authentication_required"}), 401
+    con = database()
+    try:
+        con.execute("""
+            INSERT INTO app_notification_reads (notification_id, username)
+            SELECT n.id, ? FROM app_notifications n
+            WHERE n.target_roles @> ?::jsonb
+            ON CONFLICT (notification_id, username) DO NOTHING
+        """, (session.get("user"), json.dumps([session.get("role", "")])) )
+        con.commit()
+        return jsonify({"ok": True})
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
+@app.route("/audit_logs", methods=["GET"])
+def audit_logs():
+    if not session.get("user"):
+        return redirect("/")
+    if not (is_gm() or session.get("role") == "IPS Area Manager"):
+        return "Access denied.", 403
+
+    con = database()
+    try:
+        logs = con.execute("""
+            SELECT id, actor_username, actor_role, action,
+                   target_type, target_id, status, details, created_at
+            FROM audit_logs
+            ORDER BY id DESC
+            LIMIT 200
+        """).fetchall()
+    finally:
+        con.close()
+
+    page = """
+    <!DOCTYPE html>
+    <html><head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>IPS Audit Logs</title>
+    <style>
+    body{font-family:Arial;background:#eef2f7;padding:12px}
+    .wrap{max-width:1100px;margin:auto;background:white;padding:16px;border-radius:10px}
+    .table-wrap{overflow-x:auto}
+    table{border-collapse:collapse;width:100%;font-size:13px}
+    th,td{padding:9px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}
+    th{background:#102b46;color:white}
+    pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:300px}
+    </style></head><body><div class="wrap">
+    <h2>IPS Audit History</h2>
+    <p>Latest 200 recorded events. Read-only view.</p>
+    <div class="table-wrap"><table>
+    <tr><th>ID / Time</th><th>User / Role</th><th>Action</th>
+    <th>Target</th><th>Status</th><th>Details</th></tr>
+    {% for item in logs %}
+    <tr>
+    <td>{{ item.id }}<br>{{ item.created_at }}</td>
+    <td>{{ item.actor_username }}<br>{{ item.actor_role }}</td>
+    <td>{{ item.action }}</td>
+    <td>{{ item.target_type }}<br>{{ item.target_id }}</td>
+    <td>{{ item.status }}</td>
+    <td><pre>{{ item.details | tojson(indent=2) }}</pre></td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6">No audit records found.</td></tr>
+    {% endfor %}
+    </table></div>
+    <p><a href="/">Back to Dashboard</a></p>
+    </div></body></html>
+    """
+    return render_template_string(page, logs=logs)
 
 
 @app.route("/clear_vehicle_data", methods=["GET", "POST"])
 def clear_vehicle_data():
-    if not is_gm():
-        return "Access denied. Admin only.", 403
+    if not has_permission("clear_old_data"):
+        return "Access denied. Vehicle data administration permission required.", 403
 
     message = ""
     if request.method == "POST":
         con = database()
         admin = con.execute(
-            "SELECT * FROM users WHERE username=? AND role IN ('admin','GM') AND active=1",
+            "SELECT * FROM users WHERE username=? AND active=1",
             (session.get("user"),)
         ).fetchone()
 
@@ -5489,16 +10333,959 @@ def clear_vehicle_data():
     <p><a href="/">Cancel / Dashboard</a></p>
     </div></body></html>
     """
-    return render_template_string(page, message=message)
+    return render_template_string(page, logs=logs)
 
 
-@app.route("/logout")
+def refresh_staff_document_alerts(con, today=None):
+    """Create durable 7-day, expiry-day and expired document alerts."""
+    today = today or datetime.now(ZoneInfo("Asia/Dubai")).date()
+    rows = con.execute("""
+        SELECT s.id AS staff_id, s.name, u.role, d.emirates_id_expiry,
+               d.driving_licence_expiry
+        FROM staff s JOIN staff_documents d ON d.staff_id=s.id
+        LEFT JOIN users u ON u.id=s.user_id
+        WHERE COALESCE(s.archived,0)=0 ORDER BY s.name
+    """).fetchall()
+    created = []
+    for row in rows:
+        for doc_type, raw_date in (("emirates_id", row.get("emirates_id_expiry")),
+                                   ("driving_licence", row.get("driving_licence_expiry"))):
+            if not raw_date:
+                continue
+            expiry = raw_date if hasattr(raw_date, "year") else datetime.strptime(str(raw_date)[:10], "%Y-%m-%d").date()
+            days_left = (expiry - today).days
+            if days_left == 7:
+                alert_type = "7_day"
+            elif days_left == 0:
+                alert_type = "expiry_day"
+            elif days_left < 0:
+                alert_type = "expired"
+            else:
+                continue
+            inserted = con.execute("""
+                INSERT INTO staff_document_alerts (staff_id, document_type, alert_type, expiry_date)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (staff_id, document_type, alert_type, expiry_date) DO NOTHING
+                RETURNING id
+            """, (row["staff_id"], doc_type, alert_type, expiry)).fetchone()
+            if not inserted:
+                continue
+            label = "Emirates ID" if doc_type == "emirates_id" else "Driving Licence"
+            status_label = {"7_day": "expires in 7 days", "expiry_day": "expires today", "expired": "has expired"}[alert_type]
+            target_roles = notification_roles_for_permission("view_document_expiry")
+            if row.get("role") != "Valet Staff":
+                target_roles = [role for role in target_roles if role != "Supervisor / Team Leader"]
+            create_notification(con, "staff_document_" + alert_type,
+                f"{label} {status_label}",
+                f"{row['name']}: {label} {status_label} ({expiry.isoformat()}).",
+                target_roles, "staff", row["staff_id"], "/staff_monitoring")
+            write_audit_log(con, "staff_document_alert_created", "success", "staff", row["staff_id"],
+                {"document_type": doc_type, "alert_type": alert_type, "expiry_date": expiry.isoformat()})
+            created.append({"staff_id": row["staff_id"], "document_type": doc_type,
+                            "alert_type": alert_type, "expiry_date": expiry.isoformat()})
+    return created
+
+
+@app.route("/staff_monitoring", methods=["GET"])
+def staff_monitoring():
+    if not session.get("user"):
+        return redirect("/")
+    can_view_activity = has_permission("view_staff_activity")
+    can_view_expiry = has_permission("view_document_expiry")
+    if not (can_view_activity or can_view_expiry):
+        return "Access denied. Staff monitoring permission required.", 403
+    con = database()
+    try:
+        refresh_staff_document_alerts(con)
+        con.commit()
+        documents = []
+        alerts = []
+        activities = []
+        if can_view_expiry:
+            documents = con.execute("""
+                SELECT s.id AS staff_id, s.name, s.focal_id, u.role,
+                       d.emirates_id_number, d.emirates_id_expiry,
+                       d.driving_licence_number, d.driving_licence_expiry,
+                       d.mobile, d.joining_date
+                FROM staff s LEFT JOIN users u ON u.id=s.user_id
+                LEFT JOIN staff_documents d ON d.staff_id=s.id
+                WHERE COALESCE(s.archived,0)=0
+                  AND (? <> 'Supervisor / Team Leader' OR u.role='Valet Staff')
+                ORDER BY s.name
+            """, (session.get("role", ""),)).fetchall()
+            today_dubai = datetime.now(ZoneInfo("Asia/Dubai")).date()
+            alerts = con.execute("""
+                SELECT a.id, a.staff_id, s.name, a.document_type, a.alert_type,
+                       a.expiry_date, a.created_at
+                FROM staff_document_alerts a JOIN staff s ON s.id=a.staff_id
+                JOIN staff_documents d ON d.staff_id=a.staff_id
+                LEFT JOIN users u ON u.id=s.user_id
+                WHERE (a.document_type='emirates_id' AND a.expiry_date=d.emirates_id_expiry
+                       OR a.document_type='driving_licence' AND a.expiry_date=d.driving_licence_expiry)
+                  AND (a.expiry_date <= ? OR a.expiry_date = ? + 7)
+                  AND (? <> 'Supervisor / Team Leader' OR u.role='Valet Staff')
+                ORDER BY a.expiry_date, s.name LIMIT 300
+            """, (today_dubai, today_dubai, session.get("role", ""))).fetchall()
+        if can_view_activity:
+            activities = con.execute("""
+                SELECT id, username, staff_name, role, event_type, event_at, source
+                FROM staff_activity
+                WHERE (? <> 'Supervisor / Team Leader' OR role='Valet Staff')
+                ORDER BY event_at DESC LIMIT 300
+            """, (session.get("role", ""),)).fetchall()
+        page = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>IPS Staff Monitoring</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#eef3f7;color:#17324a;font-family:Arial}.wrap{max-width:1150px;margin:22px auto;padding:0 13px}header{background:linear-gradient(120deg,#102b46,#28669b);color:#fff;padding:22px;text-align:center;border-bottom:4px solid #328342}.panel{background:#fff;border:1px solid #dce6ee;border-radius:14px;padding:16px;margin:15px 0;box-shadow:0 5px 18px #102b4610}table{width:100%;border-collapse:collapse;min-width:780px}th,td{text-align:left;padding:10px;border-bottom:1px solid #e5edf3;vertical-align:top}th{background:#edf4f8;color:#173e5c}.scroll{overflow:auto}input,button{padding:9px;border:1px solid #cbd8e2;border-radius:7px;max-width:100%}button{background:#173e5c;color:white;border:0;font-weight:bold}.muted{color:#65798a;font-size:13px}.expired{color:#b42318;font-weight:bold}.soon{color:#9a6700;font-weight:bold}.formgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:9px 0}.formgrid label{display:block;font-size:12px}.formgrid input{width:100%;margin-top:4px}a{color:#175d8c;text-decoration:none;font-weight:bold}</style></head><body>
+<header><h2>IPS STAFF ACTIVITY &amp; DOCUMENT MONITORING</h2><div>Vehicle Tracking System · Staff monitoring only</div></header><main class="wrap"><div class="panel"><a href="/">← Back to Dashboard</a><p class="muted">No shift, leave or HR management is included.</p></div>
+{% if can_view_expiry %}<section class="panel"><h3>Emirates ID &amp; Driving Licence Records</h3><div class="scroll"><table><tr><th>Staff</th><th>Role / Focal ID</th><th>Emirates ID</th><th>ID Expiry</th><th>Driving Licence</th><th>Licence Expiry</th><th>Mobile / Joining</th><th>Action</th></tr>
+{% for d in documents %}<tr><td>{{d.name}}</td><td>{{d.role or "-"}}<br>{{d.focal_id}}</td><td>{{d.emirates_id_number or "-"}}</td><td>{{d.emirates_id_expiry or "Not entered"}}</td><td>{{d.driving_licence_number or "-"}}</td><td>{{d.driving_licence_expiry or "Not entered"}}</td><td>{{d.mobile or "-"}}<br>{{d.joining_date or "-"}}</td><td>{% if can_manage_staff %}<form method="POST" action="/staff_documents/{{d.staff_id}}"><div class="formgrid"><label>Emirates ID No.<input name="emirates_id_number" value="{{d.emirates_id_number or ''}}" maxlength="40"></label><label>Emirates ID Expiry<input type="date" name="emirates_id_expiry" value="{{d.emirates_id_expiry or ''}}"></label><label>Driving Licence No.<input name="driving_licence_number" value="{{d.driving_licence_number or ''}}" maxlength="40"></label><label>Licence Expiry<input type="date" name="driving_licence_expiry" value="{{d.driving_licence_expiry or ''}}"></label><label>Mobile<input name="mobile" value="{{d.mobile or ''}}" maxlength="40"></label><label>Joining Date<input type="date" name="joining_date" value="{{d.joining_date or ''}}"></label></div><button>SAVE DOCUMENT DETAILS</button></form>{% else %}<span class="muted">View only</span>{% endif %}</td></tr>{% endfor %}</table></div></section>
+<section class="panel"><h3>Document Expiry Alerts</h3><div class="scroll"><table><tr><th>Staff</th><th>Document</th><th>Status</th><th>Expiry Date</th><th>Alert Created</th></tr>{% for a in alerts %}<tr><td>{{a.name}}</td><td>{{"Emirates ID" if a.document_type=="emirates_id" else "Driving Licence"}}</td><td class="{{'expired' if a.alert_type=='expired' else 'soon'}}">{{"EXPIRED" if a.alert_type=='expired' else "EXPIRES TODAY" if a.alert_type=='expiry_day' else "7 DAYS LEFT"}}</td><td>{{a.expiry_date}}</td><td>{{a.created_at}}</td></tr>{% else %}<tr><td colspan="5">No current expiry alerts.</td></tr>{% endfor %}</table></div></section>{% endif %}
+{% if can_view_activity %}<section class="panel"><h3>Staff Login / Logout Activity</h3><div class="scroll"><table><tr><th>Date &amp; Time</th><th>Staff / Username</th><th>Role</th><th>Activity</th><th>Source</th></tr>{% for a in activities %}<tr><td>{{a.event_at}}</td><td>{{a.staff_name or a.username}}<br><span class="muted">{{a.username}}</span></td><td>{{a.role}}</td><td>{{a.event_type|replace('_',' ')|upper}}</td><td>{{a.source}}</td></tr>{% else %}<tr><td colspan="5">No activity recorded yet.</td></tr>{% endfor %}</table></div></section>{% endif %}
+</main></body></html>"""
+        return render_template_string(page, documents=documents, alerts=alerts,
+            activities=activities, can_view_expiry=can_view_expiry,
+            can_view_activity=can_view_activity, can_manage_staff=can_manage_staff())
+    finally:
+        con.close()
+
+
+@app.route("/staff_documents/<int:staff_id>", methods=["POST"])
+def staff_documents_update(staff_id):
+    if not can_manage_staff():
+        audit_staff_access_denial("staff_documents_update", staff_id)
+        return "Access denied. Staff document management permission required.", 403
+    def clean_date(value):
+        value = str(value or "").strip()
+        if not value:
+            return None
+        try:
+            return datetime.strptime(value, "%Y-%m-%d").date()
+        except ValueError:
+            raise ValueError("Dates must use YYYY-MM-DD format.")
+    try:
+        emirates_expiry = clean_date(request.form.get("emirates_id_expiry"))
+        licence_expiry = clean_date(request.form.get("driving_licence_expiry"))
+        joining_date = clean_date(request.form.get("joining_date"))
+    except ValueError as exc:
+        return str(exc), 400
+    values = {"emirates_id_number": request.form.get("emirates_id_number", "").strip()[:40],
+              "driving_licence_number": request.form.get("driving_licence_number", "").strip()[:40],
+              "mobile": request.form.get("mobile", "").strip()[:40]}
+    con = database()
+    try:
+        staff = con.execute("SELECT id, name FROM staff WHERE id=? AND COALESCE(archived,0)=0", (staff_id,)).fetchone()
+        if not staff:
+            return "Staff record not found.", 404
+        previous = con.execute("SELECT * FROM staff_documents WHERE staff_id=?", (staff_id,)).fetchone()
+        con.execute("""INSERT INTO staff_documents
+            (staff_id, emirates_id_number, emirates_id_expiry, driving_licence_number,
+             driving_licence_expiry, mobile, joining_date, updated_by, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())
+            ON CONFLICT (staff_id) DO UPDATE SET
+             emirates_id_number=EXCLUDED.emirates_id_number, emirates_id_expiry=EXCLUDED.emirates_id_expiry,
+             driving_licence_number=EXCLUDED.driving_licence_number, driving_licence_expiry=EXCLUDED.driving_licence_expiry,
+             mobile=EXCLUDED.mobile, joining_date=EXCLUDED.joining_date, updated_by=EXCLUDED.updated_by, updated_at=NOW()""",
+            (staff_id, values["emirates_id_number"], emirates_expiry, values["driving_licence_number"],
+             licence_expiry, values["mobile"], joining_date, session.get("user", "")))
+        write_audit_log(con, "staff_documents_update", "success", "staff", staff_id,
+            {"staff_name": staff["name"],
+             "old_emirates_id_expiry": str(previous["emirates_id_expiry"]) if previous and previous["emirates_id_expiry"] else None,
+             "new_emirates_id_expiry": emirates_expiry.isoformat() if emirates_expiry else None,
+             "old_driving_licence_expiry": str(previous["driving_licence_expiry"]) if previous and previous["driving_licence_expiry"] else None,
+             "new_driving_licence_expiry": licence_expiry.isoformat() if licence_expiry else None})
+        con.commit()
+        return redirect("/staff_monitoring")
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
+@app.route("/logout", methods=["POST"])
 def logout():
+    username = session.get("user")
+    role = session.get("role")
+
+    if username:
+        con = None
+        try:
+            con = database()
+            write_audit_log(
+                con, "logout", "success",
+                actor_username=username,
+                actor_role=role
+            )
+            record_staff_activity(con, username, role, "logout")
+            con.commit()
+        except Exception:
+            if con is not None:
+                con.rollback()
+            app.logger.exception("Logout audit logging failed")
+        finally:
+            if con is not None:
+                con.close()
+
     session.clear()
     return redirect("/")
 
 
-setup()
+
+@app.route("/api/offline-sync", methods=["POST"])
+def offline_sync_api():
+    if not session.get("user"):
+        return jsonify({"ok": False, "message": "Login required"}), 401
+
+    body = request.get_json(silent=True) or {}
+    operation_id = str(body.get("operation_id", "")).strip()
+    operation_type = str(body.get("operation_type", "")).strip()
+    data = body.get("data")
+
+    try:
+        operation_id = str(uuid.UUID(operation_id))
+    except (ValueError, TypeError, AttributeError):
+        return jsonify({"ok": False, "message": "Valid operation_id required"}), 400
+
+    if operation_type not in ("receiving", "delivery", "guest_checkout"):
+        return jsonify({"ok": False, "message": "Invalid operation type"}), 400
+
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "message": "Operation data must be an object"}), 400
+
+    if operation_type in ("receiving", "delivery") and not has_permission("operate"):
+        return jsonify({"ok": False, "message": "Operation not permitted"}), 403
+    if operation_type == "guest_checkout" and not has_permission("guest_checkout"):
+        return jsonify({"ok": False, "message": "Guest check-out not permitted"}), 403
+
+    username = session.get("user")
+    payload_hash = hashlib.sha256(
+        json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+
+    con = database()
+
+    def save_conflict(message):
+        result = {
+            "ok": False,
+            "status": "conflict",
+            "operation_id": operation_id,
+            "message": message
+        }
+        con.execute("""
+            UPDATE offline_sync_operations
+            SET status='conflict', result=?::jsonb, completed_at=NOW()
+            WHERE operation_id=?
+        """, (json.dumps(result), operation_id))
+        con.commit()
+        return jsonify(result), 409
+
+    try:
+        inserted = con.execute("""
+            INSERT INTO offline_sync_operations
+                (operation_id, username, operation_type, payload_hash, status, result)
+            VALUES (?, ?, ?, ?, 'completed', '{}'::jsonb)
+            ON CONFLICT (operation_id) DO NOTHING
+            RETURNING operation_id
+        """, (operation_id, username, operation_type, payload_hash)).fetchone()
+
+        if not inserted:
+            old = con.execute("""
+                SELECT username, operation_type, payload_hash, status, result
+                FROM offline_sync_operations
+                WHERE operation_id=?
+                FOR UPDATE
+            """, (operation_id,)).fetchone()
+
+            if not old or old["username"] != username:
+                con.rollback()
+                return jsonify({"ok": False, "message": "Operation ID unavailable"}), 409
+
+            if old["operation_type"] != operation_type or old["payload_hash"] != payload_hash:
+                con.rollback()
+                return jsonify({"ok": False, "message": "Operation ID reused with different data"}), 409
+
+            result = old["result"] or {}
+            con.commit()
+            return jsonify(result), 409 if old["status"] == "conflict" else 200
+
+        # ---------------- RECEIVING ----------------
+        if operation_type == "receiving":
+            con.execute("LOCK TABLE vehicles IN SHARE ROW EXCLUSIVE MODE")
+
+            room_number = str(data.get("room_number", "")).strip()
+            guest_type = str(data.get("guest_type", "")).strip()
+            if guest_type == "Room Guest" and not room_number:
+                return save_conflict("Room number is required for a Room Guest vehicle.")
+            second_approval, room_error = check_second_vehicle_room_rule(con, room_number)
+            if room_error:
+                return save_conflict(room_error)
+
+            ticket_type = str(data.get("received_ticket_type", "with_ticket"))
+            if ticket_type not in ("with_ticket", "without_ticket"):
+                return save_conflict("Invalid receiving type.")
+
+            plate = str(data.get("plate_number", "")).strip()
+            emirate = str(data.get("emirate", "")).strip()
+            car_type = str(data.get("car_type", "")).strip()
+
+            if not plate or not emirate or not car_type:
+                return save_conflict("Plate number, emirate and car type are required.")
+
+            received_by = str(data.get("received_staff_id", "")).strip()
+
+            if is_linked_staff_role():
+                staff_id = get_current_staff_id(con)
+                if staff_id is None:
+                    return save_conflict("Staff account is not linked to an active staff record.")
+                received_by = str(staff_id)
+
+            if received_by == "self":
+                staff = None
+            else:
+                try:
+                    received_staff_id = int(received_by)
+                except (ValueError, TypeError):
+                    return save_conflict("Select a valid receiving staff member.")
+
+                staff = con.execute(
+                    "SELECT * FROM staff WHERE id=? AND active=1",
+                    (received_staff_id,)
+                ).fetchone()
+
+            if not staff and received_by != "self":
+                return save_conflict("Selected staff member is no longer active.")
+
+            suggested = get_next_ticket(con)
+            ticket = str(data.get("ticket_number", "")).strip()
+
+            if ticket_type == "with_ticket":
+                if not ticket:
+                    return save_conflict("Ticket number is required.")
+                exists = con.execute(
+                    "SELECT id FROM vehicles WHERE ticket_number=?",
+                    (ticket,)
+                ).fetchone()
+                if exists:
+                    return save_conflict("This ticket number already exists on the server.")
+            else:
+                ticket = "WT-" + uuid.uuid4().hex
+
+            payment_method = str(data.get("payment_method", "")).strip() or None
+            payment_reference = str(data.get("payment_reference", "")).strip() or None
+            payment_status = str(data.get("payment_status", "unpaid"))
+            payment_amount_raw = str(data.get("payment_amount", "")).strip()
+            if payment_method not in (None, "Card", "Cash", "Online", "Bank"):
+                return save_conflict("Invalid payment method.")
+            if payment_status not in ("unpaid", "paid", "partial", "refunded"):
+                return save_conflict("Invalid payment status.")
+            try:
+                payment_amount = round(float(payment_amount_raw), 2) if payment_amount_raw else None
+                if payment_amount is not None and (payment_amount < 0 or payment_amount > 99999999):
+                    raise ValueError
+            except (TypeError, ValueError):
+                return save_conflict("Invalid payment amount.")
+
+            guest_contact_country = str(data.get("guest_contact_country", "")).strip()
+            guest_contact_country_code = str(data.get("guest_contact_country_code", "")).strip()
+            guest_contact_number = "".join(ch for ch in str(data.get("guest_contact_number", "")) if ch.isdigit())
+            guest_codes = {"United Arab Emirates": "+971", "Pakistan": "+92", "Saudi Arabia": "+966", "India": "+91", "Oman": "+968", "Bahrain": "+973", "Qatar": "+974", "Kuwait": "+965", "United Kingdom": "+44", "United States / Canada": "+1"}
+            if guest_contact_number and (not 6 <= len(guest_contact_number) <= 15 or guest_codes.get(guest_contact_country) != guest_contact_country_code):
+                return save_conflict("Guest contact number, country and country code are invalid or do not match.")
+            if not guest_contact_number:
+                guest_contact_country = guest_contact_country_code = ""
+            mulkiya_number = str(data.get("mulkiya_number", "")).strip()[:60]
+            mulkiya_expiry_date = str(data.get("mulkiya_expiry_date", "")).strip() or None
+            if mulkiya_expiry_date:
+                try: mulkiya_expiry_date = datetime.strptime(mulkiya_expiry_date, "%Y-%m-%d").date()
+                except ValueError: return save_conflict("Invalid Mulkiya expiry date.")
+            key_status = str(data.get("key_status", ""))
+            if key_status not in ("", "Key with Guest", "Key Forgotten in Car", "Key in the Car"):
+                return save_conflict("Invalid key status.")
+            vehicle_issue = str(data.get("vehicle_issue", ""))
+            if vehicle_issue not in ("", "Battery Down", "Car Not Starting", "Tyre Punctured", "Other"):
+                return save_conflict("Invalid vehicle issue.")
+            vehicle_model = str(data.get("vehicle_model", "")).strip()[:80]
+            vehicle_issue_details = str(data.get("vehicle_issue_details", "")).strip()[:300]
+
+            received_time = datetime.now().strftime("%Y-%m-%dT%H:%M")
+            staff_name = staff["name"] if staff else "Self-Parked by Guest"
+            received_by_type = "staff" if staff else "self"
+
+            vehicle = con.execute("""
+                INSERT INTO vehicles (
+                    ticket_number, plate_number, plate_code, emirate, emirate_arabic,
+                    plate_category, car_type, color, shift, guest_type, received_time,
+                    received_staff_id, received_staff_name, received_focal_id, remarks,
+                    guest_name, room_number, parking_location, received_ticket_type, received_by_type,
+                    payment_amount, payment_method, payment_reference, payment_status,
+                    guest_contact_country, guest_contact_country_code, guest_contact_number,
+                    vehicle_model, mulkiya_number, mulkiya_expiry_date,
+                    key_status, vehicle_issue, vehicle_issue_details
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                RETURNING id
+            """, (
+                ticket, plate,
+                str(data.get("plate_code", "")).strip(),
+                emirate,
+                str(data.get("emirate_arabic", "")).strip(),
+                str(data.get("plate_category", "")),
+                car_type,
+                str(data.get("color", "")),
+                str(data.get("shift", "Morning")),
+                guest_type,
+                received_time,
+                staff["id"] if staff else None,
+                staff_name,
+                staff["focal_id"] if staff else None,
+                str(data.get("remarks", "")).strip(),
+                str(data.get("guest_name", "")).strip(),
+                room_number,
+                str(data.get("parking_location", "")).strip(),
+                ticket_type,
+                received_by_type,
+                payment_amount,
+                payment_method,
+                payment_reference,
+                payment_status
+            )).fetchone()
+
+            if second_approval:
+                con.execute("""UPDATE second_vehicle_approvals
+                    SET status='used', used_vehicle_id=?, used_at=NOW()
+                    WHERE id=? AND status='approved'""", (vehicle["id"], second_approval["id"]))
+                write_audit_log(con, "second_vehicle_approval_used", "success", "second_vehicle_approval",
+                                second_approval["id"], {"room_number": room_number, "vehicle_id": vehicle["id"], "offline_sync": True})
+
+            try:
+                if isinstance(data.get("condition_report"), dict):
+                    persist_condition_report(con, vehicle["id"], "receiving",
+                                             data["condition_report"], username, session.get("role", ""))
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                con.rollback()
+                return save_conflict(str(exc))
+
+            if ticket_type == "with_ticket" and ticket == suggested and ticket.isdigit():
+                con.execute(
+                    "UPDATE settings SET value=? WHERE name='next_ticket'",
+                    (str(int(ticket) + 1),)
+                )
+
+            event_type = (
+                "received_without_ticket"
+                if ticket_type == "without_ticket"
+                else "received_with_ticket"
+            )
+            con.execute("""
+                INSERT INTO vehicle_events
+                    (vehicle_id, event_type, event_time, staff_name, details, created_by)
+                VALUES (?, ?, ?, ?, jsonb_build_object(
+                    'ticket_type', CAST(? AS text),
+                    'plate_number', CAST(? AS text),
+                    'payment_amount', CAST(? AS text),
+                    'payment_method', CAST(? AS text),
+                    'payment_reference', CAST(? AS text),
+                    'payment_status', CAST(? AS text)
+                ), ?)
+            """, (
+                vehicle["id"], event_type, received_time, staff_name,
+                ticket_type, plate,
+                str(payment_amount) if payment_amount is not None else None,
+                payment_method, payment_reference, payment_status, username
+            ))
+            write_audit_log(con, "vehicle_receive_offline_sync", "success", "vehicle", vehicle["id"],
+                            {"operation_id": operation_id, "payment": {
+                                "amount": payment_amount, "method": payment_method,
+                                "reference": payment_reference, "status": payment_status}})
+
+            result = {
+                "ok": True, "status": "completed",
+                "operation_id": operation_id,
+                "vehicle_id": vehicle["id"],
+                "ticket_number": ticket
+            }
+
+        # ---------------- DELIVERY ----------------
+        elif operation_type == "delivery":
+            vehicle_id = data.get("vehicle_id")
+            try:
+                vehicle_id = int(vehicle_id)
+            except (ValueError, TypeError):
+                return save_conflict("Invalid vehicle ID.")
+
+            vehicle = con.execute(
+                "SELECT * FROM vehicles WHERE id=? AND COALESCE(archived,0)=0 FOR UPDATE",
+                (vehicle_id,)
+            ).fetchone()
+
+            if not vehicle:
+                return save_conflict("Vehicle not found on server.")
+
+            if vehicle["delivery_time"]:
+                return save_conflict("This vehicle has already been delivered by another operation.")
+
+            reason = str(data.get("delivery_reason", ""))
+            if reason not in ("normal_ticket", "missing_ticket", "without_ticket"):
+                return save_conflict("Invalid delivery ticket status.")
+
+            identity_type = str(data.get("delivery_identity_type", ""))
+            identity_number = str(data.get("delivery_identity_number", "")).strip()
+            country_code = str(data.get("delivery_country_code", "+971"))
+            mobile = ""
+
+            if reason != "normal_ticket":
+                if identity_type not in ("emirates_id", "passport", "driving_licence", "mobile"):
+                    return save_conflict("Select a valid identity type.")
+                if not identity_number:
+                    return save_conflict("Identity number is required.")
+
+                if identity_type == "mobile":
+                    allowed = ("+971", "+92", "+966", "+91", "+968", "+973", "+974", "+965", "+44", "+1")
+                    if country_code not in allowed:
+                        return save_conflict("Invalid mobile country code.")
+
+                    digits = "".join(ch for ch in identity_number if ch.isdigit())
+                    if identity_number.startswith("+"):
+                        mobile = "+" + digits
+                    elif digits.startswith("00"):
+                        mobile = "+" + digits[2:]
+                    elif digits:
+                        code_digits = country_code[1:]
+                        if digits.startswith(code_digits):
+                            mobile = "+" + digits
+                        else:
+                            if digits.startswith("0"):
+                                digits = digits[1:]
+                            mobile = country_code + digits
+
+                    if not 8 <= len(mobile) - 1 <= 15:
+                        return save_conflict("Invalid mobile number length.")
+                    identity_number = mobile
+
+            receiver_type = str(data.get("receiver_type", ""))
+            receiver_name = ""
+            staff_id = None
+            focal_id = None
+
+            if receiver_type == "staff":
+                try:
+                    staff_id = int(data.get("delivery_staff_id"))
+                except (ValueError, TypeError):
+                    return save_conflict("Select an active staff member.")
+
+                selected = con.execute(
+                    "SELECT * FROM staff WHERE id=? AND active=1",
+                    (staff_id,)
+                ).fetchone()
+                if not selected:
+                    return save_conflict("Selected delivery staff member is no longer active.")
+                receiver_name = selected["name"]
+                focal_id = selected["focal_id"]
+
+            elif receiver_type == "guest":
+                receiver_name = str(data.get("guest_receiver_name", "")).strip()
+                if not receiver_name:
+                    return save_conflict("Guest receiver name is required.")
+
+            elif receiver_type == "self":
+                receiver_name = "Self-Collected by Guest"
+            else:
+                return save_conflict("Select Staff, Guest or Self.")
+
+            delivery_date = str(data.get("delivery_date", ""))
+            delivery_hour = str(data.get("delivery_hour", ""))
+            delivery_minute = str(data.get("delivery_minute", ""))
+
+            try:
+                delivery_time = datetime.strptime(
+                    delivery_date + "T" + delivery_hour + ":" + delivery_minute,
+                    "%Y-%m-%dT%H:%M"
+                ).strftime("%Y-%m-%dT%H:%M")
+            except ValueError:
+                return save_conflict("Invalid delivery date or time.")
+
+            remarks = str(data.get("delivery_remarks", "")).strip()
+            delivery_operator_staff_id = None
+            delivery_operator_staff_name = username
+            if is_linked_staff_role():
+                delivery_operator_staff_id = get_current_staff_id(con)
+                operator = con.execute(
+                    "SELECT name FROM staff WHERE id=? AND active=1",
+                    (delivery_operator_staff_id,)
+                ).fetchone() if delivery_operator_staff_id is not None else None
+                if not operator:
+                    return save_conflict("Valet account is not linked to an active staff record.")
+                delivery_operator_staff_name = operator["name"]
+            payment_method = str(data.get("payment_method", "")).strip() or None
+            payment_reference = str(data.get("payment_reference", "")).strip() or None
+            payment_status = str(data.get("payment_status", "")).strip() or None
+            payment_amount_raw = str(data.get("payment_amount", "")).strip()
+            if payment_method not in (None, "Card", "Cash", "Online", "Bank"):
+                return save_conflict("Invalid payment method.")
+            if payment_status not in (None, "unpaid", "paid", "partial", "refunded"):
+                return save_conflict("Invalid payment status.")
+            try:
+                payment_amount = round(float(payment_amount_raw), 2) if payment_amount_raw else None
+                if payment_amount is not None and (payment_amount < 0 or payment_amount > 99999999):
+                    raise ValueError
+            except (TypeError, ValueError):
+                return save_conflict("Invalid payment amount.")
+
+            cur = con.execute("""
+                UPDATE vehicles SET
+                    delivery_time=?, delivery_staff_id=?, delivery_staff_name=?,
+                    delivery_focal_id=?, delivery_receiver_type=?, delivery_reason=?,
+                    delivery_identity_type=?, delivery_identity_number=?,
+                    delivery_mobile=?, delivery_remarks=?,
+                    delivery_operator_staff_id=?, delivery_operator_staff_name=?,
+                    payment_amount=COALESCE(?, payment_amount),
+                    payment_method=COALESCE(?, payment_method),
+                    payment_reference=COALESCE(?, payment_reference),
+                    payment_status=COALESCE(?, payment_status)
+                WHERE id=? AND COALESCE(archived,0)=0 AND (delivery_time IS NULL OR delivery_time='')
+            """, (
+                delivery_time, staff_id, receiver_name, focal_id, receiver_type,
+                reason, identity_type if reason != "normal_ticket" else None,
+                identity_number if reason != "normal_ticket" else None,
+                mobile, remarks,
+                delivery_operator_staff_id,
+                delivery_operator_staff_name,
+                payment_amount,
+                payment_method,
+                payment_reference,
+                payment_status,
+                vehicle_id
+            ))
+
+            if cur.rowcount != 1:
+                return save_conflict("Another phone has already delivered this vehicle.")
+
+            try:
+                if isinstance(data.get("condition_report"), dict):
+                    persist_condition_report(con, vehicle_id, "delivery",
+                                             data["condition_report"], username, session.get("role", ""))
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                con.rollback()
+                return save_conflict(str(exc))
+
+            event_type = (
+                "delivered_with_ticket"
+                if reason == "normal_ticket"
+                else "delivered_without_ticket"
+            )
+            con.execute("""
+                INSERT INTO vehicle_events
+                    (vehicle_id, event_type, event_time, staff_name, details, created_by)
+                VALUES (?, ?, ?, ?, jsonb_build_object(
+                    'ticket_status', ?::text, 'identity_type', ?::text,
+                    'identity_number', ?::text, 'mobile', ?::text,
+                    'receiver_type', ?::text, 'receiver_name', ?::text,
+                    'remarks', ?::text, 'delivery_operator_staff_id', ?::text,
+                    'delivery_operator_staff_name', ?::text, 'payment_amount', ?::text,
+                    'payment_method', ?::text, 'payment_reference', ?::text,
+                    'payment_status', ?::text
+                ), ?)
+            """, (
+                vehicle_id, event_type, delivery_time, receiver_name,
+                reason, identity_type if reason != "normal_ticket" else None,
+                identity_number if reason != "normal_ticket" else None,
+                mobile, receiver_type, receiver_name, remarks,
+                str(delivery_operator_staff_id) if delivery_operator_staff_id is not None else None,
+                delivery_operator_staff_name,
+                str(payment_amount) if payment_amount is not None else None,
+                payment_method, payment_reference, payment_status, username
+            ))
+            write_audit_log(con, "vehicle_deliver_offline_sync", "success", "vehicle", vehicle_id,
+                            {"operation_id": operation_id, "receiver_type": receiver_type,
+                             "receiver_name": receiver_name,
+                             "delivery_operator_staff_id": delivery_operator_staff_id,
+                             "delivery_operator_staff_name": delivery_operator_staff_name,
+                             "payment": {
+                                "amount": payment_amount, "method": payment_method,
+                                "reference": payment_reference, "status": payment_status}})
+
+            result = {
+                "ok": True, "status": "completed",
+                "operation_id": operation_id,
+                "vehicle_id": vehicle_id
+            }
+
+        # ---------------- HOTEL GUEST CHECKOUT ----------------
+        else:
+            guest_name = str(data.get("guest_name", "")).strip()
+            room = str(data.get("room_number", "")).strip()
+            remarks = str(data.get("remarks", "")).strip()
+
+            if not guest_name and not room:
+                return save_conflict("Guest name or room number is required.")
+
+            match_name = bool(guest_name)
+            if not guest_name:
+                guest_name = "Guest in Room " + room
+
+            checkout_date = str(data.get("checkout_date", ""))
+            checkout_time = str(data.get("checkout_time", ""))
+
+            try:
+                checkout_datetime = datetime.strptime(
+                    checkout_date + "T" + checkout_time,
+                    "%Y-%m-%dT%H:%M"
+                ).strftime("%Y-%m-%dT%H:%M")
+            except ValueError:
+                return save_conflict("Valid check-out date and time are required.")
+
+            staff_name = username
+            if is_linked_staff_role():
+                staff_id = get_current_staff_id(con)
+                if staff_id is None:
+                    return save_conflict("Staff account is not linked to an active staff record.")
+                staff = con.execute(
+                    "SELECT name FROM staff WHERE id=? AND active=1",
+                    (staff_id,)
+                ).fetchone()
+                if not staff:
+                    return save_conflict("Staff member is no longer active.")
+                staff_name = staff["name"]
+
+            checkout = con.execute("""
+                INSERT INTO hotel_guest_checkouts
+                    (guest_name, room_number, checkout_time,
+                     checkout_staff_name, checkout_by, remarks)
+                VALUES (?, ?, ?, ?, ?, ?)
+                RETURNING id
+            """, (
+                guest_name, room or None, checkout_datetime,
+                staff_name, username, remarks or None
+            )).fetchone()
+
+            sql = """
+                UPDATE vehicles SET guest_checkout_id=?
+                WHERE guest_checkout_id IS NULL
+                  AND (delivery_time IS NULL OR delivery_time='')
+            """
+            params = [checkout["id"]]
+
+            if room:
+                sql += " AND room_number=?"
+                params.append(room)
+            if match_name:
+                sql += " AND guest_name=?"
+                params.append(guest_name)
+
+            linked = con.execute(sql, tuple(params)).rowcount
+
+            result = {
+                "ok": True, "status": "completed",
+                "operation_id": operation_id,
+                "checkout_id": checkout["id"],
+                "linked_vehicles": linked
+            }
+
+        con.execute("""
+            UPDATE offline_sync_operations
+            SET status='completed', result=?::jsonb, completed_at=NOW()
+            WHERE operation_id=?
+        """, (json.dumps(result), operation_id))
+
+        con.commit()
+        return jsonify(result), 200
+
+    except Exception:
+        con.rollback()
+        app.logger.exception("Offline sync operation failed")
+        return jsonify({"ok": False, "message": "Sync failed. Operation can be retried."}), 500
+    finally:
+        con.close()
+
+
+
+
+@app.route("/api/offline-bootstrap", methods=["GET"])
+def offline_bootstrap_api():
+    if not session.get("user"):
+        return jsonify({"ok": False, "message": "Login required"}), 401
+
+    con = database()
+    try:
+        staff_rows = con.execute("""
+            SELECT id, name, focal_id
+            FROM staff
+            WHERE active=1
+            ORDER BY name
+        """).fetchall()
+
+        staff = [
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "focal_id": row["focal_id"]
+            }
+            for row in staff_rows
+        ]
+
+        role = session.get("role")
+        own_staff_id = (
+            get_current_staff_id(con)
+            if is_linked_staff_role() else None
+        )
+
+        payload = {
+            "ok": True,
+            "version": 1,
+            "username": session.get("user"),
+            "role": role,
+            "permissions": {
+                "operate": has_permission("operate"),
+                "view_all_vehicles": has_permission("view_all_vehicles"),
+                "can_search_all": has_permission("view_all_vehicles"),
+                "guest_checkout": has_permission("guest_checkout")
+            },
+            "own_staff_id": own_staff_id,
+            "staff": staff,
+            "next_ticket": get_next_ticket(con),
+            "options": {
+                "emirates": [
+                    "Dubai", "Abu Dhabi", "Sharjah", "Ajman",
+                    "Umm Al Quwain", "Ras Al Khaimah", "Fujairah",
+                    "Saudi Arabia", "Qatar", "Oman", "Bahrain", "Kuwait"
+                ],
+                "categories": [
+                    "Private", "Taxi", "Limousine", "Commercial", "Other"
+                ],
+                "colors": [
+                    "White", "Black", "Silver", "Grey", "Red", "Blue",
+                    "Brown", "Gold", "Green", "Other"
+                ],
+                "guests": [
+                    "Room Guest", "Visitor", "Restaurant", "Club",
+                    "Mall", "Meeting", "Coffee Shop", "Other"
+                ],
+                "shifts": ["Morning", "Afternoon", "Night"],
+                "ticket_types": ["with_ticket", "without_ticket"],
+                "delivery_reasons": [
+                    "normal_ticket", "missing_ticket", "without_ticket"
+                ],
+                "identity_types": [
+                    "emirates_id", "passport", "driving_licence", "mobile"
+                ],
+                "mobile_codes": [
+                    "+971", "+92", "+966", "+91", "+968",
+                    "+973", "+974", "+965", "+44", "+1"
+                ],
+                "car_types": [
+                    "Toyota", "Nissan", "Hyundai", "Kia", "Chevrolet",
+                    "Mazda", "Honda", "Mitsubishi", "Lexus", "BMW",
+                    "Mercedes-Benz", "Audi", "Ford", "GMC", "Jeep",
+                    "Land Rover", "Range Rover", "Porsche", "Volkswagen",
+                    "Suzuki", "Isuzu", "Infiniti", "Genesis", "Cadillac",
+                    "Dodge", "Chrysler", "Subaru", "Volvo", "Peugeot",
+                    "Renault", "Skoda", "Tesla", "BYD", "Changan", "MG",
+                    "Geely", "Haval", "GAC", "Jetour", "Chery", "JAC",
+                    "Foton", "Lincoln", "Mini", "Ferrari", "Lamborghini",
+                    "Bentley", "Rolls-Royce", "Other"
+                ]
+            }
+        }
+
+        response = jsonify(payload)
+        response.headers["Cache-Control"] = "no-store, private"
+        return response
+
+    finally:
+        con.close()
+
+
+
+
+@app.route("/api/offline-vehicles", methods=["GET"])
+def offline_vehicle_cache_api():
+    if not session.get("user"):
+        return jsonify({"ok": False, "message": "Login required"}), 401
+
+    try:
+        offset = int(request.args.get("offset", "0"))
+        limit = int(request.args.get("limit", "500"))
+        if offset < 0 or limit < 1:
+            raise ValueError
+        limit = min(limit, 1000)
+    except (ValueError, TypeError):
+        return jsonify({"ok": False, "message": "Invalid page settings"}), 400
+
+    con = database()
+    try:
+        scope_sql = ""
+        if not has_permission("view_all_vehicles"):
+            scope_sql = " AND 1=0"
+
+        total_row = con.execute(
+            "SELECT COUNT(*) AS total FROM vehicles WHERE COALESCE(archived,0)=0" + scope_sql
+        ).fetchone()
+        total = total_row["total"] or 0
+
+        rows = con.execute("""
+            SELECT
+                id,
+                ticket_number,
+                plate_number,
+                plate_code,
+                emirate,
+                emirate_arabic,
+                plate_category,
+                car_type,
+                color,
+                guest_type,
+                received_time,
+                received_staff_id,
+                received_staff_name,
+                shift,
+                guest_name,
+                room_number,
+                parking_location,
+                received_ticket_type,
+                received_by_type,
+                payment_amount,
+                payment_method,
+                payment_reference,
+                payment_status,
+                payment_archived,
+                delivery_time,
+                delivery_staff_id,
+                delivery_staff_name,
+                delivery_operator_staff_id,
+                delivery_operator_staff_name,
+                delivery_receiver_type,
+                delivery_reason,
+                delivery_remarks,
+                guest_checkout_id
+            FROM vehicles
+            WHERE COALESCE(archived,0)=0
+        """ + scope_sql + """
+            ORDER BY id DESC
+            LIMIT ? OFFSET ?
+        """, (limit, offset)).fetchall()
+
+        vehicles = [dict(row) for row in rows]
+        for vehicle in vehicles:
+            if not has_permission("edit_payments") or vehicle.get("payment_archived"):
+                for field in ("payment_amount", "payment_method", "payment_reference", "payment_status"):
+                    vehicle[field] = None
+
+        response = jsonify({
+            "ok": True,
+            "username": session.get("user"),
+            "offset": offset,
+            "limit": limit,
+            "total": total,
+            "has_more": offset + len(vehicles) < total,
+            "vehicles": vehicles
+        })
+        response.headers["Cache-Control"] = "no-store, private"
+        return response
+
+    finally:
+        con.close()
+
+
+if os.environ.get("IPS_SKIP_SETUP", "").strip() != "1":
+    setup()
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=8000, debug=False)

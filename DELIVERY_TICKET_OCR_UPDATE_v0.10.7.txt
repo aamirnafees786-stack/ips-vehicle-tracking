@@ -1,0 +1,31 @@
+IPS VEHICLE TRACKING SYSTEM - DELIVERY TICKET OCR UPDATE
+Version: v0.10.7
+Base: v0.10.6
+
+Added to Vehicle Delivery:
+- Camera / gallery image selection for parking ticket photos.
+- Browser-side Tesseract OCR for English + Arabic.
+- Image enhancement pass (original + grayscale/contrast-enhanced).
+- Editable full OCR text and editable parsed-field review text.
+- Attempts to identify labeled ticket number, plate number/code, guest name,
+  room number, emirate/country, car make/model, colour, and parking location.
+- OCR is read-only: it does not update the vehicle database, ticket number,
+  selected vehicle, or vehicle association. Compare the scan with the saved
+  Vehicle Details before confirming delivery.
+- Existing barcode delivery scanner and delivery form workflow are preserved.
+
+Limitations / verification:
+- Handwritten text may be misread; no accuracy guarantee.
+- OCR confidence is the OCR engine's score, not a guarantee of correctness.
+- OCR runs in the browser; the selected image is not uploaded by this feature.
+- Tesseract.js and language data may require an internet connection to load.
+- Real-device camera/gallery and UAE/GCC parking-ticket sample testing is still
+  required before production use.
+
+Checks completed:
+- Python unit tests: 165 passed.
+- Python compileall: passed.
+- Delivery OCR JavaScript syntax check with Node: passed.
+- ZIP integrity check: passed.
+
+No database schema, production database, deployment, or credentials were changed.

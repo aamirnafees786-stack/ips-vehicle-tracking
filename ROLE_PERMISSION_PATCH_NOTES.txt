@@ -1,0 +1,240 @@
+IPS VEHICLE TRACKING SYSTEM — LOCAL WORKING COPY PATCH NOTES
+Patch version: 0.2
+Date: 10 December 2026
+
+SCOPE AND SAFETY
+- Changes were made only in this extracted working copy.
+- The original uploaded source ZIP remains unchanged.
+- No live database was connected or changed.
+- No production deployment, GitHub push, or live configuration change was performed.
+- New database columns are added by the application's setup() migration when this code is run against a database. That migration has NOT been run against production.
+
+CHANGES CARRIED FORWARD FROM PATCH 0.1
+1. Added canonical roles: Admin (legacy internal GM/admin compatibility), IPS Area Manager, Supervisor / Team Leader, Security Staff, and Valet Staff.
+2. Added a fixed role permission matrix. Canonical roles cannot be elevated by per-user custom permission overrides.
+3. Removed the generic legacy `staff` automatic permission bypass for vehicle operations and all-vehicle visibility. Unknown and retired roles deny by default.
+4. Added explicit Security Staff / Valet Staff selection and authorized staff-role reassignment.
+5. Enforced account limits: 1 IPS Area Manager, 1 Supervisor / Team Leader, 2 Security Staff, 4 Valet Staff; additional Admin account creation blocked.
+6. Updated staff account lifecycle support for the two approved staff roles.
+7. Added independent barcode, QR, photo-plate scanner, ticket-setting and old-data permissions; scanner routes enforce permissions server-side.
+8. Gated guest check-out in online and offline sync paths and offline bootstrap/handler.
+9. IPS Area Manager can manage approved vehicle-tracking functions and staff/accounts within the fixed structure, but cannot receive, park/check-in or deliver vehicles.
+10. Supervisor / Team Leader cannot receive/deliver, guest check out, use barcode/QR scanner or access ticket settings; can use Photo Plate Scanner and approved monitoring/management permissions.
+11. Security Staff remains read-only and can use Central Barcode / QR Scanner.
+12. Valet Staff can receive/deliver and use barcode/QR/photo scanners and ticket settings; cross-staff guest/payment correction is enabled.
+
+NEW IN PATCH 0.2 — VEHICLE CORRECTION, PAYMENTS AND ARCHIVE
+1. Added an online vehicle correction screen at `/edit_vehicle/<id>`.
+2. Supervisor / Team Leader, IPS Area Manager and Admin can correct approved vehicle details and payment details. Valet Staff are restricted to guest name, room number and payment fields, including records handled by another Valet Staff member. Security Staff cannot edit.
+3. Every correction requires a reason and records old value, new value, editor, role, time and target vehicle in audit history. Edit operations lock the row while the correction is applied.
+4. Added payment fields to each vehicle record: amount, method (Card/Cash/Online/Bank), transaction/bill reference and status (unpaid/paid/partial/refunded).
+5. Payment can be entered during receiving or delivery in the online workflow. The offline workspace now captures the same fields and sends them through the sync API with validation.
+6. Added recoverable vehicle archive and restore routes, with actor, time and reason recorded in audit history. Archived vehicles are excluded from normal dashboard/search/report/offline-cache results.
+7. Added a separate recoverable payment archive and restore workflow. Supervisor / Team Leader, IPS Area Manager and Admin can archive/restore payment records; Valet Staff cannot. Archived payment details are hidden from editing and from offline cache data.
+8. Added archived vehicle/payment review pages and dashboard shortcuts.
+9. Added a separate `delivery_operator_staff_id` / `delivery_operator_staff_name` to record the logged-in Valet Staff member who actually performed delivery, separately from the person who receives/collects the vehicle (`delivery_staff_id` / `delivery_staff_name`). The original receiving staff attribution remains separate and is not changed by correction.
+10. Staff-wise delivered totals now count the actual delivery operator. Dashboard and CSV/PDF reports distinguish “Vehicle Collected By” from “Actual Delivered By”. Offline delivery sync also records the actual operator and audit details.
+
+PAYMENT MODEL LIMITATION
+- Patch 0.2 stores one current payment record per vehicle in payment columns on the vehicle row. It supports amount/method/reference/status correction and recoverable payment archive. It is not yet a multi-transaction payment ledger for multiple separate payments against one vehicle.
+- Existing historical delivery records will have no `delivery_operator_staff_id` until new deliveries are performed; old `delivery_staff_id` values represented the receiving/collecting person and are intentionally not reinterpreted as the actual Valet operator.
+
+TESTS AND STATIC VERIFICATION
+- Combined test suite: 56/56 passed (original tests plus role and vehicle-record-control tests).
+- `python -m compileall -q .`: passed.
+- `node --check static/offline-work.js`: passed.
+- Jinja template parsing: passed with no template syntax errors.
+- Static SQL placeholder count check: no mismatches found for constant SQL execute calls.
+- Final v0.2 ZIP was extracted into a fresh verification directory and all 56 tests, compileall and JavaScript syntax checks passed again.
+
+IMPORTANT MIGRATION LIMITATION
+- Existing database accounts have NOT been reclassified. Old generic `staff` and retired legacy manager roles now receive no automatic access until an authorized account administrator reassigns the linked staff accounts to the correct approved role.
+- The uploaded ZIP does not contain the live production database, so current account counts and actual role assignments could not be verified.
+- The source app's setup() function will add the new columns when run against a database. This was not executed against production. First run against a safe database copy and verify backups/migrations.
+- The patch is a local working copy only. It must be backed up and tested against a safe database copy before any production use.
+
+NOT YET IMPLEMENTED / NOT PROVEN BY THIS PATCH
+- Vehicle damage schematic, touch-marking, receiving/delivery condition reports and photo capture/access rules.
+- Second-vehicle approval/revocation workflow.
+- Long-parking 7-day/15-day alert engine, separate Without Ticket and Wrong Parking lists, and manual observation records.
+- Staff activity/attendance view and Emirates ID/driving licence expiry reminders and expired-document list (vehicle-tracking monitoring only; no HR management).
+- Police fine manual-check workflow and verified official URL.
+- Full popup/bell notification history and live activity notifications.
+- Biometric/fingerprint login verification with normal password fallback.
+- Real-device end-to-end offline/reconnect tests.
+- A multi-transaction payment ledger; current implementation is one payment record per vehicle.
+
+NEXT SAFE STEP
+- Continue with the next confirmed vehicle-tracking feature set (damage/condition records, second-vehicle approvals, long-parking/without-ticket/wrong-parking alerts, and notifications) using the same working copy and tests. Do not deploy or run the setup migration on production without explicit approval.
+
+PATCH 0.3 — VEHICLE CONDITION / DAMAGE REPORTS (LOCAL WORKING COPY)
+1. Added `vehicle_condition_reports` database table for separate receiving and delivery condition reports, damage positions, condition category, remarks, attached image bytes/type/name, creator, role and timestamp.
+2. Added `/vehicle_condition/<vehicle_id>` with a touch-friendly top-view vehicle diagram. Staff can tap multiple points (up to 100) to mark damage locations; coordinates are validated server-side.
+3. Added the requested condition categories: Neat & Clean; Major/Normal Scratch; Major/Normal Dent; Major/Normal Damage; Broken; Missing; Door Not Closing; Door Not Opening; Other.
+4. Added optional JPG/PNG/WEBP photo attachment (maximum 5 MB) with MIME allow-list and file-signature checks. Photos are stored in the database, not a public upload folder.
+5. Added `/vehicle_condition_photo/<report_id>` with permission enforcement, `nosniff`, and private/no-store response headers.
+6. Role boundary: Valet Staff can create receiving/delivery reports and view authorized photos; Supervisor / Team Leader can view condition reports but cannot view photos; IPS Area Manager and Admin can view reports/photos; Security Staff cannot access condition reports under the existing role matrix.
+7. Condition report creation is audited with report ID, stage, category, damage-mark count, photo-attached flag, reason, actor and timestamp.
+8. Added access links from vehicle search results and the vehicle delivery form. The stage is selected explicitly on the report form.
+
+PATCH 0.3 LIMITATIONS / NEXT WORK
+- This is a standalone condition-report screen linked from search and delivery; it is not yet embedded directly into the receiving form or the printed valet ticket reverse.
+- Condition reports/photos are not yet part of offline capture/sync.
+- The diagram currently records tap positions on a top-view vehicle silhouette; a more detailed front/back/side ticket schematic and editing/removal of individual marks remain future work.
+- No live database migration or deployment has been run. `setup()` will create the new table/index when run against a database; test on a backed-up staging copy first.
+
+PATCH 0.3 TESTS / STATIC VERIFICATION
+- Combined suite: 67/67 passed.
+- `python -m compileall -q .`: passed.
+- `node --check static/offline-work.js`: passed.
+- Jinja parsing for the new condition-report and vehicle-search templates: passed.
+- Working copy remains local only; no production DB, GitHub or deployment changes.
+
+PATCH 0.4 — SECOND VEHICLE APPROVAL / ROOM-LEVEL ENFORCEMENT (LOCAL WORKING COPY)
+1. Added `second_vehicle_approvals` table with room number, approval reason, approver username/role/time, usage vehicle/time, revoker username/role/time and revocation reason.
+2. Added `/second_vehicle_approvals` page, visible only to roles with `approve_second_vehicle` permission. Supervisor / Team Leader, IPS Area Manager and Admin can approve; Security Staff and Valet Staff cannot.
+3. Approval can be created only when exactly one non-archived vehicle is currently parked for that room. Each approval is single-use and is consumed by the next accepted second-vehicle receiving operation.
+4. Online `/receive` and offline receiving sync both enforce the same room rule. A second parked vehicle requires an unused approval; a third parked vehicle is blocked. A `Room Guest` entry must include its room number so the room rule cannot be bypassed by omitting it.
+5. Approval and use are audited. Each approval records reason, approver, role and timestamp; consumption records the vehicle ID and room.
+6. Added `/revoke_second_vehicle_approval/<id>` for authorized roles. Revocation requires a reason and applies only to an unused approval; used approvals remain in history and cannot be retroactively revoked.
+7. Unused approvals automatically expire and are audit-logged if the room has no parked vehicle remaining before the approval is used.
+8. Added a permission-controlled dashboard shortcut and an approval history page showing currently parked room counts and approval usage/revocation state.
+9. Online receiving and offline sync lock the vehicles table while checking/consuming approvals to reduce concurrent duplicate room admissions.
+
+PATCH 0.4 LIMITATIONS
+- Room-level enforcement relies on a supplied room number. Room Guest entries now require one; visitor/restaurant/other guest types may not have a room number and are not room-counted.
+- Approval applies to one additional vehicle and is single-use. It does not retroactively change already parked records or approve a third vehicle.
+- No production migration or deployment was run. `setup()` creates the approval table/index on startup; test against a backed-up staging database first.
+- Approval notifications are not yet connected to the bell/popup notification system.
+
+PATCH 0.4 VERIFICATION
+- Combined suite: 79/79 passed.
+- `python -m compileall -q .`: passed.
+- `node --check static/offline-work.js`: passed.
+- Working copy remains local only; no production DB, GitHub or deployment changes.
+
+PATCH 0.5 — LONG-PARKING ALERTS AND MANUAL PARKING OBSERVATIONS (LOCAL WORKING COPY)
+1. Added `parking_alerts` with one unique durable alert per vehicle for each threshold (`7_day`, `15_day`). Alerts store the received-time snapshot, age in days and creation time. Unique `(vehicle_id, alert_type)` plus `ON CONFLICT ... RETURNING` prevents duplicate notifications under concurrent requests.
+2. Added `refresh_long_parking_alerts()`. It checks non-archived, still-pending vehicle records and creates the 7-day alert at age >= 7 days and the stronger 15-day alert at age >= 15 days. Delivered and archived vehicles are excluded.
+3. Alert refresh runs automatically during authenticated app use, at most once every five minutes per session. It is request-driven; there is no external scheduler/background daemon yet, so alerts are not generated while the application receives no authenticated requests.
+4. Added `/parking_monitoring` and a permission-controlled dashboard shortcut. It shows pending long-parking vehicles, days parked, room/guest, parking location, receiving time/staff, 7/15-day state and a durable alert history.
+5. Added separate verified receiving Without Ticket records sourced from the real `vehicles` table, separate manual Without Ticket observations, and separate manual Wrong Parking observations.
+6. Added `parking_observations` to record manually observed plate, plate code, emirate, vehicle description, room, guest, contact, location, notes, observation timestamp, status and creator username/role. Manual observations are deliberately not inserted into `vehicles` and are visibly distinguished from verified hotel receiving records.
+7. Valet Staff and authorized managers/supervisor can create manual observations. Security Staff remains read-only and cannot create or resolve observations. Supervisor / Team Leader, IPS Area Manager and Admin can resolve an active observation with a required note; actor/time/reason are audited.
+8. Added separate active lists for manual Wrong Parking and manual Without Ticket observations. Resolved observations remain in the database and audit history.
+9. Added 15 new source-level tests for alert thresholds, deduplication, audit, request-triggered refresh, role boundaries, manual observation separation and resolution.
+
+PATCH 0.5 LIMITATIONS
+- Alert refresh is automatic during authenticated app activity (five-minute per-session throttle), not a continuously running background scheduler. If the app is idle/no authenticated request occurs, the threshold alert is created on the next authenticated request.
+- Alerts currently have durable history and a dashboard monitoring page; the top-bar notification bell, popup/toast delivery and live receiving/delivery event feed are still pending.
+- Manual observations are not verified vehicle receiving records, do not reserve a room and do not participate in room-level second-vehicle enforcement.
+- No production migration or deployment has been run. `setup()` creates the two new tables/indexes on startup; test first on a backed-up staging database.
+
+PATCH 0.5 VERIFICATION
+- Combined suite: 94/94 passed.
+- `python -m compileall -q .`: passed.
+- `node --check static/offline-work.js`: passed.
+- New Parking Monitoring Jinja template parsed successfully.
+- Local working copy only. No live DB connection, production migration, GitHub push or deployment was performed.
+
+
+PATCH 0.6 — NOTIFICATION BELL, HISTORY AND LIVE ACTIVITY (LOCAL WORKING COPY)
+1. Added `app_notifications` for durable role-scoped in-app notifications and `app_notification_reads` for per-user read state. Notifications are stored in the same transaction as the vehicle/parking event that creates them.
+2. Added authenticated `/api/notifications` feed, role filtering, unread count, and a 40-item recent history. A user can only read notifications whose target-role list includes their current account role.
+3. Added CSRF-protected mark-one-read and mark-all-read API endpoints. Read state is per username and idempotent.
+4. Added a responsive top-right notification bell/panel to authenticated HTML pages. The panel shows unread count, title, message and timestamp; selecting an item marks it read and follows only a local relative action path.
+5. Added 30-second feed polling, in-app toast popups for newly arriving events, and optional native browser notifications only when the browser permission has already been granted. The app does not automatically request browser notification permission.
+6. Added notification events for vehicle receiving, vehicle delivery, guest checkout and 7-day/15-day long-parking alerts. Long-parking alerts are scoped to roles with `view_long_parking`; operational activity events are sent to the fixed approved account roles.
+7. Added 13 source-level tests covering schema, role filtering, event generation, authenticated feed, read-state security/idempotency, frontend polling and safe local navigation.
+
+PATCH 0.6 LIMITATIONS
+- Live updates are polling-based (30 seconds), not WebSocket/push delivery. The in-app toast appears while an authenticated page is open. Native browser notifications appear only if the user/browser previously granted notification permission; this patch does not ask for it.
+- Notification generation depends on the event path being executed. Existing historical events are not backfilled into the notification table.
+- Long-parking alert creation remains request-driven at most once per five minutes per session; no external background scheduler was added.
+- The new notification tables are created by `setup()`. No production migration, live database connection, GitHub push or deployment was performed. Run only against a backed-up staging database first.
+
+PATCH 0.6 VERIFICATION
+- Combined suite: 107/107 passed (94 prior tests plus 13 notification tests).
+- `python -m compileall -q .`: passed.
+- `node --check static/offline-work.js`: passed.
+- `node --check static/ips-notifications.js`: passed.
+- The local working copy only was changed; no production DB or deployment was touched.
+
+PATCH 0.7 — STAFF LOGIN ACTIVITY & DOCUMENT EXPIRY MONITORING (LOCAL WORKING COPY)
+1. Added `staff_activity` for append-only login, logout and eight-hour session-expiry events, including username, linked staff name/ID when available, role, timestamp and source. Password values are never stored in this activity table.
+2. Successful password login and explicit logout write staff activity in the same transaction as their existing audit event. Eight-hour session expiry is also recorded before the session is cleared.
+3. Added `staff_documents` for Emirates ID number/expiry, driving licence number/expiry, mobile number, joining date and last-updated attribution. These details are stored separately from the core staff row.
+4. Added `staff_document_alerts` with deduplication per staff/document/alert/expiry date. The system generates a reminder exactly 7 days before expiry, an expiry-day alert, and an expired-document alert after the expiry date.
+5. Document alerts create role-scoped in-app notifications for accounts with `view_document_expiry` permission (Admin, IPS Area Manager and Supervisor / Team Leader under the fixed role matrix).
+6. Added `/staff_monitoring` with login/logout/session-expiry history and Emirates ID / driving licence expiry lists. Supervisor / Team Leader can view documents and activity but cannot edit staff details. Admin and IPS Area Manager can enter/update document dates and contact details.
+7. Document updates are audited with old/new expiry dates. Historical alerts for superseded expiry dates remain stored but are not shown as current alerts after a document date is updated.
+8. Added a permission-controlled dashboard shortcut. No shift/roster, leave, HR approval or unrelated department workflows were added.
+9. Added 13 source-level tests for schema, login/logout/timeout logging, role gates, edit restrictions, alert thresholds, deduplication, notifications and stale-alert filtering.
+
+PATCH 0.7 LIMITATIONS
+- Expiry checks run when an authorized user opens Staff Monitoring. They are not yet driven by an external daily scheduler, so an alert is created on the next visit after a threshold date if the app has been idle.
+- The patch stores document numbers and expiry dates, not uploaded scans/images of the ID/licence documents. Document file upload and staff profile photo remain separate future work.
+- Login/logout activity records new events only; older audit history is not backfilled into the new activity table.
+- Staff activity captures app login/logout and the existing eight-hour session timeout. It does not infer attendance, physical presence, shift start/end or activity outside this app.
+- No production migration, live database connection, GitHub push or deployment was run. The new tables are created by `setup()` when the app is started against its configured database; use a backed-up staging copy first.
+
+PATCH 0.7 VERIFICATION
+- Combined suite: 120/120 passed (107 previous tests plus 13 staff-monitoring tests).
+- `python -m compileall -q .`: passed.
+- `node --check static/offline-work.js`: passed.
+- `node --check static/ips-notifications.js`: passed.
+- Staff Monitoring Jinja template parse: passed.
+- Working copy remains local only; no production DB or deployment changes.
+10. Supervisor / Team Leader's staff activity and document views are limited to Valet Staff only. Supervisor notifications are likewise excluded for non-Valet document alerts. IPS Area Manager and Admin retain the wider staff-monitoring view.
+
+PATCH 0.8 — RECEIVING / DELIVERY CONDITION CAPTURE, PRINTABLE TICKET REVERSE & OFFLINE SYNC
+1. Embedded a receiving condition section directly in the Vehicle Receiving form. It captures condition category, touch-marked vehicle diagram positions, remarks, inspection reason and optional JPG/PNG/WEBP photo (max 5 MB).
+2. Embedded a separate delivery condition section in the Vehicle Delivery form with its own damage marks, category, remarks, reason and optional photo. Receiving and delivery reports remain separate rows/stages.
+3. Added shared `persist_condition_report()` validation/persistence for online and offline paths. It validates the allow-listed condition categories, at most 100 diagram points, coordinate bounds, required reason, photo size, MIME and file signature. Report creation is included in the vehicle operation transaction and audited with actor/role, stage, category, mark count, photo flag and reason.
+4. Extended offline receiving and delivery forms to capture the same condition category, diagram points, remarks, reason and optional photo. Offline photos are converted to base64 inside the encrypted IndexedDB vault and sent only through the authenticated offline sync API. The server decodes and validates the image before storing it in the condition report table.
+5. Added `/print_ticket/<vehicle_id>` with a two-sheet printable valet ticket: front contains ticket/vehicle/guest/room/receiving details and signature lines; reverse contains separate receiving (red marks) and delivery (blue marks) damage diagrams, condition labels, remarks and inspection signature lines. Added print links to vehicle search and delivery pages.
+6. Bumped the PWA cache name to `ips-pwa-v3-condition` and the offline JS asset version so the updated offline capture UI is fetched after service-worker activation.
+7. Existing role boundaries remain: report creation is part of permitted receiving/delivery operations; Supervisor can view condition records but not photos; Security Staff cannot create/view condition reports under the existing permission matrix. The printable reverse shows diagram/condition data only and does not expose attached photo bytes.
+
+PATCH 0.8 LIMITATIONS
+- The printed ticket is a browser-print layout with front and reverse as two print pages; physical duplex alignment depends on the selected printer/paper settings. No printer hardware has been tested.
+- Offline condition/photo capture and sync are covered by source-level and syntax tests, but no real-device offline/reconnect or live database test has been run.
+- Condition photo is optional. Reports are recorded at receive/delivery with a default inspection reason and default `Neat & Clean` category unless staff changes it.
+- Existing condition reports are not rewritten or backfilled. The standalone condition-report screen remains available for additional follow-up reports.
+- No production migration, live DB connection, GitHub push or deployment was performed. Existing `vehicle_condition_reports` table is reused; no new schema table is required for this patch.
+
+PATCH 0.8 VERIFICATION
+- Combined suite: 127/127 passed (121 prior tests plus 6 new condition-integration tests).
+- `python -m compileall -q .`: passed.
+- `node --check static/offline-work.js`, `static/ips-notifications.js` and `static/service-worker.js`: passed.
+- Jinja parse checks for Delivery form and printable ticket template: passed.
+- Fresh ZIP extraction and complete test rerun required before release packaging.
+- Local working copy only. No production DB, deployment or GitHub changes.
+
+PATCH 0.9 - DUBAI POLICE FINE CHECK WORKFLOW
+Date: 2026-12-10
+Base: IPS Vehicle Tracking Working Copy v0.8
+
+Completed:
+- Added vehicle_fine_checks append-only history table linked to vehicle records.
+- Added /vehicle_fine_check/<vehicle_id> with permission enforcement.
+- Added vehicle-search action for authorized users.
+- Verified current official Dubai Police service information page and linked it from IPS:
+  https://www.dubaipolice.gov.ae/app/services/?serv=1
+- Staff manually open the official service and record the result in IPS; IPS does not scrape, bypass CAPTCHA, or claim live access to Dubai Police fine data.
+- Recorded statuses: no fines found, fine found, unable to check, and review required.
+- Captured search method, amount (AED), fine reference, fine date, details, remarks, checker username/role, and timestamp.
+- Added validation for status, method, amount, date, and required remarks.
+- Every saved check writes an audit log in the same transaction; history is retained and shown latest-first.
+- Police fine check access: Admin, IPS Area Manager, Supervisor / Team Leader. Security Staff and Valet Staff denied.
+- No payment collection, fine payment, or deletion feature added.
+
+Validation:
+- 136/136 automated tests pass after adding 9 new fine-check tests.
+- Python compileall and JavaScript syntax checks pass.
+- No production database connection, migration, or deployment performed.
+
+Remaining:
+- Run database migration on a non-production test database and test the route end-to-end with realistic vehicle data.
+- Confirm Dubai Police service navigation and required CAPTCHA/login flow on a real mobile device.
+- Production deployment requires explicit approval and a separate backup/migration plan.

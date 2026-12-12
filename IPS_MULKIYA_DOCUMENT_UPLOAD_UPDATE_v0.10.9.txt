@@ -1,0 +1,35 @@
+IPS VEHICLE TRACKING SYSTEM — MULKIYA DOCUMENT UPLOAD
+Version: v0.10.9
+Base: v0.10.8
+
+IMPLEMENTED LOCALLY
+- Added a dedicated Mulkiya / Registration Documents page linked from the vehicle details view.
+- Supports PDF, JPG, PNG and WEBP uploads up to 10 MB.
+- Validates file MIME type against file signatures; rejects empty, oversized, unsupported and mismatched files.
+- Stores document bytes in a dedicated vehicle_mulkiya_documents database table, not in a public/static folder.
+- Supports multiple document uploads per vehicle and retains uploader, role, filename, MIME type and upload timestamp.
+- Download endpoint requires the existing view_vehicle_photos permission (or Admin); upload requires receive_vehicle permission (or Admin).
+- CSRF protection uses the application's existing global form protection.
+- Responses use private/no-store caching and nosniff headers. Download filenames are sanitized.
+- Upload and blocked access events are recorded in the existing audit log without recording document contents.
+- Added idempotent staging-only migration; staging bootstrap includes it. Application setup also creates the table for a fresh schema.
+- Enabled RLS and revoked direct anon/authenticated access to the document table; application server accesses it through its configured database connection.
+
+PRESERVED
+- Existing Mulkiya number and expiry fields from v0.10.8.
+- Existing vehicle condition photo storage and permission rules.
+- Existing guest contact, vehicle make/model, key status, issue details, payment, receive/delivery, offline sync and ticket workflows.
+- No columns or existing vehicle records are dropped or overwritten.
+
+LIMITATIONS / PENDING
+- Mulkiya document upload requires an online connection; file uploads are not queued in the offline-work sync yet.
+- Real Supabase staging migration and real-device upload/download testing remain pending.
+- Biometric login is not implemented. It requires a secure WebAuthn/passkey ceremony and the final HTTPS app domain (RP ID/origin); password login must remain available as fallback.
+- No staging or production database migration was executed. No deployment or GitHub push was performed.
+
+VERIFICATION
+- Full Python unit suite: 177 tests passed (172 previous + 5 Mulkiya document tests).
+- Python compileall passed.
+- JavaScript syntax checks passed for offline-work.js, ips-notifications.js and service-worker.js.
+- New tests verify private table/migration, file signature and size checks, role gating, CSRF field, and private response headers.
+- Flask runtime import / route smoke test could not be run in this build container because Flask is not installed here. Dependencies were not installed and no database connection was attempted.

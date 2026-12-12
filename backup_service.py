@@ -12,7 +12,7 @@ import tempfile
 import subprocess
 from pathlib import Path
 from datetime import datetime, timezone
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 MAGIC = b"IPSBKP1"
 BUCKET = os.getenv("IPS_BACKUP_BUCKET", "ips-backups")
@@ -20,6 +20,31 @@ PROJECT_URL = os.getenv(
     "SUPABASE_URL",
     "https://tzjbmtqodhoesivqnldq.supabase.co"
 ).rstrip("/")
+
+EXPECTED_PROJECT_URL = "https://tzjbmtqodhoesivqnldq.supabase.co"
+EXPECTED_HOST = "aws-1-ap-northeast-1.pooler.supabase.com"
+EXPECTED_DB = "postgres"
+EXPECTED_USER = "postgres.tzjbmtqodhoesivqnldq"
+EXPECTED_BUCKET = "ips-backups"
+
+def validate_production_target(settings):
+    parsed = urlsplit(PROJECT_URL)
+    if PROJECT_URL != EXPECTED_PROJECT_URL or parsed.scheme != "https":
+        raise RuntimeError("Unapproved Supabase project URL")
+    if parsed.hostname != "tzjbmtqodhoesivqnldq.supabase.co":
+        raise RuntimeError("Unapproved Supabase project host")
+    if BUCKET != EXPECTED_BUCKET:
+        raise RuntimeError("Unapproved backup bucket")
+    expected = {
+        "host": EXPECTED_HOST,
+        "port": "5432",
+        "dbname": EXPECTED_DB,
+        "user": EXPECTED_USER,
+    }
+    for name, value in expected.items():
+        if str(settings.get(name)) != value:
+            raise RuntimeError("Unapproved database target: " + name)
+
 
 def say(message):
     print(message, flush=True)
@@ -75,7 +100,8 @@ def check_environment():
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     get_key()
-    connection_settings()
+    settings = connection_settings()
+    validate_production_target(settings)
     storage_headers()
 
     if not PROJECT_URL.startswith("https://"):
@@ -97,6 +123,10 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
+class PermanentStorageError(RuntimeError):
+    pass
+
+
 def upload_and_verify(local_file, object_path, expected_hash):
     import requests
 
@@ -104,7 +134,7 @@ def upload_and_verify(local_file, object_path, expected_hash):
     encoded = quote(BUCKET, safe="") + "/" + quote(object_path, safe="/")
     headers = storage_headers()
     headers["Content-Type"] = "application/octet-stream"
-    headers["x-upsert"] = "true"
+    headers["x-upsert"] = "false"
 
     last_error = None
     for attempt in range(1, 4):
@@ -116,10 +146,16 @@ def upload_and_verify(local_file, object_path, expected_hash):
                     data=stream,
                     timeout=(30, 300),
                 )
-            if response.status_code not in (200, 201):
-                raise RuntimeError(
-                    "Storage upload HTTP " + str(response.status_code)
-                )
+
+            status = response.status_code
+            response.close()
+
+            if status not in (200, 201, 409):
+                raise RuntimeError("Storage upload HTTP " + str(status))
+
+            existing = status == 409
+            if existing:
+                say("Existing backup found; verifying without overwrite.")
 
             with requests.get(
                 base + encoded,
@@ -138,13 +174,20 @@ def upload_and_verify(local_file, object_path, expected_hash):
                         downloaded_digest.update(chunk)
 
                 downloaded_hash = downloaded_digest.hexdigest()
+
             if not secrets.compare_digest(downloaded_hash, expected_hash):
+                if existing:
+                    raise PermanentStorageError(
+                        "Existing Storage object SHA256 mismatch; refusing overwrite"
+                    )
                 raise RuntimeError("Downloaded backup SHA256 mismatch")
 
-            say("PASS - Private Storage upload")
+            say("PASS - Private Storage upload/verification")
             say("PASS - Downloaded backup SHA256 matches")
             return downloaded_hash
 
+        except PermanentStorageError:
+            raise
         except Exception as exc:
             last_error = exc
             say("Backup attempt " + str(attempt) + " failed: " + str(exc))
@@ -154,6 +197,7 @@ def upload_and_verify(local_file, object_path, expected_hash):
                 time.sleep(delay)
 
     raise RuntimeError("Backup upload/verification failed: " + str(last_error))
+
 
 def upload_metadata_and_verify(metadata, object_path):
     import requests
@@ -167,7 +211,7 @@ def upload_metadata_and_verify(metadata, object_path):
     body = json.dumps(metadata, sort_keys=True).encode()
     headers = storage_headers()
     headers["Content-Type"] = "application/json"
-    headers["x-upsert"] = "true"
+    headers["x-upsert"] = "false"
 
     last_error = None
     for attempt in range(1, 4):
@@ -175,19 +219,34 @@ def upload_metadata_and_verify(metadata, object_path):
             response = requests.post(
                 url, headers=headers, data=body, timeout=(30, 60)
             )
-            if response.status_code not in (200, 201):
-                raise RuntimeError(
-                    "Metadata upload HTTP " + str(response.status_code)
-                )
+            status = response.status_code
+            response.close()
+
+            if status not in (200, 201, 409):
+                raise RuntimeError("Metadata upload HTTP " + str(status))
+
+            existing = status == 409
+            if existing:
+                say("Existing metadata found; verifying without overwrite.")
 
             verify = requests.get(
                 url, headers=storage_headers(), timeout=(30, 60)
             )
-            if verify.status_code != 200 or verify.content != body:
-                raise RuntimeError("Metadata download verification failed")
+            try:
+                if verify.status_code != 200 or verify.content != body:
+                    if existing:
+                        raise PermanentStorageError(
+                            "Existing metadata mismatch; refusing overwrite"
+                        )
+                    raise RuntimeError("Metadata download verification failed")
+            finally:
+                verify.close()
 
             say("PASS - Backup metadata uploaded and verified")
             return
+
+        except PermanentStorageError:
+            raise
         except Exception as exc:
             last_error = exc
             say("Metadata attempt " + str(attempt) + " failed: " + str(exc))
@@ -200,6 +259,12 @@ def upload_metadata_and_verify(metadata, object_path):
 
 
 def run_backup():
+    if os.getenv("IPS_ALLOW_PRODUCTION_BACKUP") != "YES":
+        raise RuntimeError(
+            "Production backup blocked: explicit approval environment variable required"
+        )
+
+    check_environment()
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     settings = connection_settings()

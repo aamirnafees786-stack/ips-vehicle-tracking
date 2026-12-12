@@ -1,0 +1,29 @@
+IPS VEHICLE TRACKING SYSTEM — v0.11.0
+
+Implemented in the working copy
+- Added password-confirmed passkey enrollment for an already authenticated user.
+- Added passkey login using the account username and the registered credential.
+- Requires WebAuthn user verification and checks the exact HTTPS origin and RP ID.
+- Stores only credential public keys and metadata; private keys remain on the authenticator/device. A random opaque user handle is stored separately rather than exposing the sequential database user ID.
+- Adds per-account passkey listing and revocation.
+- Uses one-time, five-minute database challenges to prevent replay.
+- Audits registration, revocation, successful passkey login and failed verification.
+- Keeps the existing password login and eight-hour session limit.
+- Adds staging-only database migration and bootstrap hook.
+
+Render environment variables
+IPS_WEBAUTHN_RP_ID=ips-vehicle-tracking.onrender.com
+IPS_WEBAUTHN_ORIGIN=https://ips-vehicle-tracking.onrender.com
+
+Deployment requirements
+- Render must install requirements.txt, including webauthn==3.0.1.
+- Apply migrate_webauthn_passkeys.py to the separate staging database first.
+- Test Android Chrome passkey enrollment/login, cancellation, revoked credentials, expired challenges, and password fallback.
+- Do not run the migration against production or deploy without explicit approval.
+
+Not yet verified
+- No live Render environment variables changed.
+- No staging or production migration was run.
+- No Render deployment was triggered.
+- No real Android biometric ceremony has been performed.
+- This local build environment does not have Flask or the WebAuthn dependency installed, so runtime route integration is not claimed.

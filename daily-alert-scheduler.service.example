@@ -1,0 +1,20 @@
+# Example systemd unit. Copy/edit paths and environment file for the server.
+# This is an example only; it has NOT been installed or started.
+[Unit]
+Description=IPS Vehicle Tracking daily alert scheduler
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ipsapp
+WorkingDirectory=/opt/ips-vehicle-tracking
+EnvironmentFile=/etc/ips-vehicle-tracking.env
+ExecStart=/usr/bin/python3 /opt/ips-vehicle-tracking/daily_alert_scheduler.py
+Restart=always
+RestartSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

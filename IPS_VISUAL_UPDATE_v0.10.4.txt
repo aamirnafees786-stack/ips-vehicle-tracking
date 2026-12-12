@@ -1,0 +1,23 @@
+IPS Vehicle Tracking System - v0.10.5 visual feedback update
+
+Base package: v0.10.3
+
+Included in this update:
+- Preserved IPS navy/blue/green company palette and existing logo usage.
+- Added a restrained 2.5D depth treatment to the main dashboard header, welcome panel and statistic cards.
+- Added a light-blue selected-field state with a green accent for populated fields and changed selections.
+- Added a processing spinner and disabled-state feedback for ordinary POST form submissions.
+- Kept the existing custom login AJAX flow separate so its login success/failure sounds and redirect behavior are not replaced.
+- Added static regression tests for the new visual feedback layer.
+
+Verification performed:
+- Python compileall passed.
+- JavaScript syntax check passed for the new visual feedback script.
+- Existing 149-test suite passed before adding the three visual-feedback tests.
+- The three new visual-feedback tests are included in the package and should be run with the full suite.
+
+Limitations:
+- This is a first visual-feedback pass on the main dashboard template, not a complete redesign of every standalone screen.
+- No real Android/iPhone browser or camera/audio hardware test was performed.
+- No staging or production database was changed; no deployment was performed.
+- The staging schema setup script was not executed.

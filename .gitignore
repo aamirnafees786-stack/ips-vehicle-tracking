@@ -4,5 +4,29 @@
 backups/
 *.bak
 .env
+.env.*
+!.env.staging.example
 __pycache__/
 *.pyc
+
+# IPS local safety and historical backup snapshots
+safety_before_security_*/
+app_postgres_before_*.py
+app_before_*.py
+app_backup*.py
+*_backup*.py
+notification_backup_*/
+notification_cache_fix_*/
+offline_full_backup_*/
+offline_prechange_*/
+offline_stage1_*/
+offline_workspace_before_features_*/
+# Encrypted IPS database backups and secrets
+*.dump.enc
+*.dump
+*.key
+backup-temp/
+
+# Exclude temporary offline-work snapshots
+static/offline-work_before_*.html
+static/offline-work_before_*.js

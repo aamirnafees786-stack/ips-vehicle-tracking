@@ -1,0 +1,20 @@
+IPS VEHICLE TRACKING SYSTEM — v0.10.5 PLATE SCANNER UPDATE
+
+Changes:
+- Added a live camera framing guide so staff can centre the number plate.
+- Requests a higher camera resolution when the phone supports it.
+- Added manual zoom control, using device optical/digital camera zoom when exposed by the browser and preview/crop zoom fallback otherwise.
+- Added torch control when supported by the phone/browser.
+- Requests continuous autofocus when the camera exposes that capability.
+- Auto-scan zoom passes now start from the staff-selected zoom and test additional close-up levels.
+- Each zoom level is OCR-checked on both the original crop and an enlarged grayscale/contrast-enhanced image; short noisy reads receive a lower score.
+- Region is not guessed when OCR cannot read a country/emirate name or recognised code; staff must choose it manually.
+- Keeps manual correction and confirmation before searching vehicle history.
+
+Important limitations:
+- Camera zoom, torch, and autofocus availability depend on the phone, browser, and HTTPS permissions.
+- Tesseract remains general OCR, not a dedicated GCC automatic license-plate-recognition engine. This update improves capture/framing and OCR attempts but cannot guarantee perfect reading of every plate.
+- A country/emirate cannot always be determined from the plate digits alone. Region must be verified by staff when not explicitly detected.
+- Real-device testing with UAE and GCC sample plates is still required before production use.
+
+No production database or live deployment was changed.
