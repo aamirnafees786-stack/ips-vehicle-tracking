@@ -315,6 +315,12 @@ if ("serviceWorker" in navigator) {
 </style><script src="/static/ips-notifications.js" defer></script>"""
         if "</body>" in html:
             html = html.replace("</body>", notification_ui + "</body>", 1)
+    if "</body>" in html and "/static/ips-confirmations.js" not in html:
+        html = html.replace(
+            "</body>",
+            '<script src="/static/ips-confirmations.js" defer></script></body>',
+            1,
+        )
     response.set_data(html)
     return response
 
@@ -2091,12 +2097,20 @@ button:focus-visible,a:focus-visible{
 <button type="button" id="passkeyLoginButton" class="ips-passkey-login">Login with Fingerprint / Passkey</button>
 <p id="passkeyLoginStatus" class="small" aria-live="polite"></p>
 </form>
+<div class="account-links" style="margin-top:14px;text-align:center">
+  <a href="/register">Create Account</a>
+  <span aria-hidden="true"> · </span>
+  <a href="/forgot_password">Forgot Password?</a>
+</div>
 {% else %}
 
 <div class="user-welcome">
 <span class="welcome-red">Welcome, <b class="username-blue">{{session['user']}}</b></span>
 <span class="role-green">ROLE: {{'Admin' if session['role'] in ['admin', 'GM'] else session['role']}}</span>
 </div>
+{% if session.get('role') == 'GM' %}
+<p><a href="/account_approvals" class="logout-btn" style="float:none;margin:8px 0">ACCOUNT APPROVALS</a></p>
+{% endif %}
 {% if has_permission('use_barcode_scanner') and has_permission('use_qr_scanner') %}<a href="/scan"><button type="button">CENTRAL BARCODE SCANNER</button></a>{% endif %}
 {% if has_permission('use_photo_plate_scanner') %}<a href="/plate_scanner"><button type="button">SMART NUMBER PLATE SCANNER</button></a>{% endif %}
 <a href="/security/passkeys" class="logout-btn" style="float:none;margin-right:8px">🔐 PASSKEYS / DEVICE SECURITY</a>
@@ -2649,7 +2663,7 @@ async function readTicketDocument(){
 
 <hr>
 
-<form method="POST" action="/remove_staff/{{s['id']}}" onsubmit="return confirm('Archive this staff? Vehicle history will be kept.');">
+<form method="POST" action="/remove_staff/{{s['id']}}" data-confirm="Archive this staff? Vehicle history will be kept.">
 <strong>Archive Staff</strong>
 <input type="password" name="admin_password" placeholder="Your account password" required>
 <button type="submit" style="background:#a52b2b">Archive Staff (keep history)</button>
@@ -4349,6 +4363,351 @@ def home():
     )
 
 
+
+
+
+# IPS_ACCOUNT_MANAGEMENT_V1
+PUBLIC_REGISTRATION_ROLES = (
+    "IPS Area Manager",
+    "Supervisor / Team Leader",
+    "Security Staff",
+    "Valet Staff",
+)
+PUBLIC_STAFF_ROLES = frozenset(("Security Staff", "Valet Staff"))
+PUBLIC_MANAGER_ROLES = frozenset(("IPS Area Manager", "Supervisor / Team Leader"))
+
+
+@app.route("/register", methods=["GET", "POST"])
+def public_account_registration():
+    error = ""
+    if session.get("user"):
+        return redirect("/")
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()[:120]
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        confirm = request.form.get("confirm_password", "")
+        role = request.form.get("role", "").strip()
+        focal_id = request.form.get("focal_id", "").strip()[:80]
+
+        if (not name or len(username) < 3 or len(username) > 64
+                or not re.fullmatch(r"[A-Za-z0-9_.-]{3,64}", username)
+                or len(password) < 10 or len(password) > 1024
+                or password != confirm or role not in PUBLIC_REGISTRATION_ROLES
+                or (role in PUBLIC_STAFF_ROLES and not focal_id)
+                or (role in PUBLIC_MANAGER_ROLES and focal_id)):
+            error = "Please check all details. Password must be at least 10 characters."
+        else:
+            con = database()
+            try:
+                existing = con.execute(
+                    "SELECT id FROM users WHERE lower(username)=lower(?)",
+                    (username,)
+                ).fetchone()
+                pending = con.execute(
+                    """SELECT id FROM account_registrations
+                       WHERE lower(username)=lower(?) AND status='pending'""",
+                    (username,)
+                ).fetchone()
+                if existing or pending:
+                    error = "This username is already in use or awaiting approval."
+                else:
+                    if focal_id:
+                        focal = con.execute(
+                            "SELECT id FROM staff WHERE focal_id=?", (focal_id,)
+                        ).fetchone()
+                        if focal:
+                            error = "This Focal ID is already registered."
+                    if not error:
+                        row = con.execute(
+                            """INSERT INTO account_registrations
+                               (full_name, username, password_hash, requested_role,
+                                focal_id, status)
+                               VALUES (?, ?, ?, ?, ?, 'pending')
+                               RETURNING id""",
+                            (name, username, generate_password_hash(password),
+                             role, focal_id or None)
+                        ).fetchone()
+                        write_audit_log(
+                            con, "account_registration_submitted", "success",
+                            target_type="account_registration",
+                            target_id=row["id"],
+                            details={"username": username, "requested_role": role},
+                            actor_username=username, actor_role=role
+                        )
+                        con.commit()
+                        return render_template_string(
+                            """<!doctype html><html><head>
+                            <meta name="viewport" content="width=device-width,initial-scale=1">
+                            <title>Application Submitted</title></head>
+                            <body style="font-family:Arial;max-width:560px;margin:40px auto;padding:20px">
+                            <h2>Application Submitted</h2>
+                            <p>Your account request is pending GM/Admin approval.
+                            You cannot sign in until it is approved.</p>
+                            <a href="/">Return to Login</a></body></html>"""
+                        )
+                con.commit()
+            except Exception:
+                con.rollback()
+                raise
+            finally:
+                con.close()
+
+    return render_template_string(
+        """<!doctype html><html><head>
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Create IPS Account</title>
+        <style>
+        body{font-family:Arial;background:#eef2f7;margin:0;padding:18px;color:#172033}
+        .panel{max-width:480px;margin:25px auto;background:white;padding:22px;border-radius:12px}
+        input,select,button{box-sizing:border-box;width:100%;padding:13px;margin:8px 0}
+        button{background:#075985;color:white;border:0;border-radius:7px}
+        .error{color:#b91c1c}
+        </style></head><body><main class="panel">
+        <h2>Create IPS Account</h2>
+        <p>All registrations require GM/Admin approval.</p>
+        {% if error %}<p class="error">{{error}}</p>{% endif %}
+        <form method="POST">
+          <label>Full Name</label><input name="name" maxlength="120" required>
+          <label>Username</label><input name="username" minlength="3" maxlength="64"
+            pattern="[A-Za-z0-9_.-]{3,64}" autocomplete="username" required>
+          <label>Requested Role</label>
+          <select name="role" id="requestedRole" required>
+            <option value="">Select Role</option>
+            {% for role in roles %}<option value="{{role}}">{{role}}</option>{% endfor %}
+          </select>
+          <div id="focalWrap">
+            <label>Focal ID (Security/Valet Staff only)</label>
+            <input name="focal_id" maxlength="80">
+          </div>
+          <label>Password (minimum 10 characters)</label>
+          <input type="password" name="password" minlength="10" maxlength="1024"
+            autocomplete="new-password" required>
+          <label>Confirm Password</label>
+          <input type="password" name="confirm_password" minlength="10"
+            maxlength="1024" autocomplete="new-password" required>
+          <button type="submit">Submit Registration</button>
+        </form>
+        <p><a href="/">Back to Login</a></p>
+        </main>
+        <script>
+        const role=document.getElementById('requestedRole');
+        const focal=document.querySelector('[name="focal_id"]');
+        function updateFocal(){
+          const required=['Security Staff','Valet Staff'].includes(role.value);
+          focal.required=required;
+          focal.disabled=!required;
+        }
+        role.addEventListener('change',updateFocal);updateFocal();
+        </script></body></html>""",
+        error=error, roles=PUBLIC_REGISTRATION_ROLES
+    )
+
+
+@app.route("/forgot_password", methods=["GET"])
+def public_forgot_password():
+    return render_template_string(
+        """<!doctype html><html><head>
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Forgot Password</title></head>
+        <body style="font-family:Arial;max-width:560px;margin:40px auto;padding:20px">
+        <h2>Forgot Password?</h2>
+        <p>Self-service email password reset is not available yet.
+        Please contact your IPS GM/Admin to verify your identity and reset your password.
+        Never share your current password or verification codes.</p>
+        <a href="/">Back to Login</a></body></html>"""
+    )
+
+
+@app.route("/account_approvals", methods=["GET"])
+def account_approvals():
+    if not is_gm():
+        return "Access denied. Main GM account only.", 403
+    con = database()
+    try:
+        applications = con.execute(
+            """SELECT id, full_name, username, requested_role, focal_id,
+                      status, submitted_at, reviewed_at, reviewed_by, review_note
+               FROM account_registrations
+               ORDER BY CASE WHEN status='pending' THEN 0 ELSE 1 END,
+                        submitted_at DESC LIMIT 300"""
+        ).fetchall()
+    finally:
+        con.close()
+    return render_template_string(
+        """<!doctype html><html><head>
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Account Approvals</title>
+        <style>
+        body{font-family:Arial;background:#eef2f7;padding:14px;color:#172033}
+        .item{background:white;padding:15px;margin:12px 0;border-radius:10px;overflow-wrap:anywhere}
+        button{padding:11px;background:#075985;color:white;border:0;border-radius:6px;margin:5px}
+        input{padding:10px;max-width:100%}
+        .pending{color:#a16207;font-weight:bold}
+        </style></head><body>
+        <h2>Account Approval Dashboard</h2>
+        <p>Only the main GM account can approve or reject registrations.</p>
+        {% for a in applications %}
+        <section class="item">
+          <h3>{{a['full_name']}}</h3>
+          <p>Username: {{a['username']}}</p>
+          <p>Requested role: {{a['requested_role']}}</p>
+          {% if a['focal_id'] %}<p>Focal ID: {{a['focal_id']}}</p>{% endif %}
+          <p>Status: <span class="pending">{{a['status']}}</span></p>
+          {% if a['status']=='pending' %}
+          <form method="POST" action="/account_approvals/{{a['id']}}/approve"
+                data-confirm="Approve this account registration? The account will become active.">
+            <input type="password" name="admin_password" placeholder="GM account password" required>
+            <button type="submit">Approve Account</button>
+          </form>
+          <form method="POST" action="/account_approvals/{{a['id']}}/reject"
+                data-confirm="Reject this account registration?">
+            <input type="password" name="admin_password" placeholder="GM account password" required>
+            <input name="review_note" maxlength="300" placeholder="Optional reason">
+            <button type="submit">Reject Application</button>
+          </form>
+          {% else %}
+          <p>Reviewed by: {{a['reviewed_by'] or ''}} · {{a['reviewed_at'] or ''}}</p>
+          {% if a['review_note'] %}<p>Note: {{a['review_note']}}</p>{% endif %}
+          {% endif %}
+        </section>
+        {% else %}<p>No registration applications found.</p>{% endfor %}
+        <p><a href="/">Back to Dashboard</a></p>
+        </body></html>""",
+        applications=applications
+    )
+
+
+@app.route("/account_approvals/<int:registration_id>/approve", methods=["POST"])
+def approve_account_registration(registration_id):
+    if not is_gm():
+        return "Access denied. Main GM account only.", 403
+    con = database()
+    try:
+        if not verify_admin_password(con):
+            write_audit_log(
+                con, "account_registration_approval", "failed",
+                target_type="account_registration", target_id=registration_id,
+                details={"reason": "invalid_gm_password"}
+            )
+            con.commit()
+            return "Incorrect GM password.", 403
+
+        application = con.execute(
+            "SELECT * FROM account_registrations WHERE id=? AND status='pending'",
+            (registration_id,)
+        ).fetchone()
+        if not application:
+            return "Pending application not found.", 404
+
+        role = application["requested_role"]
+        username = application["username"]
+        if role not in PUBLIC_REGISTRATION_ROLES:
+            return "Invalid requested role.", 400
+
+        duplicate = con.execute(
+            "SELECT id FROM users WHERE lower(username)=lower(?)", (username,)
+        ).fetchone()
+        if duplicate:
+            return "Username already exists. Resolve the conflict before approval.", 409
+
+        role_limit = {
+            "IPS Area Manager": 1,
+            "Supervisor / Team Leader": 1,
+            "Security Staff": 2,
+            "Valet Staff": 4,
+        }[role]
+        count = con.execute(
+            "SELECT COUNT(*) AS total FROM users WHERE role=?", (role,)
+        ).fetchone()["total"]
+        if count >= role_limit:
+            return "The account limit for this role has been reached.", 409
+
+        focal_id = application["focal_id"]
+        if role in PUBLIC_STAFF_ROLES:
+            if not focal_id:
+                return "Staff application is missing its Focal ID.", 400
+            duplicate_focal = con.execute(
+                "SELECT id FROM staff WHERE focal_id=?", (focal_id,)
+            ).fetchone()
+            if duplicate_focal:
+                return "Focal ID already exists. Resolve the conflict before approval.", 409
+
+        user = con.execute(
+            """INSERT INTO users (username, password, role, active, permissions)
+               VALUES (?, ?, ?, 1, ?) RETURNING id""",
+            (username, application["password_hash"], role,
+             json.dumps({"manage_staff": False}) if role in PUBLIC_MANAGER_ROLES else "{}")
+        ).fetchone()
+
+        if role in PUBLIC_STAFF_ROLES:
+            con.execute(
+                """INSERT INTO staff (focal_id, name, active, user_id, archived)
+                   VALUES (?, ?, 1, ?, 0)""",
+                (focal_id, application["full_name"], user["id"])
+            )
+
+        con.execute(
+            """UPDATE account_registrations
+               SET status='approved', reviewed_by=?, reviewed_at=NOW(),
+                   review_note='Approved'
+               WHERE id=? AND status='pending'""",
+            (session.get("user"), registration_id)
+        )
+        write_audit_log(
+            con, "account_registration_approved", "success",
+            target_type="user", target_id=user["id"],
+            details={"registration_id": registration_id,
+                     "username": username, "role": role}
+        )
+        con.commit()
+        return redirect("/account_approvals")
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
+@app.route("/account_approvals/<int:registration_id>/reject", methods=["POST"])
+def reject_account_registration(registration_id):
+    if not is_gm():
+        return "Access denied. Main GM account only.", 403
+    con = database()
+    try:
+        if not verify_admin_password(con):
+            write_audit_log(
+                con, "account_registration_rejection", "failed",
+                target_type="account_registration", target_id=registration_id,
+                details={"reason": "invalid_gm_password"}
+            )
+            con.commit()
+            return "Incorrect GM password.", 403
+
+        note = request.form.get("review_note", "").strip()[:300]
+        row = con.execute(
+            """UPDATE account_registrations
+               SET status='rejected', reviewed_by=?, reviewed_at=NOW(), review_note=?
+               WHERE id=? AND status='pending'
+               RETURNING id, username, requested_role""",
+            (session.get("user"), note, registration_id)
+        ).fetchone()
+        if not row:
+            return "Pending application not found.", 404
+        write_audit_log(
+            con, "account_registration_rejected", "success",
+            target_type="account_registration", target_id=registration_id,
+            details={"username": row["username"],
+                     "requested_role": row["requested_role"],
+                     "review_note": note}
+        )
+        con.commit()
+        return redirect("/account_approvals")
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
 
 
 @app.route("/admin_accounts", methods=["GET"])
