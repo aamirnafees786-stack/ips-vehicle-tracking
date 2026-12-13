@@ -2,36 +2,39 @@
     "use strict";
     var activeDialog = null, activeForm = null, activeSubmitter = null, previousFocus = null;
 
-    function playConfirmationSound(kind) {
+    var confirmationAudioContext = null;
+
+    async function playConfirmationSound(kind) {
         try {
             var AudioCtx = window.AudioContext || window.webkitAudioContext;
             if (!AudioCtx) return;
-            var ctx = new AudioCtx();
+            if (!confirmationAudioContext) confirmationAudioContext = new AudioCtx();
+            var ctx = confirmationAudioContext;
+            if (ctx.state === "suspended") await ctx.resume();
+            if (ctx.state !== "running") return;
+
             var tones = {open: 660, confirm: 880, cancel: 440};
-            var duration = 0.10;
+            var duration = 0.16;
+            var start = ctx.currentTime;
             var oscillator = ctx.createOscillator();
             var gain = ctx.createGain();
             oscillator.type = "sine";
-            oscillator.frequency.value = tones[kind] || tones.open;
-            gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.035, ctx.currentTime + 0.015);
-            gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+            oscillator.frequency.setValueAtTime(tones[kind] || tones.open, start);
+            gain.gain.setValueAtTime(0.0001, start);
+            gain.gain.exponentialRampToValueAtTime(0.13, start + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
             oscillator.connect(gain);
             gain.connect(ctx.destination);
-            oscillator.start();
-            oscillator.stop(ctx.currentTime + duration + 0.02);
-            oscillator.onended = function () {
-                try { ctx.close(); } catch (_) {}
-            };
-            if (ctx.state === "suspended") ctx.resume().catch(function () {});
+            oscillator.start(start);
+            oscillator.stop(start + duration + 0.02);
         } catch (_) {
             // Sound is optional; confirmation must always work.
         }
     }
 
-    function closeDialog(confirmed) {
+    async function closeDialog(confirmed) {
         if (!activeDialog) return;
-        playConfirmationSound(confirmed ? "confirm" : "cancel");
+        await playConfirmationSound(confirmed ? "confirm" : "cancel");
         var dialog = activeDialog, form = activeForm, submitter = activeSubmitter;
         activeDialog = activeForm = activeSubmitter = null;
         dialog.remove();
@@ -45,7 +48,7 @@
         previousFocus = null;
     }
 
-    function showConfirmation(form, submitter) {
+    async function showConfirmation(form, submitter) {
         if (activeDialog) return;
         activeForm = form;
         activeSubmitter = submitter || null;
@@ -85,7 +88,7 @@
         overlay.appendChild(panel);
         document.body.appendChild(overlay);
         activeDialog = overlay;
-        playConfirmationSound("open");
+        await playConfirmationSound("open");
         cancel.focus();
 
         overlay.addEventListener("keydown", function (event) {
