@@ -50,7 +50,8 @@ app.config.update(
 # Staging must be explicitly selected and its project ref/user must match.
 SUPABASE_SETTINGS = database_settings()
 
-# WebAuthn relies on the exact HTTPS origin and hostname used by staff devices.
+# WebAuthn origin validation: HTTPS for hosted domains; localhost is
+# permitted over HTTP for local development only.
 WEBAUTHN_RP_ID = os.environ.get(
     "IPS_WEBAUTHN_RP_ID", "ips-vehicle-tracking.onrender.com"
 ).strip().lower()
@@ -58,10 +59,22 @@ WEBAUTHN_ORIGIN = os.environ.get(
     "IPS_WEBAUTHN_ORIGIN", "https://ips-vehicle-tracking.onrender.com"
 ).strip().rstrip("/")
 _origin_parts = urlsplit(WEBAUTHN_ORIGIN)
+
+_is_localhost = (
+    WEBAUTHN_RP_ID == "localhost"
+    and _origin_parts.scheme == "http"
+    and _origin_parts.hostname == "localhost"
+    and _origin_parts.port is not None
+)
+
+_is_hosted_https = (
+    _origin_parts.scheme == "https"
+    and _origin_parts.hostname == WEBAUTHN_RP_ID
+    and _origin_parts.netloc == WEBAUTHN_RP_ID
+)
+
 if (
-    _origin_parts.scheme != "https"
-    or _origin_parts.hostname != WEBAUTHN_RP_ID
-    or _origin_parts.netloc != WEBAUTHN_RP_ID
+    not (_is_localhost or _is_hosted_https)
     or _origin_parts.path not in ("", "/")
     or _origin_parts.query
     or _origin_parts.fragment
@@ -69,8 +82,8 @@ if (
     or _origin_parts.password
 ):
     raise RuntimeError(
-        "Invalid WebAuthn configuration: set IPS_WEBAUTHN_RP_ID and "
-        "IPS_WEBAUTHN_ORIGIN to the exact HTTPS Render hostname."
+        "Invalid WebAuthn configuration: use the exact HTTPS hosted origin, "
+        "or http://localhost with a local development port."
     )
 
 class CursorCompat:
@@ -301,17 +314,17 @@ if ("serviceWorker" in navigator) {
 <button id="ips-notification-bell" type="button" aria-label="Notifications">🔔<span id="ips-notification-count" hidden>0</span></button>
 <section id="ips-notification-panel" hidden aria-live="polite"><header><strong>IPS Notifications</strong><span><button id="ips-notification-read-all" type="button">Mark all read</button><button id="ips-notification-close" type="button">×</button></span></header><div id="ips-notification-items"><p>Loading notifications…</p></div></section>
 </div><style>
-#ips-notification-root{position:fixed;z-index:99990;right:16px;top:12px;font-family:Arial,sans-serif}
+#ips-notification-root{position:fixed;z-index:99990;left:16px;right:auto;top:12px;font-family:Arial,sans-serif}
 #ips-notification-bell{position:relative;border:0;border-radius:22px;background:#102b46;color:#fff;padding:10px 13px;font-size:19px;box-shadow:0 2px 8px #0003;cursor:pointer}
 #ips-notification-count{position:absolute;right:-5px;top:-6px;background:#d62828;color:white;border-radius:12px;min-width:18px;padding:2px 4px;font-size:11px;font-weight:bold}
-#ips-notification-panel{position:absolute;right:0;top:48px;width:min(370px,calc(100vw - 24px));max-height:70vh;overflow:auto;background:#fff;color:#172b3a;border:1px solid #d7e0e8;border-radius:12px;box-shadow:0 8px 28px #0003}
+#ips-notification-panel{position:absolute;left:0;right:auto;top:48px;width:min(370px,calc(100vw - 24px));max-height:70vh;overflow:auto;background:#fff;color:#172b3a;border:1px solid #d7e0e8;border-radius:12px;box-shadow:0 8px 28px #0003}
 #ips-notification-panel header{position:sticky;top:0;background:#102b46;color:white;padding:12px;display:flex;justify-content:space-between;align-items:center}
 #ips-notification-panel header button{background:transparent;color:white;border:0;font-size:15px;cursor:pointer;margin-left:8px}#ips-notification-panel header button:last-child{font-size:22px}
 .ips-notice{padding:11px 13px;border-bottom:1px solid #e7edf2;font-size:13px;cursor:pointer}
 .ips-notice.unread{background:#eef6fc;border-left:4px solid #1876b8}
 .ips-notice strong{display:block;margin-bottom:4px}.ips-notice small{display:block;color:#637586;margin-top:5px}
 .ips-notice-empty{padding:16px;color:#637586;font-size:13px}
-@media(max-width:600px){#ips-notification-root{right:10px;top:8px}#ips-notification-panel{right:-2px}}
+@media(max-width:600px){#ips-notification-root{left:10px;right:auto;top:8px}#ips-notification-panel{left:-2px;right:auto}}
 </style><script src="/static/ips-notifications.js" defer></script>"""
         if "</body>" in html:
             html = html.replace("</body>", notification_ui + "</body>", 1)
@@ -740,6 +753,7 @@ ROLE_PERMISSION_DEFAULTS = {
         "park_vehicle": False,
         "deliver_vehicle": False,
         "guest_checkout": True,
+        "guest_valuables": True,
         "view_reports": True,
         "view_all_vehicles": True,
         "manage_staff": True,
@@ -773,6 +787,7 @@ ROLE_PERMISSION_DEFAULTS = {
         "park_vehicle": False,
         "deliver_vehicle": False,
         "guest_checkout": False,
+        "guest_valuables": True,
         "view_reports": True,
         "view_all_vehicles": True,
         "manage_staff": False,
@@ -806,8 +821,10 @@ ROLE_PERMISSION_DEFAULTS = {
         "park_vehicle": False,
         "deliver_vehicle": False,
         "guest_checkout": False,
+        "guest_valuables": True,
         "view_reports": False,
         "view_all_vehicles": True,
+        "view_staff_reports": True,
         "manage_staff": False,
         "manage_accounts": False,
         "manage_ticket_settings": False,
@@ -819,7 +836,6 @@ ROLE_PERMISSION_DEFAULTS = {
         "edit_payments": False,
         "archive_vehicle_records": False,
         "archive_payments": False,
-        "view_staff_reports": False,
         "view_staff_activity": False,
         "view_sensitive_staff_documents": False,
         "view_document_expiry": False,
@@ -839,6 +855,7 @@ ROLE_PERMISSION_DEFAULTS = {
         "park_vehicle": True,
         "deliver_vehicle": True,
         "guest_checkout": True,
+        "guest_valuables": True,
         "view_reports": True,
         "view_all_vehicles": True,
         "manage_staff": False,
@@ -2071,6 +2088,59 @@ button:focus-visible,a:focus-visible{
 @media(prefers-reduced-motion:reduce){
  *,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 }
+
+/* IPS ROLE DASHBOARD CORNER MENU */
+.box{position:relative}
+.ips-corner-menu{position:absolute;top:18px;right:18px;z-index:1000}
+.ips-corner-menu>summary{
+ list-style:none;cursor:pointer;width:46px;height:42px;display:flex;
+ align-items:center;justify-content:center;border-radius:11px;
+ color:#fff;background:linear-gradient(135deg,#173e5c,#28669b);
+ box-shadow:0 5px 14px rgba(16,43,70,.2);font-size:25px;font-weight:700
+}
+.ips-corner-menu>summary::-webkit-details-marker{display:none}
+.ips-corner-menu-panel{
+ position:absolute;right:0;top:51px;width:min(290px,calc(100vw - 36px));
+ padding:10px;background:#fff;border:1px solid #dce6ee;border-radius:13px;
+ box-shadow:0 14px 35px rgba(16,43,70,.2)
+}
+.ips-corner-menu-panel>a{
+ display:block;padding:12px 13px;margin:3px 0;border-radius:8px;
+ color:#173e5c;text-decoration:none;font-size:13px;font-weight:700
+}
+.ips-corner-menu-panel>a:hover{background:#edf5fa}
+.ips-corner-menu-panel .ips-menu-logout{color:#a32626;background:#fff0f0}
+.ips-corner-menu-panel hr{border:0;border-top:1px solid #e5edf3;margin:8px 2px}
+@media(max-width:650px){
+ .ips-corner-menu{top:12px;right:12px}
+ .brand-header{padding-right:58px}
+}
+
+
+/* IPS DUBAI CLOCK + APPROVED DASHBOARD SHORTCUTS */
+.ips-dubai-clock{
+ margin:12px 0 16px;padding:14px 16px;border:1px solid #d6e5ef;border-radius:15px;
+ background:linear-gradient(120deg,#102b46,#173e5c 62%,#28669b);color:#fff;
+ box-shadow:0 9px 22px rgba(16,43,70,.14);display:flex;align-items:center;
+ justify-content:space-between;gap:12px;flex-wrap:wrap
+}
+.ips-dubai-clock-label{font-size:11px;letter-spacing:1.8px;text-transform:uppercase;color:#c8dced;font-weight:700}
+.ips-dubai-clock-time{font-size:clamp(25px,5vw,34px);font-weight:800;letter-spacing:1px;font-variant-numeric:tabular-nums}
+.ips-dubai-clock-date{font-size:13px;color:#e3edf6;margin-top:3px}
+.ips-dubai-clock-zone{font-size:11px;color:#b9d8ed;white-space:nowrap}
+.ips-dashboard-shortcuts{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin:12px 0}
+.ips-dashboard-shortcut{display:flex;align-items:center;justify-content:center;min-height:52px;padding:12px 14px;border-radius:11px;
+ color:#fff;text-decoration:none;text-align:center;font-size:13px;font-weight:800;letter-spacing:.35px;
+ background:linear-gradient(120deg,#173e5c,#28669b);box-shadow:0 5px 14px rgba(23,62,92,.14)}
+.ips-dashboard-shortcut:hover{background:linear-gradient(120deg,#28669b,#328342)}
+.ips-short-waiting-panel{margin:14px 0;padding:15px;background:#fff;border:1px solid #dce6ee;border-radius:14px;box-shadow:0 7px 18px rgba(16,43,70,.06)}
+.ips-short-waiting-panel h3{margin:0 0 10px;color:#173e5c}
+.ips-short-waiting-panel table{width:100%;border-collapse:collapse;font-size:13px}
+.ips-short-waiting-panel th,.ips-short-waiting-panel td{padding:9px;border-bottom:1px solid #e5edf3;text-align:left;vertical-align:top}
+.ips-short-waiting-panel th{background:#edf4f8;color:#173e5c}
+@media(max-width:600px){.ips-dubai-clock{align-items:flex-start}.ips-dubai-clock-time{font-size:27px}}
+/* END IPS DUBAI CLOCK + APPROVED DASHBOARD SHORTCUTS */
+
 /* END IPS PROFESSIONAL DEPTH + CLEAR SELECTION LAYER V2 */
 
 </style>
@@ -2108,21 +2178,132 @@ button:focus-visible,a:focus-visible{
 <span class="welcome-red">Welcome, <b class="username-blue">{{session['user']}}</b></span>
 <span class="role-green">ROLE: {{'Admin' if session['role'] in ['admin', 'GM'] else session['role']}}</span>
 </div>
+<div class="ips-dubai-clock" aria-label="Dubai local date and time">
+  <div><div class="ips-dubai-clock-label">Dubai Local Time</div><div class="ips-dubai-clock-time" id="ipsDubaiClockTime">--:--:--</div><div class="ips-dubai-clock-date" id="ipsDubaiClockDate">Loading date…</div></div>
+  <div class="ips-dubai-clock-zone">UAE · UTC+4 · Asia/Dubai</div>
+</div>
+<script>
+(function(){
+  const timeNode=document.getElementById('ipsDubaiClockTime');
+  const dateNode=document.getElementById('ipsDubaiClockDate');
+  if(!timeNode||!dateNode)return;
+  const timeFormat=new Intl.DateTimeFormat('en-AE',{timeZone:'Asia/Dubai',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true});
+  const dateFormat=new Intl.DateTimeFormat('en-AE',{timeZone:'Asia/Dubai',weekday:'long',day:'2-digit',month:'long',year:'numeric'});
+  function updateDubaiClock(){const now=new Date();timeNode.textContent=timeFormat.format(now);dateNode.textContent=dateFormat.format(now);}
+  updateDubaiClock();window.setInterval(updateDubaiClock,1000);
+})();
+</script>
+{% if session.get('role') == 'Valet Staff' and has_permission('use_barcode_scanner') and has_permission('use_qr_scanner') %}<a href="/scan"><button type="button">CENTRAL BARCODE SCANNER</button></a>{% endif %}
+{% if session.get('role') == 'Valet Staff' and has_permission('use_photo_plate_scanner') %}<a href="/plate_scanner"><button type="button">SMART NUMBER PLATE SCANNER</button></a>{% endif %}
+{% if session.get('role') == 'Valet Staff' and has_permission('edit_payments') %}<a href="#ips-vehicle-records"><button type="button">PAYMENT STATUS</button></a>{% endif %}
+{% if session.get('role') == 'Valet Staff' and has_permission('view_condition_reports') %}<a href="#ips-vehicle-records"><button type="button">VEHICLE CONDITIONS</button></a>{% endif %}
+<details class="ips-corner-menu">
+<summary aria-label="Open dashboard menu" title="Menu"><span aria-hidden="true">☰</span></summary>
+<div class="ips-corner-menu-panel">
 {% if session.get('role') == 'GM' %}
-<p><a href="/account_approvals" class="logout-btn" style="float:none;margin:8px 0">ACCOUNT APPROVALS</a></p>
+<a href="/account_approvals">ACCOUNT APPROVALS</a>
 {% endif %}
-{% if has_permission('use_barcode_scanner') and has_permission('use_qr_scanner') %}<a href="/scan"><button type="button">CENTRAL BARCODE SCANNER</button></a>{% endif %}
-{% if has_permission('use_photo_plate_scanner') %}<a href="/plate_scanner"><button type="button">SMART NUMBER PLATE SCANNER</button></a>{% endif %}
-<a href="/security/passkeys" class="logout-btn" style="float:none;margin-right:8px">🔐 PASSKEYS / DEVICE SECURITY</a>
-<a href="/logout" class="logout-btn" onclick="return ipsLogout(event)">⏻ LOGOUT</a>
+{% if is_gm() %}
+<a href="#ips-admin-account" onclick="return ipsOpenDashboardSection('ips-admin-account')">ADMIN ACCOUNT</a>
+{% endif %}
+<a href="/security/passkeys">🔐 PASSKEYS / DEVICE SECURITY</a>
+
+<a href="#ips-quick-links" onclick="return ipsOpenDashboardSection('ips-quick-links')">QUICK LINKS &amp; OTHER FEATURES</a>
+{% if has_permission('operate') or has_permission('view_all_vehicles') %}<a href="/short_time_waiting">SHORT-TIME WAITING</a>{% endif %}
+{% if has_permission('record_parking_observation') or has_permission('view_wrong_parking') or has_permission('view_without_ticket') %}<a href="/vehicle_observation">VEHICLE OBSERVATION</a>{% endif %}
+{% if has_permission('view_all_vehicles') %}<a href="#ips-short-waiting-dashboard-panel" onclick="return ipsOpenDashboardSection('ips-short-waiting-dashboard-panel')">ACTIVE SHORT-TIME WAITING</a>{% endif %}
+
+{% if has_permission('use_barcode_scanner') and has_permission('use_qr_scanner') and session.get('role') != 'Valet Staff' %}
+<a href="/scan">CENTRAL BARCODE SCANNER</a>
+{% endif %}
+{% if has_permission('use_photo_plate_scanner') and session.get('role') != 'Valet Staff' %}
+<a href="/plate_scanner">SMART NUMBER PLATE SCANNER</a>
+{% endif %}
+{% if has_permission('manage_ticket_settings') %}
+<a href="#ips-ticket-settings" onclick="return ipsOpenDashboardSection('ips-ticket-settings')">TICKET NUMBER SETTINGS</a>
+{% endif %}
+{% if has_permission('manage_staff') %}
+<a href="#ips-staff-management" onclick="return ipsOpenDashboardSection('ips-staff-management')">STAFF MANAGEMENT</a>
+{% endif %}
+{% if is_gm() or session.get('role') == 'IPS Area Manager' %}
+<a href="#ips-manager-management" onclick="return ipsOpenDashboardSection('ips-manager-management')">MANAGER MANAGEMENT</a>
+{% endif %}
+{% if has_permission('view_staff_reports') and has_permission('view_all_vehicles') %}
+<a href="#ips-staff-report">STAFF-WISE VEHICLE REPORT</a>
+<a href="/reports">DAILY &amp; MONTHLY REPORTS</a>
+<a href="/export_excel">EXPORT EXCEL</a>
+<a href="/export_pdf">EXPORT PDF</a>
+{% endif %}
+{% if session.get('role') in ['IPS Area Manager', 'Security Staff', 'Supervisor / Team Leader'] %}
+<a href="#ips-dashboard-search">VEHICLE SEARCH</a>
+{% elif has_permission('search_vehicles') and has_permission('view_all_vehicles') %}
+<a href="/vehicle_search">VEHICLE SEARCH</a>
+{% endif %}
+{% if session.get('role') in ['admin', 'GM', 'IPS Area Manager', 'Security Staff', 'Valet Staff'] %}
+<a href="#ips-vehicle-records">VEHICLE RECORDS</a>
+{% endif %}
+<hr>
+<a href="/logout" class="ips-menu-logout" onclick="return ipsLogout(event)">⏻ LOGOUT</a>
+</div>
+</details>
+<script>
+function ipsOpenDashboardSection(sectionId) {
+  const target = document.getElementById(sectionId);
+  if (!target) return true;
+  const hiddenSection = target.closest('[data-ips-secondary-section]');
+  if (hiddenSection) hiddenSection.hidden = false;
+  const menu = document.querySelector('.ips-corner-menu');
+  if (menu) menu.open = false;
+  window.setTimeout(() => target.scrollIntoView({behavior: 'smooth', block: 'start'}), 0);
+  return true;
+}
+</script>
 <div class="stats">
 <div class="stat">Total Received Cars<strong>{{total_received}}</strong></div>
 <div class="stat">Currently Parked<strong>{{parked_count}}</strong></div>
 <div class="stat">Total Delivered<strong>{{delivered_count}}</strong></div>
 </div>
+{% if has_permission('view_all_vehicles') and short_waiting_active %}
+<div id="ips-short-waiting-dashboard-panel" hidden data-ips-secondary-section>
+<section class="ips-short-waiting-panel">
+  <h3>Active Short-Time Waiting <span>({{short_waiting_active|length}})</span></h3>
+  <div class="tablewrap"><table><tr><th>Plate</th><th>Guest / Room</th><th>Location</th><th>Expected Departure</th><th>Status</th></tr>
+  {% for w in short_waiting_active %}<tr><td>{{w['plate_number']}} {{w['plate_code'] or ''}}<br>{{w['emirate'] or ''}}</td><td>{{w['guest_name'] or '-'}} / {{w['room_number'] or '-'}}</td><td>{{w['parking_location'] or '-'}}</td><td>{{w['expected_departure_at']}}</td><td>ACTIVE</td></tr>{% endfor %}
+  </table></div><p><a href="/short_time_waiting">Open Short-Time Waiting Register</a></p>
+</section>
+</div>
+{% endif %}
+
+{% if session.get('role') == 'Valet Staff' %}
+<section class="ips-valet-dashboard">
+  <div class="stats">
+    <div class="stat">Recently Parked Cars<strong>{{recent_parked_vehicles|length}}</strong></div>
+  </div>
+  <h3>Recently Parked Cars</h3>
+  {% if recent_parked_vehicles %}
+  <div class="tablewrap">
+    <table>
+      <tr><th>Ticket</th><th>Plate</th><th>Emirate</th><th>Vehicle</th><th>Received Time</th></tr>
+      {% for vehicle in recent_parked_vehicles %}
+      <tr>
+        <td>{{vehicle['ticket_number'] or '-'}}</td>
+        <td>{{vehicle['plate_code'] or ''}} {{vehicle['plate_number'] or '-'}}</td>
+        <td>{{vehicle['emirate'] or '-'}}</td>
+        <td>{{vehicle['vehicle_model'] or vehicle['car_type'] or '-'}}</td>
+        <td>{{vehicle['received_time'] or '-'}}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% else %}
+  <p class="small">No recently parked vehicles.</p>
+  {% endif %}
+</section>
+{% endif %}
 <hr>
 
-<h3>Vehicle Receiving</h3>
+{% if session.get('role') == 'Valet Staff' %}
+<h3 id="ips-vehicle-receiving">Vehicle Receiving</h3>
 <form method="POST" action="/receive" enctype="multipart/form-data">
 <div class="grid">
 <div>
@@ -2297,15 +2478,34 @@ function toggleReceiveTicket(){
 <h4>Vehicle Condition / Damage — Receiving</h4>
 <p class="small">Gaari ki condition select karein. Diagram par touch karke damage ki jagah mark karein. Neat & Clean bhi record hota hai.</p>
 <select name="condition_label" required><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
-<svg id="receiveDamageDiagram" viewBox="0 0 600 300" style="width:100%;max-width:600px;background:#f6f8fa;border:1px solid #ccd5dd;touch-action:manipulation"><rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/><rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/><g id="receiveDamageMarks"></g></svg>
-<input type="hidden" name="damage_marks" id="receiveDamageMarksInput" value="[]"><button type="button" onclick="clearReceiveDamageMarks()">Clear damage marks</button>
-<textarea name="condition_remarks" rows="2" placeholder="Condition remarks"></textarea><input name="condition_reason" required minlength="3" maxlength="300" value="Initial receiving inspection" placeholder="Inspection reason"><label>Condition Photo (optional, max 5 MB)</label><input type="file" name="condition_photo" accept="image/jpeg,image/png,image/webp" capture="environment">
-<script>(()=>{const svg=document.getElementById('receiveDamageDiagram'),layer=document.getElementById('receiveDamageMarks'),input=document.getElementById('receiveDamageMarksInput');let marks=[];function draw(){layer.innerHTML='';marks.forEach(m=>{const c=document.createElementNS('http://www.w3.org/2000/svg','circle');c.setAttribute('cx',m.x);c.setAttribute('cy',m.y);c.setAttribute('r','9');c.setAttribute('fill','#d21f3c');c.setAttribute('stroke','#fff');c.setAttribute('stroke-width','2');layer.appendChild(c)});input.value=JSON.stringify(marks)}svg.addEventListener('click',e=>{const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());if(q.x>=0&&q.x<=600&&q.y>=0&&q.y<=300&&marks.length<100){marks.push({x:Math.round(q.x*10)/10,y:Math.round(q.y*10)/10});draw()}});window.clearReceiveDamageMarks=()=>{marks=[];draw()};draw()})();</script>
+<label>Inspection Reason</label>
+<input name="condition_reason" required minlength="3" maxlength="300" value="Initial receiving inspection" placeholder="Inspection reason">
+<label>Condition Remarks</label>
+<textarea name="condition_remarks" rows="2" placeholder="Condition remarks"></textarea>
+<label>Condition Photo (optional, max 5 MB)</label>
+<input type="file" name="condition_photo" accept="image/jpeg,image/png,image/webp" capture="environment">
+<svg id="receiveDamageDiagram" data-damage-diagram
+data-input="receiveDamageMarksInput" data-color-select="receiveDamageColor"
+data-delete-button="receiveDeleteDamageMark" data-clear-button="receiveClearDamageMarks"
+data-count="receiveDamageCount" data-default-color="red"
+viewBox="0 0 600 300" role="img" aria-label="Vehicle receiving condition diagram"
+style="width:100%;max-width:600px;background:#f6f8fa;border:1px solid #ccd5dd;touch-action:manipulation">
+<image href="/static/vehicle-damage-multiview.png" x="0" y="0" width="600" height="300" preserveAspectRatio="none"/>
+<g data-damage-layer id="receiveDamageMarks"></g></svg>
+<label>Damage mark colour</label>
+<select id="receiveDamageColor">
+<option value="red" selected>Red</option><option value="blue">Blue</option><option value="green">Green</option>
+</select>
+<input type="hidden" name="damage_marks" id="receiveDamageMarksInput" value="[]">
+<button type="button" id="receiveDeleteDamageMark" disabled>Delete selected mark</button>
+<button type="button" id="receiveClearDamageMarks">Clear all marks</button>
+<span id="receiveDamageCount" class="small">0 marks</span>
+<script src="{{ url_for('static', filename='ips-damage-marking.js') }}"></script>
 <label>Remarks / VPA Details</label>
 <textarea name="remarks" rows="2">{{ prefill_vehicle['remarks'] if prefill_vehicle else '' }}</textarea>
 <button type="submit">Receive Vehicle</button>
 </form>
-
+{% endif %}
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script>
 function receivingNormalizeArabic(value) {
@@ -2567,9 +2767,10 @@ async function readTicketDocument(){
 }
 </script>
 
+<div id="ips-secondary-dashboard-admin" hidden data-ips-secondary-section>
 {% if has_permission('manage_ticket_settings') %}
 <hr>
-<h3>Ticket Number Settings</h3>
+<h3 id="ips-ticket-settings">Ticket Number Settings</h3>
 <form method="POST" action="/ticket_setting">
 <label>Set next suggested Ticket Number</label>
 <input name="next_ticket" type="number" min="1" value="{{next_ticket}}" required>
@@ -2581,7 +2782,7 @@ async function readTicketDocument(){
 {% endif %}
 {% if has_permission('manage_staff') %}
 <hr>
-<h3>Staff Management</h3>
+<h3 id="ips-staff-management">Staff Management</h3>
 
 <form method="POST" action="/add_staff">
 <input name="name" placeholder="Staff Full Name" required>
@@ -2707,11 +2908,11 @@ async function readTicketDocument(){
 
 {% if is_gm() %}
 <hr>
-<h3>Admin Account</h3><p>This hotel system is configured for one Admin account only. Additional Admin accounts are not part of the approved 9-account structure.</p>
+<h3 id="ips-admin-account">Admin Account</h3><p>This hotel system is configured for one Admin account only. Additional Admin accounts are not part of the approved 9-account structure.</p>
 {% endif %}
 {% if is_gm() or session['role'] == 'IPS Area Manager' %}
 <hr>
-<h3>Manager Management</h3>
+<h3 id="ips-manager-management">Manager Management</h3>
 <p>Create and manage the IPS Area Manager and Supervisor / Team Leader accounts.</p>
 
 <form method="POST" action="/add_manager">
@@ -2785,9 +2986,11 @@ async function readTicketDocument(){
 </div>
 {% endif %}
 
-{% if has_permission('view_reports') and has_permission('view_all_vehicles') %}
+</div>
+
+{% if has_permission('view_staff_reports') and has_permission('view_all_vehicles') %}
 <section class="ips-staff-report">
-<h3>Staff-wise Vehicle Report</h3>
+<h3 id="ips-staff-report">Staff-wise Vehicle Report</h3>
 <div class="tablewrap ips-staff-report-table">
 <table>
 <tr>
@@ -2810,39 +3013,50 @@ async function readTicketDocument(){
 </div>
 </section>
 {% endif %}
+<div id="ips-secondary-dashboard-quicklinks" hidden data-ips-secondary-section>
 <section class="ips-quick-links">
-<h3>Quick Links &amp; Download Center</h3>
+<h3 id="ips-quick-links">Quick Links &amp; Download Center</h3>
 <div class="ips-quick-grid">
+{% if has_permission('guest_checkout') %}
 <a class="ips-quick-card" href="/guest_checkout"><span class="ips-quick-icon">👤</span><span><b>GUEST CHECK-OUT</b><small>Hotel guest checkout</small></span><span class="ips-quick-arrow">›</span></a>
 <a class="ips-quick-card" href="/guest_checkout_history"><span class="ips-quick-icon">📋</span><span><b>GUEST CHECK-OUT HISTORY</b><small>Previous checkout records</small></span><span class="ips-quick-arrow">›</span></a>
+{% endif %}
 {% if has_permission('approve_second_vehicle') %}<a class="ips-quick-card" href="/second_vehicle_approvals"><span class="ips-quick-icon">🏨</span><span><b>SECOND VEHICLE APPROVAL</b><small>Approve or revoke an extra room vehicle</small></span><span class="ips-quick-arrow">›</span></a>{% endif %}
 {% if has_permission('view_long_parking') or has_permission('view_without_ticket') or has_permission('view_wrong_parking') %}<a class="ips-quick-card" href="/parking_monitoring"><span class="ips-quick-icon">🅿️</span><span><b>PARKING MONITORING &amp; ALERTS</b><small>7 / 15-day parking, Without Ticket and Wrong Parking</small></span><span class="ips-quick-arrow">›</span></a>{% endif %}
 {% if has_permission('view_staff_activity') or has_permission('view_document_expiry') %}<a class="ips-quick-card" href="/staff_monitoring"><span class="ips-quick-icon">👥</span><span><b>STAFF ACTIVITY &amp; DOCUMENT ALERTS</b><small>Login / logout history and Emirates ID / driving licence expiry</small></span><span class="ips-quick-arrow">›</span></a>{% endif %}
 {% if has_permission('archive_vehicle_records') and session['role'] != 'Valet Staff' %}<a class="ips-quick-card" href="/archived_vehicles"><span class="ips-quick-icon">🗃️</span><span><b>ARCHIVED VEHICLE RECORDS</b><small>Review and restore archived records</small></span><span class="ips-quick-arrow">›</span></a>{% endif %}
 {% if has_permission('archive_payments') and session['role'] != 'Valet Staff' %}<a class="ips-quick-card" href="/archived_payments"><span class="ips-quick-icon">💳</span><span><b>ARCHIVED PAYMENT RECORDS</b><small>Review and restore payment entries</small></span><span class="ips-quick-arrow">›</span></a>{% endif %}
 {% if has_permission('use_barcode_scanner') and has_permission('use_qr_scanner') %}<a class="ips-quick-card" href="/scan"><span class="ips-quick-icon">▦</span><span><b>BARCODE / QR SCANNER</b><small>Scan vehicle ticket</small></span><span class="ips-quick-arrow">›</span></a>{% endif %}
+{% if has_permission('view_reports') %}
 <a class="ips-quick-card" href="/reports"><span class="ips-quick-icon">📊</span><span><b>DAILY &amp; MONTHLY REPORTS</b><small>View vehicle reports</small></span><span class="ips-quick-arrow">›</span></a>
 <a class="ips-quick-card ips-download-excel" href="/export_excel"><span class="ips-quick-icon">📗</span><span><b>DOWNLOAD EXCEL REPORT</b><small>Export spreadsheet</small></span><span class="ips-quick-arrow">↓</span></a>
 <a class="ips-quick-card ips-download-pdf" href="/export_pdf"><span class="ips-quick-icon">📕</span><span><b>DOWNLOAD PDF REPORT</b><small>Export PDF document</small></span><span class="ips-quick-arrow">↓</span></a>
+{% endif %}
 </div>
 </section>
+</div>
 <hr>
+{% if session.get('role') in ['IPS Area Manager', 'Security Staff', 'Supervisor / Team Leader'] %}
 <section class="ips-dashboard-search">
-<h3>Vehicle Search</h3>
+<h3 id="ips-dashboard-search">Vehicle Search</h3>
 <p>Find vehicles quickly using ticket number, plate number, plate code or emirate</p>
 <form method="GET" action="/" class="ips-search-form">
 <input name="q" value="{{q}}" placeholder="Enter Ticket, Plate Number, Plate Code or Emirate">
 <button type="submit">SEARCH VEHICLE</button>
 </form>
 </section>
+{% endif %}
 
+{% if session.get('role') in ['admin', 'GM', 'IPS Area Manager', 'Security Staff', 'Valet Staff'] %}
 <section class="ips-vehicle-records">
-<h3>Vehicle Records</h3>
+<h3 id="ips-vehicle-records">Vehicle Records</h3>
 <div class="tablewrap">
 <table>
 <tr>
 <th>Ticket</th><th>Vehicle</th><th>Received</th><th>Received By</th>
-<th>Delivery</th><th>Vehicle Collected By</th><th>Actual Delivered By</th><th>Status</th><th>Action</th>
+<th>Delivery</th><th>Vehicle Collected By</th><th>Actual Delivered By</th><th>Status</th>
+{% if session.get('role') == 'Valet Staff' and has_permission('edit_payments') %}<th>Payment Status</th>{% endif %}
+<th>Action</th>
 </tr>
 {% for v in vehicles %}
 <tr>
@@ -2867,7 +3081,12 @@ async function readTicketDocument(){
 {% endif %}
 {% if session['role'] in ['admin', 'GM'] %}<br>Guest: {{v['guest_status']}}{% endif %}
 </td>
+{% if session.get('role') == 'Valet Staff' and has_permission('edit_payments') %}
+<td><strong>{{(v['payment_status'] or 'unpaid')|replace('_', ' ')|title}}</strong></td>
+{% endif %}
 <td>
+{% if has_permission('view_all_vehicles') %}<a href="/vehicle_history/{{v['id']}}">Vehicle History</a><br>{% endif %}
+{% if has_permission('view_condition_reports') %}<a href="/vehicle_condition/{{v['id']}}">Vehicle Conditions / Damage Reports</a><br>{% endif %}
 {% if not v['delivery_time'] and has_permission('operate') %}
 <a class="ips-deliver-action" href="/deliver/{{v['id']}}">Deliver Vehicle</a>
 {% else %}
@@ -2888,6 +3107,7 @@ async function readTicketDocument(){
 </table>
 </div>
 </section>
+{% endif %}
 
 {% endif %}
 </div>
@@ -2976,7 +3196,7 @@ async function readTicketDocument(){
         status.textContent = "This browser/device does not support passkeys. Use your password.";
         return;
       }
-      if(!username){ status.textContent = "Pehle apna username enter karein."; return; }
+      if(!username){ status.textContent = "Please enter your username first."; return; }
       passkeyLoginButton.disabled = true;
       status.textContent = "Waiting for device fingerprint / screen lock…";
       function decodeB64url(value){
@@ -3528,10 +3748,29 @@ async function readDeliveryTicketDocument(){
 <h3>Delivery Condition / Damage Check</h3>
 <p class="small">Delivery se pehle gaari ki condition check karein aur damage positions mark karein.</p>
 <label>Condition / Damage Type</label><select name="condition_label" required><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
-<svg id="deliveryDamageDiagram" viewBox="0 0 600 300" style="width:100%;max-width:600px;background:#f6f8fa;border:1px solid #ccd5dd;touch-action:manipulation"><rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/><rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/><g id="deliveryDamageMarks"></g></svg>
-<input type="hidden" name="damage_marks" id="deliveryDamageMarksInput" value="[]"><button type="button" onclick="clearDeliveryDamageMarks()">Clear damage marks</button>
-<textarea name="condition_remarks" rows="2" placeholder="Delivery condition remarks"></textarea><input name="condition_reason" required minlength="3" maxlength="300" value="Delivery condition inspection" placeholder="Inspection reason"><label>Condition Photo (optional, max 5 MB)</label><input type="file" name="condition_photo" accept="image/jpeg,image/png,image/webp" capture="environment">
-<script>(()=>{const svg=document.getElementById('deliveryDamageDiagram'),layer=document.getElementById('deliveryDamageMarks'),input=document.getElementById('deliveryDamageMarksInput');let marks=[];function draw(){layer.innerHTML='';marks.forEach(m=>{const c=document.createElementNS('http://www.w3.org/2000/svg','circle');c.setAttribute('cx',m.x);c.setAttribute('cy',m.y);c.setAttribute('r','9');c.setAttribute('fill','#d21f3c');c.setAttribute('stroke','#fff');c.setAttribute('stroke-width','2');layer.appendChild(c)});input.value=JSON.stringify(marks)}svg.addEventListener('click',e=>{const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());if(q.x>=0&&q.x<=600&&q.y>=0&&q.y<=300&&marks.length<100){marks.push({x:Math.round(q.x*10)/10,y:Math.round(q.y*10)/10});draw()}});window.clearDeliveryDamageMarks=()=>{marks=[];draw()};draw()})();</script>
+<svg id="deliveryDamageDiagram" data-damage-diagram
+data-input="deliveryDamageMarksInput" data-color-select="deliveryDamageColor"
+data-delete-button="deliveryDeleteDamageMark" data-clear-button="deliveryClearDamageMarks"
+data-count="deliveryDamageCount" data-default-color="blue"
+viewBox="0 0 600 300" role="img" aria-label="Vehicle delivery condition diagram"
+style="width:100%;max-width:600px;background:#f6f8fa;border:1px solid #ccd5dd;touch-action:manipulation">
+<image href="/static/vehicle-damage-multiview.png" x="0" y="0" width="600" height="300" preserveAspectRatio="none"/>
+<g data-damage-layer id="deliveryDamageMarks"></g></svg>
+<label>Damage mark colour</label>
+<select id="deliveryDamageColor">
+<option value="red">Red</option><option value="blue" selected>Blue</option><option value="green">Green</option>
+</select>
+<input type="hidden" name="damage_marks" id="deliveryDamageMarksInput" value="[]">
+<button type="button" id="deliveryDeleteDamageMark" disabled>Delete selected mark</button>
+<button type="button" id="deliveryClearDamageMarks">Clear all marks</button>
+<span id="deliveryDamageCount" class="small">0 marks</span>
+<script src="{{ url_for('static', filename='ips-damage-marking.js') }}"></script>
+<label>Inspection Reason</label>
+<input name="condition_reason" required minlength="3" maxlength="300" value="Delivery condition inspection" placeholder="Inspection reason">
+<label>Delivery Condition Remarks</label>
+<textarea name="condition_remarks" rows="2" placeholder="Delivery condition remarks"></textarea>
+<label>Condition Photo (optional, max 5 MB)</label>
+<input type="file" name="condition_photo" accept="image/jpeg,image/png,image/webp" capture="environment">
 <label>Delivery Date & Time</label>
 <input type="date" name="delivery_date" lang="en-GB" value="{{now[:10]}}" required>
 <div>Hour
@@ -4088,13 +4327,110 @@ def manage_passkeys():
         """, (user["id"],)).fetchall()
     finally:
         con.close()
-    page = """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>IPS Passkey Security</title>
-    <style>body{font-family:Arial;background:#eef2f7;padding:14px;color:#263748}.wrap{max-width:650px;margin:auto;background:#fff;padding:20px;border-radius:14px}input,button{box-sizing:border-box;width:100%;padding:12px;margin:7px 0;border:1px solid #ccd8e2;border-radius:8px}button{background:#173e5c;color:white;border:0;font-weight:bold}.item{padding:12px;border:1px solid #dce5ed;border-radius:9px;margin:10px 0}.muted{color:#647789;font-size:13px}</style></head><body><div class="wrap"><h2>Passkeys / Device Security</h2><p>Passkey aapke phone ke fingerprint, face unlock ya screen lock se verify hoti hai. Password login hamesha available rahega.</p>
-    <form id="passkeyRegisterForm"><label>Confirm account password</label><input id="passkeyPassword" type="password" required autocomplete="current-password"><label>Device name</label><input id="passkeyLabel" maxlength="80" value="My phone"><button type="submit">ADD THIS DEVICE'S PASSKEY</button></form><p id="passkeyRegisterStatus" aria-live="polite"></p><h3>Registered passkeys</h3>
-    {% for item in credentials %}<div class="item"><b>{{item.label}}</b><div class="muted">{{item.device_type or 'Device'}} · Added: {{item.created_at}}</div><form method="post" action="/security/passkeys/revoke/{{item.id}}"><input type="hidden" name="_csrf_token" value="{{csrf}}"><button type="submit">REMOVE THIS PASSKEY</button></form></div>{% else %}<p class="muted">No passkeys registered yet.</p>{% endfor %}<p><a href="/">Back to IPS Dashboard</a></p></div>
-    <script>
-    (function(){const form=document.getElementById('passkeyRegisterForm');form.addEventListener('submit',async function(e){e.preventDefault();const status=document.getElementById('passkeyRegisterStatus');const csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';if(!window.PublicKeyCredential||!navigator.credentials){status.textContent='This browser does not support passkeys.';return;}const btn=form.querySelector('button');btn.disabled=true;status.textContent='Confirming password…';function dec(v){const p=v.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((v.length+3)%4);return Uint8Array.from(atob(p),c=>c.charCodeAt(0));}function enc(v){let b='';new Uint8Array(v).forEach(x=>b+=String.fromCharCode(x));return btoa(b).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/g,'');}try{const start=await fetch('/webauthn/register/options',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({password:document.getElementById('passkeyPassword').value})});const d=await start.json();if(!start.ok||!d.ok)throw new Error(d.message||'Could not start registration.');const pk=JSON.parse(d.options);pk.challenge=dec(pk.challenge);pk.user.id=dec(pk.user.id);(pk.excludeCredentials||[]).forEach(x=>x.id=dec(x.id));const c=await navigator.credentials.create({publicKey:pk});const credential={id:c.id,rawId:enc(c.rawId),type:c.type,authenticatorAttachment:c.authenticatorAttachment,clientExtensionResults:c.getClientExtensionResults(),response:{attestationObject:enc(c.response.attestationObject),clientDataJSON:enc(c.response.clientDataJSON),transports:c.response.getTransports?c.response.getTransports():[]}};const finish=await fetch('/webauthn/register/verify',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({challenge_id:d.challenge_id,credential,label:document.getElementById('passkeyLabel').value})});const result=await finish.json();if(!finish.ok||!result.ok)throw new Error(result.message||'Passkey verification failed.');status.textContent=result.message;window.location.reload();}catch(err){status.textContent=err.message||'Passkey setup failed.';btn.disabled=false;}});})();
-    </script></body></html>"""
+    page = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#071b35">
+<title>IPS Passkeys | Device Security</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;padding:24px 14px;font-family:Inter,Segoe UI,Arial,sans-serif;color:#f4f8ff;background:radial-gradient(ellipse at 12% 12%,#124c78 0,transparent 38%),radial-gradient(ellipse at 90% 85%,#075b54 0,transparent 35%),linear-gradient(135deg,#061326,#0a2342 55%,#071b35)}
+.shell{width:100%;max-width:650px;margin:auto}
+.brand{text-align:center;margin:0 auto 20px}
+.logo-wrap{display:inline-flex;padding:11px 20px;border:1px solid #ffffff26;border-radius:19px;background:#ffffff12;box-shadow:0 12px 35px #0005;backdrop-filter:blur(12px)}
+.logo{display:block;width:min(245px,68vw);height:76px;object-fit:contain}
+.brandline{margin:12px 0 0;color:#b8d2eb;font-size:11px;letter-spacing:3px;text-transform:uppercase}
+.card{position:relative;overflow:hidden;padding:27px;border:1px solid #ffffff25;border-radius:24px;background:linear-gradient(145deg,#122e4def,#0b2039f2);box-shadow:0 24px 75px #0007,inset 0 1px #ffffff18}
+.card:before{content:"";position:absolute;top:0;left:8%;right:8%;height:3px;background:linear-gradient(90deg,#1687ef,#36d5e8,#20c997);border-radius:9px}
+h1{margin:0;font-size:25px}
+.subtitle{margin:9px 0 21px;color:#b5c8dc;font-size:14px;line-height:1.65}
+.security{display:flex;gap:11px;align-items:center;margin:0 0 20px;padding:14px;border:1px solid #36d5e855;border-radius:13px;background:#1687ef13;color:#cceeff;font-size:13px;line-height:1.55}
+.security-icon{flex:none;font-size:25px}
+.section-title{margin:22px 0 12px;font-size:16px;color:#e8f5ff}
+label{display:block;margin:14px 0 7px;color:#dce9f7;font-size:12px;font-weight:700;letter-spacing:.4px}
+input{width:100%;height:49px;padding:0 14px;border:1px solid #ffffff27;border-radius:11px;outline:none;background:#071a30;color:#f7fbff;font:inherit;font-size:14px}
+input:focus{border-color:#36d5e8;box-shadow:0 0 0 3px #36d5e825}
+input::placeholder{color:#7189a3}
+.primary,.remove{width:100%;min-height:49px;margin-top:15px;padding:12px;border:0;border-radius:11px;color:white;font-size:13px;font-weight:800;letter-spacing:.35px;cursor:pointer}
+.primary{background:linear-gradient(100deg,#087ee8,#10b8b5 58%,#19b982);box-shadow:0 10px 26px #078eaa44}
+.primary:disabled{opacity:.55;cursor:wait}
+.status{min-height:22px;margin:12px 0;color:#aeeedb;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.item{margin:12px 0;padding:16px;border:1px solid #ffffff25;border-radius:14px;background:#ffffff09}
+.item b{font-size:15px;color:#f1f8ff}
+.muted{margin-top:7px;color:#9db2ca;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.remove{min-height:40px;margin-top:12px;background:#a52d4b;border:1px solid #ff829955}
+.empty{padding:18px;border:1px dashed #ffffff35;border-radius:13px;color:#b5c8dc;text-align:center;font-size:13px}
+.back{display:block;margin:22px 0 0;text-align:center;color:#69d9e8;text-decoration:none;font-size:13px;font-weight:700}
+.back:hover{text-decoration:underline}
+.secure{text-align:center;margin:18px 0 0;color:#7792ad;font-size:10px;letter-spacing:1.5px;text-transform:uppercase}
+@media(max-width:480px){body{padding:16px 11px}.card{padding:22px 17px;border-radius:20px}.logo{height:65px}h1{font-size:22px}}
+</style>
+</head>
+<body>
+<main class="shell">
+<header class="brand">
+  <div class="logo-wrap"><img class="logo" src="/static/ips_logo.png" alt="IPS Company Logo"></div>
+  <p class="brandline">Vehicle Tracking &amp; Operations</p>
+</header>
+<section class="card">
+  <h1>Passkeys / Device Security</h1>
+  <p class="subtitle">Manage secure sign-in for your devices.</p>
+  <div class="security">
+    <span class="security-icon">🔐</span>
+    <span>Passkeys are verified using your phone's fingerprint, face recognition, or screen lock. Password login will always remain available.</span>
+  </div>
+  <h2 class="section-title">Add a Passkey</h2>
+  <form id="passkeyRegisterForm">
+    <label for="passkeyPassword">CONFIRM ACCOUNT PASSWORD</label>
+    <input id="passkeyPassword" type="password" required autocomplete="current-password" placeholder="Enter your account password">
+    <label for="passkeyLabel">DEVICE NAME</label>
+    <input id="passkeyLabel" maxlength="80" value="My phone" placeholder="Example: My phone">
+    <button class="primary" type="submit">＋ ADD THIS DEVICE'S PASSKEY</button>
+  </form>
+  <p id="passkeyRegisterStatus" class="status" aria-live="polite"></p>
+  <h2 class="section-title">Registered Passkeys</h2>
+  {% for item in credentials %}
+  <div class="item">
+    <b>🔑 {{item.label}}</b>
+    <div class="muted">{{item.device_type or 'Device'}} · Added: {{item.created_at}}</div>
+    <form method="post" action="/security/passkeys/revoke/{{item.id}}">
+      <input type="hidden" name="_csrf_token" value="{{csrf}}">
+      <button class="remove" type="submit">REMOVE THIS PASSKEY</button>
+    </form>
+  </div>
+  {% else %}
+  <div class="empty">No passkeys registered yet.</div>
+  {% endfor %}
+  <a class="back" href="/">← Back to IPS Dashboard</a>
+  <p class="secure">IPS • Device Security</p>
+</section>
+</main>
+<script>
+    (function(){
+    function playPasskeyWarning(type){
+      try{
+        const AudioCtx=window.AudioContext||window.webkitAudioContext;
+        if(!AudioCtx)return;
+        const ctx=new AudioCtx();
+        const tones=type==='password'?[{f:330,t:0,d:.18}]:[{f:520,t:0,d:.13},{f:390,t:.2,d:.16}];
+        tones.forEach(n=>{
+          const osc=ctx.createOscillator(),gain=ctx.createGain();
+          osc.type='sine';osc.frequency.value=n.f;
+          gain.gain.setValueAtTime(.0001,ctx.currentTime+n.t);
+          gain.gain.exponentialRampToValueAtTime(.16,ctx.currentTime+n.t+.025);
+          gain.gain.exponentialRampToValueAtTime(.0001,ctx.currentTime+n.t+n.d);
+          osc.connect(gain);gain.connect(ctx.destination);
+          osc.start(ctx.currentTime+n.t);osc.stop(ctx.currentTime+n.t+n.d+.02);
+        });
+        setTimeout(()=>ctx.close(),900);
+      }catch(_){}
+    }
+    const form=document.getElementById('passkeyRegisterForm');form.addEventListener('submit',async function(e){e.preventDefault();const status=document.getElementById('passkeyRegisterStatus');const csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';if(!window.PublicKeyCredential||!navigator.credentials){status.textContent='This browser does not support passkeys.';return;}const btn=form.querySelector('button');btn.disabled=true;status.textContent='Confirming password…';function dec(v){const p=v.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((v.length+3)%4);return Uint8Array.from(atob(p),c=>c.charCodeAt(0));}function enc(v){let b='';new Uint8Array(v).forEach(x=>b+=String.fromCharCode(x));return btoa(b).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/g,'');}try{const start=await fetch('/webauthn/register/options',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({password:document.getElementById('passkeyPassword').value})});const d=await start.json();if(!start.ok||!d.ok)throw new Error(d.message||'Could not start registration.');const pk=JSON.parse(d.options);pk.challenge=dec(pk.challenge);pk.user.id=dec(pk.user.id);(pk.excludeCredentials||[]).forEach(x=>x.id=dec(x.id));const c=await navigator.credentials.create({publicKey:pk});const credential={id:c.id,rawId:enc(c.rawId),type:c.type,authenticatorAttachment:c.authenticatorAttachment,clientExtensionResults:c.getClientExtensionResults(),response:{attestationObject:enc(c.response.attestationObject),clientDataJSON:enc(c.response.clientDataJSON),transports:c.response.getTransports?c.response.getTransports():[]}};const finish=await fetch('/webauthn/register/verify',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({challenge_id:d.challenge_id,credential,label:document.getElementById('passkeyLabel').value})});const result=await finish.json();if(!finish.ok||!result.ok)throw new Error(result.message||'Passkey verification failed.');status.textContent=result.message;window.location.reload();}catch(err){status.textContent=err.message||'Passkey setup failed.';playPasskeyWarning(/password|incorrect|credential/i.test(err.message||'')?'password':'failure');btn.disabled=false;}});})();
+</script>
+</body>
+</html>"""
     return render_template_string(page, credentials=credentials,
                                   csrf=session.get("_csrf_token", ""))
 
@@ -4243,7 +4579,7 @@ def home():
 
 
     staff_report = []
-    if has_permission("view_reports") and has_permission("view_all_vehicles"):
+    if has_permission("view_staff_reports") and has_permission("view_all_vehicles"):
         staff_report = con.execute("""
             SELECT s.name, s.focal_id,
             (SELECT COUNT(*) FROM vehicles v
@@ -4313,6 +4649,31 @@ def home():
     parked_count = stats["parked"] or 0
     delivered_count = stats["delivered"] or 0
 
+    recent_parked_vehicles = []
+    if session.get("role") == "Valet Staff":
+        recent_parked_vehicles = con.execute("""
+            SELECT id, ticket_number, plate_number, plate_code,
+                   emirate, car_type, vehicle_model, received_time
+            FROM vehicles
+            WHERE COALESCE(archived,0)=0
+              AND (delivery_time IS NULL OR delivery_time='')
+            ORDER BY received_time DESC, id DESC
+            LIMIT 5
+        """).fetchall()
+
+    short_waiting_active = []
+    if has_permission("view_all_vehicles"):
+        waiting_table = con.execute("SELECT to_regclass('public.short_time_waiting') AS table_name").fetchone()
+        if waiting_table and waiting_table.get("table_name"):
+            short_waiting_active = con.execute("""
+                SELECT id, plate_number, plate_code, emirate, guest_name,
+                       room_number, parking_location, expected_departure_at
+                FROM short_time_waiting
+                WHERE status='active'
+                ORDER BY expected_departure_at ASC, id DESC
+                LIMIT 100
+            """).fetchall()
+
     next_ticket = get_next_ticket(con)
     con.close()
 
@@ -4350,6 +4711,8 @@ def home():
         total_received=total_received,
         parked_count=parked_count,
         delivered_count=delivered_count,
+        recent_parked_vehicles=recent_parked_vehicles,
+        short_waiting_active=short_waiting_active,
         q=q,
         now=datetime.now().strftime("%Y-%m-%dT%H:%M"),
         emirates=[
@@ -4455,52 +4818,196 @@ def public_account_registration():
                 con.close()
 
     return render_template_string(
-        """<!doctype html><html><head>
-        <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>Create IPS Account</title>
-        <style>
-        body{font-family:Arial;background:#eef2f7;margin:0;padding:18px;color:#172033}
-        .panel{max-width:480px;margin:25px auto;background:white;padding:22px;border-radius:12px}
-        input,select,button{box-sizing:border-box;width:100%;padding:13px;margin:8px 0}
-        button{background:#075985;color:white;border:0;border-radius:7px}
-        .error{color:#b91c1c}
-        </style></head><body><main class="panel">
-        <h2>Create IPS Account</h2>
-        <p>All registrations require GM/Admin approval.</p>
-        {% if error %}<p class="error">{{error}}</p>{% endif %}
-        <form method="POST">
-          <label>Full Name</label><input name="name" maxlength="120" required>
-          <label>Username</label><input name="username" minlength="3" maxlength="64"
-            pattern="[A-Za-z0-9_.-]{3,64}" autocomplete="username" required>
-          <label>Requested Role</label>
-          <select name="role" id="requestedRole" required>
-            <option value="">Select Role</option>
-            {% for role in roles %}<option value="{{role}}">{{role}}</option>{% endfor %}
-          </select>
-          <div id="focalWrap">
-            <label>Focal ID (Security/Valet Staff only)</label>
-            <input name="focal_id" maxlength="80">
-          </div>
-          <label>Password (minimum 10 characters)</label>
-          <input type="password" name="password" minlength="10" maxlength="1024"
-            autocomplete="new-password" required>
-          <label>Confirm Password</label>
-          <input type="password" name="confirm_password" minlength="10"
-            maxlength="1024" autocomplete="new-password" required>
-          <button type="submit">Submit Registration</button>
-        </form>
-        <p><a href="/">Back to Login</a></p>
-        </main>
-        <script>
-        const role=document.getElementById('requestedRole');
-        const focal=document.querySelector('[name="focal_id"]');
-        function updateFocal(){
-          const required=['Security Staff','Valet Staff'].includes(role.value);
-          focal.required=required;
-          focal.disabled=!required;
-        }
-        role.addEventListener('change',updateFocal);updateFocal();
-        </script></body></html>""",
+        """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#071b35">
+<title>Create IPS Account | IPS</title>
+<style>
+:root{color-scheme:dark;--navy:#071b35;--blue:#1687ef;--cyan:#36d5e8;--green:#20c997;--muted:#9db2ca}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;padding:28px 16px;font-family:Inter,Segoe UI,Arial,sans-serif;color:#f4f8ff;background:radial-gradient(ellipse at 12% 12%,#124c78 0,transparent 38%),radial-gradient(ellipse at 90% 85%,#075b54 0,transparent 35%),linear-gradient(135deg,#061326,#0a2342 55%,#071b35);display:flex;align-items:center;justify-content:center}
+.shell{width:100%;max-width:560px}
+.brand{text-align:center;margin:0 auto 20px}
+.logo-wrap{display:inline-flex;align-items:center;justify-content:center;padding:12px 20px;border:1px solid #ffffff26;border-radius:20px;background:#ffffff12;box-shadow:0 12px 35px #0005;backdrop-filter:blur(12px)}
+.logo{display:block;width:min(250px,68vw);height:82px;object-fit:contain}
+.brandline{margin:13px 0 0;color:#b8d2eb;font-size:12px;letter-spacing:3px;text-transform:uppercase}
+.card{position:relative;overflow:hidden;padding:30px;border:1px solid #ffffff25;border-radius:25px;background:linear-gradient(145deg,#122e4deF,#0b2039f2);box-shadow:0 24px 75px #0007,inset 0 1px #ffffff18}
+.card:before{content:"";position:absolute;top:0;left:8%;right:8%;height:3px;background:linear-gradient(90deg,var(--blue),var(--cyan),var(--green));border-radius:9px}
+h1{margin:0;font-size:27px;letter-spacing:-.7px}
+.subtitle{margin:9px 0 22px;color:#b5c8dc;font-size:14px;line-height:1.6}
+.approval{display:flex;gap:11px;align-items:flex-start;margin:0 0 22px;padding:13px 14px;border:1px solid #20c99755;border-radius:13px;background:#20c99712;color:#c5f8e8;font-size:13px;line-height:1.5}
+.approval-mark{flex:none;width:25px;height:25px;display:grid;place-items:center;border-radius:8px;background:#20c99725;color:#56e5b8;font-weight:800}
+.error{padding:12px 14px;margin:0 0 18px;border:1px solid #fb718566;border-radius:11px;background:#be123c20;color:#fecdd3;font-size:13px}
+.progress-head{display:flex;justify-content:space-between;gap:10px;margin:0 0 8px;color:#b7c9dc;font-size:11px}
+.progress-track{height:5px;margin-bottom:22px;overflow:hidden;border-radius:20px;background:#ffffff18}
+.progress-fill{height:100%;width:0;background:linear-gradient(90deg,var(--blue),var(--cyan),var(--green));border-radius:20px;transition:width .35s ease}
+.field{margin:0 0 16px}
+label{display:block;margin:0 0 7px;color:#dce9f7;font-size:12px;font-weight:700;letter-spacing:.35px}
+input,select{width:100%;height:49px;padding:0 14px;border:1px solid #ffffff27;border-radius:11px;outline:none;background:#071a30;color:#f7fbff;font:inherit;font-size:14px;transition:border-color .2s,box-shadow .2s,background .2s}
+input::placeholder{color:#7189a3}
+input:focus,select:focus{border-color:var(--cyan);box-shadow:0 0 0 3px #36d5e825;background:#0a2440}
+select{cursor:pointer}
+select option{background:#0b2039;color:#fff}
+.role-glow{border-color:#20c997!important;box-shadow:0 0 0 3px #20c99720,0 0 22px #20c99718!important}
+#focalWrap{padding:13px;border:1px solid #ffffff18;border-radius:13px;background:#ffffff08;transition:all .25s ease}
+#focalWrap.hidden{display:none}
+#focalWrap label{color:#7fe4c4}
+.hint{margin:7px 0 0;color:#8fa8c2;font-size:11px;line-height:1.5}
+.submit{width:100%;height:52px;margin-top:8px;border:0;border-radius:12px;background:linear-gradient(100deg,#087ee8,#10b8b5 58%,#19b982);color:white;font-size:14px;font-weight:800;letter-spacing:.4px;cursor:pointer;box-shadow:0 10px 26px #078eaa44;transition:transform .2s,filter .2s}
+.submit:hover{filter:brightness(1.12);transform:translateY(-2px)}
+.submit:active{transform:translateY(0)}
+.footer{text-align:center;margin:20px 0 0;color:#9db2ca;font-size:13px}
+.footer a{color:#69d9e8;text-decoration:none;font-weight:700}
+.footer a:hover{text-decoration:underline}
+.secure{text-align:center;margin:16px 0 0;color:#7792ad;font-size:10px;letter-spacing:1.5px;text-transform:uppercase}
+@media(max-width:480px){body{padding:18px 12px;align-items:flex-start}.brand{margin-bottom:15px}.logo{height:66px}.card{padding:23px 18px;border-radius:20px}h1{font-size:24px}.subtitle{font-size:13px}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important}}
+</style>
+</head>
+<body>
+<main class="shell">
+  <header class="brand">
+    <div class="logo-wrap"><img class="logo" src="/static/ips_logo.png" alt="IPS Company Logo"></div>
+    <p class="brandline">Vehicle Tracking &amp; Operations</p>
+  </header>
+  <section class="card">
+    <h1>Create Your Account</h1>
+    <p class="subtitle">Request secure access to the IPS operations platform.</p>
+    <div class="approval">
+      <span class="approval-mark">✓</span>
+      <span><strong>Admin approval required</strong><br>Every registration is reviewed by GM/Admin. Sign-in is available after approval.</span>
+    </div>
+    {% if error %}<div class="error" id="serverRegistrationError" role="alert">{{error}}</div>{% endif %}
+    <div class="progress-head"><span>Registration details</span><span id="progressText">0% complete</span></div>
+    <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+    <form method="POST" id="registrationForm">
+      <div class="field">
+        <label for="fullName">FULL NAME</label>
+        <input id="fullName" name="name" maxlength="120" placeholder="Enter your full name" autocomplete="name" required>
+      </div>
+      <div class="field">
+        <label for="username">USERNAME</label>
+        <input id="username" name="username" minlength="3" maxlength="64" pattern="[A-Za-z0-9_.-]{3,64}" placeholder="Choose a username" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="requestedRole">REQUESTED ROLE</label>
+        <select name="role" id="requestedRole" required>
+          <option value="">Select your role</option>
+          {% for role in roles %}<option value="{{role}}">{{role}}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field hidden" id="focalWrap">
+        <label for="focalId">FOCAL ID</label>
+        <input id="focalId" name="focal_id" maxlength="80" placeholder="Enter your Focal ID">
+        <p class="hint">Required for Security Staff and Valet Staff only.</p>
+      </div>
+      <div class="field">
+        <label for="password">PASSWORD <span style="color:#8fa8c2;font-weight:400">(MINIMUM 10 CHARACTERS)</span></label>
+        <input id="password" type="password" name="password" minlength="10" maxlength="1024" autocomplete="new-password" placeholder="Create a secure password" required>
+      </div>
+      <div class="field">
+        <label for="confirmPassword">CONFIRM PASSWORD</label>
+        <input id="confirmPassword" type="password" name="confirm_password" minlength="10" maxlength="1024" autocomplete="new-password" placeholder="Re-enter your password" required>
+      </div>
+      <button class="submit" type="submit">SUBMIT REGISTRATION&nbsp; →</button>
+    </form>
+    <p class="footer">Already have an account? <a href="/">Back to Login</a></p>
+    <p class="secure">IPS • Secure Account Request</p>
+  </section>
+</main>
+<div id="registrationToast" class="registration-toast" role="alert" aria-live="assertive">
+  <span class="toast-icon">!</span><span id="registrationToastText"></span>
+</div>
+<style>
+.registration-toast{position:fixed;z-index:9999;top:18px;left:50%;transform:translate(-50%,-150%);width:min(92vw,430px);display:flex;gap:12px;align-items:center;padding:15px 17px;border:1px solid #fb7185;border-radius:14px;background:#351323;color:#ffe4e6;box-shadow:0 16px 45px #0009;font-size:14px;font-weight:650;opacity:0;transition:transform .3s ease,opacity .3s ease;pointer-events:none}
+.registration-toast.show{transform:translate(-50%,0);opacity:1}
+.toast-icon{width:27px;height:27px;flex:none;display:grid;place-items:center;border-radius:50%;background:#fb7185;color:#30101a;font-size:18px;font-weight:900}
+</style>
+<script>
+let toastTimer;
+function playRegistrationTone(success=false){
+  try{
+    const AudioCtx=window.AudioContext||window.webkitAudioContext;
+    if(!AudioCtx)return;
+    const ctx=new AudioCtx();
+    const notes=success?[660,880]:[420,300];
+    notes.forEach((frequency,index)=>{
+      const oscillator=ctx.createOscillator();
+      const gain=ctx.createGain();
+      oscillator.type='sine';
+      oscillator.frequency.value=frequency;
+      gain.gain.setValueAtTime(0.0001,ctx.currentTime+index*.13);
+      gain.gain.exponentialRampToValueAtTime(.12,ctx.currentTime+index*.13+.025);
+      gain.gain.exponentialRampToValueAtTime(.0001,ctx.currentTime+index*.13+.17);
+      oscillator.connect(gain);
+      gain.connect(ctx.destination);
+      oscillator.start(ctx.currentTime+index*.13);
+      oscillator.stop(ctx.currentTime+index*.13+.19);
+    });
+    setTimeout(()=>ctx.close(),700);
+  }catch(_){}
+}
+function showRegistrationAlert(message,success=false){
+  const toast=document.getElementById('registrationToast');
+  document.getElementById('registrationToastText').textContent=message;
+  toast.classList.add('show');
+  playRegistrationTone(success);
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>toast.classList.remove('show'),3800);
+}
+const role=document.getElementById('requestedRole');
+const focal=document.getElementById('focalId');
+const focalWrap=document.getElementById('focalWrap');
+const form=document.getElementById('registrationForm');
+const fill=document.getElementById('progressFill');
+const progressText=document.getElementById('progressText');
+function updateFocal(){
+  const required=['Security Staff','Valet Staff'].includes(role.value);
+  focal.required=required;
+  focal.disabled=!required;
+  focalWrap.classList.toggle('hidden',!required);
+  role.classList.toggle('role-glow',!!role.value);
+  updateProgress();
+}
+function updateProgress(){
+  const fields=[...form.querySelectorAll('input:not(:disabled),select')];
+  const complete=fields.filter(el=>el.value.trim() && el.checkValidity()).length;
+  const percent=Math.round(complete/fields.length*100);
+  fill.style.width=percent+'%';
+  progressText.textContent=percent+'% complete';
+}
+role.addEventListener('change',updateFocal);
+form.addEventListener('input',updateProgress);
+form.addEventListener('change',updateProgress);
+form.addEventListener('submit',e=>{
+  const password=document.getElementById('password');
+  const confirm=document.getElementById('confirmPassword');
+  confirm.setCustomValidity('');
+  if(password.value!==confirm.value){
+    e.preventDefault();
+    showRegistrationAlert('Password failed: Passwords do not match. Please try again.');
+    confirm.focus();
+    return;
+  }
+  if(!form.checkValidity()){
+    e.preventDefault();
+    const invalid=form.querySelector(':invalid');
+    showRegistrationAlert(invalid.validationMessage || 'Please complete all required fields.');
+    invalid.focus();
+  }
+});
+document.getElementById('confirmPassword').addEventListener('input',e=>e.target.setCustomValidity(''));
+const serverError=document.getElementById('serverRegistrationError');
+if(serverError && serverError.textContent.trim()){
+  showRegistrationAlert(serverError.textContent.trim());
+}
+updateFocal();
+</script>
+</body>
+</html>""",
         error=error, roles=PUBLIC_REGISTRATION_ROLES
     )
 
@@ -6231,7 +6738,10 @@ def persist_condition_report(con, vehicle_id, stage, payload, actor, role):
         x, y = float(mark.get("x")), float(mark.get("y"))
         if not (0 <= x <= 600 and 0 <= y <= 300):
             raise ValueError("Damage marking is outside the vehicle diagram.")
-        marks.append({"x": round(x, 1), "y": round(y, 1)})
+        color = str(mark.get("color") or ("red" if stage == "receiving" else "blue")).lower()
+        if color not in {"red", "blue", "green"}:
+            raise ValueError("Invalid damage mark colour.")
+        marks.append({"x": round(x, 1), "y": round(y, 1), "color": color})
 
     photo_bytes = photo_mime = photo_filename = None
     upload = payload.get("photo")
@@ -6942,7 +7452,10 @@ def vehicle_condition(vehicle_id):
                     x, y = float(mark.get("x")), float(mark.get("y"))
                     if not (0 <= x <= 600 and 0 <= y <= 300):
                         raise ValueError
-                    normalized.append({"x": round(x, 1), "y": round(y, 1)})
+                    color = str(mark.get("color") or ("red" if report_stage == "receiving" else "blue")).lower()
+                    if color not in {"red", "blue", "green"}:
+                        raise ValueError
+                    normalized.append({"x": round(x, 1), "y": round(y, 1), "color": color})
             except (TypeError, ValueError, json.JSONDecodeError):
                 return "Invalid damage marking data.", 400
 
@@ -6998,15 +7511,33 @@ def vehicle_condition(vehicle_id):
         <p><b>Ticket:</b> {{ vehicle.ticket_number }} · <b>Plate:</b> {{ vehicle.plate_number }} · <b>Room:</b> {{ vehicle.room_number }}</p>
         <p class="muted">Tap the vehicle diagram to mark each visible damage position.</p>
         <form method="post" enctype="multipart/form-data"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
-        <label>Report stage</label><select name="report_stage" required><option value="receiving">Receiving condition</option><option value="delivery">Delivery condition</option></select>
-        <label>Condition / Damage type</label><select name="condition_label" required>{% for item in conditions %}<option>{{ item }}</option>{% endfor %}</select>
-        <svg id="carDiagram" class="car" viewBox="0 0 600 300" role="img" aria-label="Vehicle top view damage marking diagram">
-          <rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/>
-          <rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/>
-          <rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/>
-          <path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/><g id="marksLayer"></g>
+        <label>Report stage</label>
+        <select name="report_stage" id="conditionReportStage" required>
+          <option value="receiving">Receiving condition</option>
+          <option value="delivery">Delivery condition</option>
+        </select>
+        <label>Condition / Damage type</label>
+        <select name="condition_label" required>{% for item in conditions %}<option>{{ item }}</option>{% endfor %}</select>
+        <label>Damage mark colour</label>
+        <select id="conditionDamageColor">
+          <option value="red" selected>Red</option>
+          <option value="blue">Blue</option>
+          <option value="green">Green</option>
+        </select>
+        <svg id="carDiagram" class="car" data-damage-diagram data-input="damageMarks"
+          data-color-select="conditionDamageColor" data-delete-button="deleteDamageMark"
+          data-clear-button="clearMarks" data-count="markCount" data-default-color="red"
+          data-stage-select="conditionReportStage" viewBox="0 0 600 300"
+          role="img" aria-label="Vehicle top view damage marking diagram">
+<image href="/static/vehicle-damage-multiview.png" x="0" y="0" width="600" height="300" preserveAspectRatio="none"/>
+<g data-damage-layer id="marksLayer"></g>
         </svg>
-        <input type="hidden" id="damageMarks" name="damage_marks" value="[]"><p><button type="button" id="clearMarks">Clear marks</button> <span id="markCount" class="muted">0 marks</span></p>
+        <input type="hidden" id="damageMarks" name="damage_marks" value="[]">
+        <p>
+          <button type="button" id="deleteDamageMark" disabled>Delete selected mark</button>
+          <button type="button" id="clearMarks">Clear all marks</button>
+          <span id="markCount" class="muted">0 marks</span>
+        </p>
         <label>Remarks</label><textarea name="remarks" rows="3" maxlength="2000"></textarea>
         <label>Photo (optional, JPG/PNG/WEBP, max 5 MB)</label><input type="file" name="condition_photo" accept="image/jpeg,image/png,image/webp" capture="environment">
         <label>Reason / note (required)</label><input name="reason" required minlength="3" maxlength="300" placeholder="e.g. Initial receiving inspection">
@@ -7015,10 +7546,7 @@ def vehicle_condition(vehicle_id):
         <div class="muted">{{ r.created_by }} ({{ r.created_role }}) · {{ r.created_at }} · {{ r.damage_marks|length }} marks</div>
         {% if r.photo_mime %}{% if can_view_photos %}<p><a href="/vehicle_condition_photo/{{ r.id }}">View attached photo</a></p>{% else %}<p class="muted">Photo attached (restricted by your role).</p>{% endif %}{% endif %}</div>{% else %}<p>No condition reports yet.</p>{% endfor %}
         <p><a href="/vehicle_search">Back to Vehicle Search</a> · <a href="/">Dashboard</a></p></div>
-        <script>const svg=document.getElementById('carDiagram'),layer=document.getElementById('marksLayer'),hidden=document.getElementById('damageMarks'),count=document.getElementById('markCount');let marks=[];
-        function draw(){layer.innerHTML='';marks.forEach(m=>{const c=document.createElementNS('http://www.w3.org/2000/svg','circle');c.setAttribute('cx',m.x);c.setAttribute('cy',m.y);c.setAttribute('r','9');c.setAttribute('class','mark');layer.appendChild(c)});hidden.value=JSON.stringify(marks);count.textContent=marks.length+' marks'}
-        svg.addEventListener('click',e=>{const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());if(q.x>=0&&q.x<=600&&q.y>=0&&q.y<=300&&marks.length<100){marks.push({x:Math.round(q.x*10)/10,y:Math.round(q.y*10)/10});draw()}});
-        document.getElementById('clearMarks').addEventListener('click',()=>{marks=[];draw()});draw();</script></body></html>'''
+        <script src="{{ url_for('static', filename='ips-damage-marking.js') }}"></script></body></html>'''
         return render_template_string(page, vehicle=vehicle, reports=reports, conditions=conditions,
                                       can_view_photos=can_view_photos, csrf_token=session.get("_csrf_token", ""))
     finally:
@@ -7065,7 +7593,7 @@ def print_vehicle_ticket(vehicle_id):
         page = '''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>IPS Valet Ticket</title>
 <style>body{font-family:Arial,sans-serif;margin:0;color:#172b40}.sheet{width:100%;max-width:760px;margin:18px auto;padding:22px;border:1px solid #9aaaba;box-sizing:border-box;min-height:440px;page-break-after:always}.head{display:flex;justify-content:space-between;border-bottom:3px solid #173e5c;padding-bottom:12px}.brand{font-size:20px;font-weight:800;color:#173e5c}.ticket{font-size:26px;font-weight:800}.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:20px}.field{border-bottom:1px solid #9aaaba;padding:8px 2px;min-height:30px}.diagram{width:100%;max-width:420px;border:1px solid #b7c5d1;background:#f6f8fa}.marks{fill:#d21f3c;stroke:white;stroke-width:2}.muted{color:#526779;font-size:12px}.sign{display:grid;grid-template-columns:1fr 1fr;gap:35px;margin-top:45px}.sign div{border-top:1px solid #445;margin-top:28px;padding-top:7px}.print{position:fixed;right:16px;top:16px;padding:11px 18px;background:#173e5c;color:white;border:0;border-radius:8px}@media print{.print{display:none}.sheet{margin:0 auto;border:0;min-height:100vh}}@media(max-width:520px){.sheet{padding:12px}.fields{grid-template-columns:1fr}.ticket{font-size:20px}}</style></head><body><button class="print" onclick="window.print()">Print Ticket (Front &amp; Back)</button>
 <section class="sheet"><div class="head"><div><div class="brand">INTEGRATED PARKING SERVICES</div><div class="muted">VEHICLE TRACKING SYSTEM · VALET TICKET</div></div><div class="ticket">{{ vehicle.ticket_number }}</div></div><div class="fields"><div class="field"><b>Plate:</b> {{ vehicle.plate_number }} {{ vehicle.plate_code or '' }}</div><div class="field"><b>Emirate:</b> {{ vehicle.emirate }}</div><div class="field"><b>Vehicle:</b> {{ vehicle.car_type }} {{ vehicle.vehicle_model or '' }} · {{ vehicle.color or '-' }}</div><div class="field"><b>Guest Contact:</b> {{ vehicle.guest_contact_country or '-' }} {{ (vehicle.guest_contact_country_code or '') + (vehicle.guest_contact_number or '') if vehicle.guest_contact_number else '-' }}</div><div class="field"><b>Key / Issue:</b> {{ vehicle.key_status or '-' }} · {{ vehicle.vehicle_issue or '-' }}</div><div class="field"><b>Guest:</b> {{ vehicle.guest_name or '-' }}</div><div class="field"><b>Room:</b> {{ vehicle.room_number or '-' }}</div><div class="field"><b>Received:</b> {{ vehicle.received_time or '-' }}</div><div class="field"><b>Received by:</b> {{ vehicle.received_staff_name or '-' }}</div><div class="field"><b>Parking:</b> {{ vehicle.parking_location or '-' }}</div></div><div class="sign"><div>Guest Signature</div><div>Valet Staff Signature</div></div><p class="muted">Keep this ticket for vehicle collection. Please present it at the valet desk.</p></section>
-<section class="sheet"><div class="head"><div><div class="brand">IPS · VEHICLE CONDITION</div><div class="muted">TICKET REVERSE — RECEIVING &amp; DELIVERY DAMAGE CHECK</div></div><div class="ticket">{{ vehicle.ticket_number }}</div></div><h3>Vehicle Damage Diagram</h3><p class="muted">Receiving marks are red. Delivery marks are blue. Compare the two inspections.</p><div class="fields"><div><b>Receiving Condition:</b> {{ receive_report.condition_label if receive_report else 'Not recorded' }}<svg class="diagram" viewBox="0 0 600 300"><rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/><rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/>{% if receive_report %}{% for mark in receive_report.damage_marks %}<circle cx="{{mark.x}}" cy="{{mark.y}}" r="9" fill="#d21f3c" stroke="white" stroke-width="2"/>{% endfor %}{% endif %}</svg><p class="muted">{{ receive_report.remarks if receive_report else 'No receiving report' }}</p></div><div><b>Delivery Condition:</b> {{ delivery_report.condition_label if delivery_report else 'Not recorded' }}<svg class="diagram" viewBox="0 0 600 300"><rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/><rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/>{% if delivery_report %}{% for mark in delivery_report.damage_marks %}<circle cx="{{mark.x}}" cy="{{mark.y}}" r="9" fill="#28669b" stroke="white" stroke-width="2"/>{% endfor %}{% endif %}</svg><p class="muted">{{ delivery_report.remarks if delivery_report else 'No delivery report' }}</p></div></div><div class="sign"><div>Receiving Inspection / Staff</div><div>Delivery Inspection / Staff</div></div></section></body></html>'''
+<section class="sheet"><div class="head"><div><div class="brand">IPS · VEHICLE CONDITION</div><div class="muted">TICKET REVERSE — RECEIVING &amp; DELIVERY DAMAGE CHECK</div></div><div class="ticket">{{ vehicle.ticket_number }}</div></div><h3>Vehicle Damage Diagram</h3><p class="muted">Receiving marks are red. Delivery marks are blue. Compare the two inspections.</p><div class="fields"><div><b>Receiving Condition:</b> {{ receive_report.condition_label if receive_report else 'Not recorded' }}<svg class="diagram" viewBox="0 0 600 300"><rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/><rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/>{% if receive_report %}{% for mark in receive_report.damage_marks %}<circle cx="{{mark.x}}" cy="{{mark.y}}" r="9" fill="{% if mark.color == 'green' %}#1d9b63{% elif mark.color == 'blue' %}#28669b{% else %}#d21f3c{% endif %}" stroke="white" stroke-width="2"/>{% endfor %}{% endif %}</svg><p class="muted">{{ receive_report.remarks if receive_report else 'No receiving report' }}</p></div><div><b>Delivery Condition:</b> {{ delivery_report.condition_label if delivery_report else 'Not recorded' }}<svg class="diagram" viewBox="0 0 600 300"><rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/><rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/>{% if delivery_report %}{% for mark in delivery_report.damage_marks %}<circle cx="{{mark.x}}" cy="{{mark.y}}" r="9" fill="{% if mark.color == 'green' %}#1d9b63{% elif mark.color == 'red' %}#d21f3c{% else %}#28669b{% endif %}" stroke="white" stroke-width="2"/>{% endfor %}{% endif %}</svg><p class="muted">{{ delivery_report.remarks if delivery_report else 'No delivery report' }}</p></div></div><div class="sign"><div>Receiving Inspection / Staff</div><div>Delivery Inspection / Staff</div></div></section></body></html>'''
         return render_template_string(page, vehicle=vehicle, reports=reports,
                                       receive_report=receive_report, delivery_report=delivery_report)
     finally:
@@ -10259,6 +10787,9 @@ async function startBarcodeSearchScanner(){
             {% else %}
               <a class="action" href="/?q={{'WITHOUT TICKET' if v['received_ticket_type'] == 'without_ticket' else v['ticket_number']}}">VIEW RECORD</a>
             {% endif %}
+            {% if has_permission('view_all_vehicles') %}
+              <a class="action" href="/vehicle_history/{{v['id']}}">VEHICLE HISTORY TIMELINE</a>
+            {% endif %}
             {% if has_permission('view_condition_reports') %}
               <a class="action" href="/vehicle_condition/{{v['id']}}">CONDITION / DAMAGE REPORTS</a>
             {% endif %}
@@ -10459,7 +10990,7 @@ def parking_monitoring():
         {% if can_long %}<div class=panel><h3>Long Parking — 7 / 15 Days</h3><div class=tablewrap><table><tr><th>Age</th><th>Ticket</th><th>Plate</th><th>Room / Guest</th><th>Location</th><th>Received</th><th>Receiving Staff</th><th>Alert</th></tr>
         {% for v in long_parking %}<tr><td class={{'alert15' if v['parking_age_days']>=15 else 'alert7'}}>{{v['parking_age_days']}} days</td><td>{{v['ticket_number']}}</td><td>{{v['plate_number']}} {{v['plate_code']}}<br>{{v['emirate']}}</td><td>{{v['room_number'] or '-'}} / {{v['guest_name'] or '-'}}</td><td>{{v['parking_location'] or '-'}}</td><td>{{v['received_time']}}</td><td>{{v['received_staff_name'] or '-'}}</td><td>{% if v['parking_age_days']>=15 %}<span class='tag danger'>15-DAY ALERT</span>{% else %}<span class=tag>7-DAY ALERT</span>{% endif %}</td></tr>{% else %}<tr><td colspan=8>No long-parking vehicles.</td></tr>{% endfor %}</table></div></div>{% endif %}
         {% if can_without %}<div class=panel><h3>Verified Receiving — Without Ticket</h3><div class=tablewrap><table><tr><th>Ticket Ref</th><th>Plate</th><th>Guest / Room</th><th>Received</th><th>Staff</th><th>Status</th></tr>{% for v in without_ticket %}<tr><td>{{v['ticket_number']}}</td><td>{{v['plate_number']}} {{v['plate_code']}}</td><td>{{v['guest_name'] or '-'}} / {{v['room_number'] or '-'}}</td><td>{{v['received_time']}}</td><td>{{v['received_staff_name'] or '-'}}</td><td>{{'Delivered' if v['delivery_time'] else 'Pending'}}</td></tr>{% else %}<tr><td colspan=6>No verified without-ticket receiving records.</td></tr>{% endfor %}</table></div></div>{% endif %}
-        {% if can_wrong %}<div class=panel><h3>Manual Wrong Parking Observations</h3><div class=tablewrap><table><tr><th>Plate</th><th>Room / Guest / Contact</th><th>Location / Notes</th><th>Observed</th><th>Entered By</th><th>Action</th></tr>{% for o in wrong_observations %}<tr><td>{{o['plate_number']}} {{o['plate_code']}}<br>{{o['emirate']}}<br>{{o['vehicle_description']}}</td><td>{{o['room_number'] or '-'}} / {{o['guest_name'] or '-'}} / {{o['contact_number'] or '-'}}</td><td>{{o['parking_location'] or '-'}}<br>{{o['notes'] or '-'}}</td><td>{{o['observed_at']}}</td><td>{{o['created_by']}} ({{o['created_role']}})</td><td>{% if can_resolve %}<form method=post action='/resolve_parking_observation/{{o['id']}}'><input name=resolution_note placeholder='Resolution note' required minlength=3><button type=submit>Resolve</button></form>{% else %}-{% endif %}</td></tr>{% else %}<tr><td colspan=6>No active wrong-parking observations.</td></tr>{% endfor %}</table></div></div>{% endif %}
+        {% if can_wrong %}<div class=panel><h3>Manual Wrong Parking Observations</h3><div class=tablewrap><table><tr><th>Plate</th><th>Room / Guest / Contact</th><th>Location / Notes</th><th>Observed</th><th>Entered By</th><th>Action</th></tr>{% for o in wrong_observations %}<tr><td>{{o['plate_number']}} {{o['plate_code']}}<br>{{o['emirate']}}<br>{{o['vehicle_description']}}</td><td>{{o['room_number'] or '-'}} / {{o['guest_name'] or '-'}} / {{o['contact_number'] or '-'}}</td><td>{{o['parking_location'] or '-'}}<br>{{o['notes'] or '-'}}{% if o.get('police_reported') %}<br><b>DUBAI POLICE REPORTED</b><br>Police Ref: {{o.get('police_report_reference') or '-'}}{% endif %}</td><td>{{o['observed_at']}}</td><td>{{o['created_by']}} ({{o['created_role']}})</td><td>{% if can_resolve %}<form method=post action='/resolve_parking_observation/{{o['id']}}'><input name=resolution_note placeholder='Resolution note' required minlength=3><button type=submit>Resolve</button></form>{% else %}-{% endif %}</td></tr>{% else %}<tr><td colspan=6>No active wrong-parking observations.</td></tr>{% endfor %}</table></div></div>{% endif %}
         {% if can_without %}<div class=panel><h3>Manual Without Ticket Observations</h3><div class=tablewrap><table><tr><th>Plate</th><th>Room / Guest / Contact</th><th>Location / Notes</th><th>Observed</th><th>Entered By</th><th>Action</th></tr>{% for o in manual_without_ticket %}<tr><td>{{o['plate_number']}} {{o['plate_code']}}<br>{{o['emirate']}}<br>{{o['vehicle_description']}}</td><td>{{o['room_number'] or '-'}} / {{o['guest_name'] or '-'}} / {{o['contact_number'] or '-'}}</td><td>{{o['parking_location'] or '-'}}<br>{{o['notes'] or '-'}}</td><td>{{o['observed_at']}}</td><td>{{o['created_by']}} ({{o['created_role']}})</td><td>{% if can_resolve %}<form method=post action='/resolve_parking_observation/{{o['id']}}'><input name=resolution_note placeholder='Resolution note' required minlength=3><button type=submit>Resolve</button></form>{% else %}-{% endif %}</td></tr>{% else %}<tr><td colspan=6>No active without-ticket observations.</td></tr>{% endfor %}</table></div></div>{% endif %}
         <div class=panel><h3>Alert History</h3><div class=tablewrap><table><tr><th>Alert</th><th>Ticket / Plate</th><th>Room</th><th>Age at alert</th><th>Created</th></tr>{% for a in alert_history %}<tr><td>{{a['alert_type'].replace('_',' ').upper()}}</td><td>{{a['ticket_number']}} / {{a['plate_number']}}</td><td>{{a['room_number'] or '-'}}</td><td>{{a['age_days']}} days</td><td>{{a['created_at']}}</td></tr>{% else %}<tr><td colspan=5>No alerts generated yet.</td></tr>{% endfor %}</table></div></div>
         </div></body></html>"""
@@ -10506,6 +11037,354 @@ def resolve_parking_observation(observation_id):
     except Exception:
         con.rollback()
         raise
+    finally:
+        con.close()
+
+
+# IPS SHORT-TIME WAITING + VEHICLE OBSERVATION HISTORY
+DUBAI_POLICE_VEHICLE_OBSTRUCTION_URL = "https://www.dubaipolice.gov.ae/app/services/"
+SHORT_WAITING_DURATIONS = (5, 10, 20, 30, 45, 60)
+
+
+def _feature_table_exists(con, table_name):
+    # Table names are fixed internal constants, never user input.
+    row = con.execute("SELECT to_regclass(?) AS table_name", ("public." + table_name,)).fetchone()
+    return bool(row and row.get("table_name"))
+
+
+def _valid_uploaded_image(upload, max_bytes=5 * 1024 * 1024):
+    if not upload or not upload.filename:
+        return None, None, None, None
+    data = upload.read(max_bytes + 1)
+    if not data:
+        raise ValueError("The selected photo is empty.")
+    if len(data) > max_bytes:
+        raise ValueError("Photo must be 5 MB or smaller.")
+    mime = upload.mimetype or ""
+    signatures = {
+        "image/jpeg": data.startswith(b"\xff\xd8\xff"),
+        "image/png": data.startswith(b"\x89PNG\r\n\x1a\n"),
+        "image/webp": len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP",
+    }
+    if mime not in signatures or not signatures[mime]:
+        raise ValueError("Only valid JPG, PNG or WebP photos are allowed.")
+    filename = os.path.basename(upload.filename).replace("\\", "_")[:180]
+    return data, mime, filename, len(data)
+
+
+@app.route("/short_time_waiting", methods=["GET", "POST"])
+def short_time_waiting():
+    if not session.get("user"):
+        return redirect("/")
+    can_view = has_permission("view_all_vehicles") or has_permission("operate")
+    can_write = has_permission("operate")
+    if not can_view:
+        return "Access denied. Short-Time Waiting access required.", 403
+
+    con = database()
+    try:
+        if not _feature_table_exists(con, "short_time_waiting"):
+            return ("Short-Time Waiting setup is pending its approved Staging database migration. "
+                    "No database change has been made automatically."), 503
+
+        if request.method == "POST":
+            if not can_write:
+                return "Access denied. Vehicle operation permission required.", 403
+            plate = request.form.get("plate_number", "").strip()[:40]
+            duration_raw = request.form.get("wait_minutes", "")
+            try:
+                duration = int(duration_raw)
+            except (TypeError, ValueError):
+                duration = 0
+            if not plate or duration not in SHORT_WAITING_DURATIONS:
+                return "Enter a vehicle plate and choose a valid waiting duration.", 400
+            fields = {
+                "plate_code": request.form.get("plate_code", "").strip()[:20],
+                "emirate": request.form.get("emirate", "").strip()[:40],
+                "vehicle_description": request.form.get("vehicle_description", "").strip()[:120],
+                "guest_name": request.form.get("guest_name", "").strip()[:120],
+                "room_number": request.form.get("room_number", "").strip()[:40],
+                "contact_number": request.form.get("contact_number", "").strip()[:40],
+                "parking_location": request.form.get("parking_location", "").strip()[:120],
+                "notes": request.form.get("notes", "").strip()[:1000],
+            }
+            row = con.execute("""
+                INSERT INTO short_time_waiting
+                    (plate_number, plate_code, emirate, vehicle_description,
+                     guest_name, room_number, contact_number, parking_location,
+                     wait_minutes, expected_departure_at, notes, created_by, created_role)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW() + (? * INTERVAL '1 minute'), ?, ?, ?)
+                RETURNING id
+            """, (plate, fields["plate_code"], fields["emirate"], fields["vehicle_description"],
+                  fields["guest_name"], fields["room_number"], fields["contact_number"],
+                  fields["parking_location"], duration, duration, fields["notes"],
+                  session.get("user", ""), session.get("role", ""))).fetchone()
+            write_audit_log(con, "short_time_waiting_created", "success", "short_time_waiting",
+                            row["id"], {"plate_number": plate, "wait_minutes": duration})
+            con.commit()
+            return redirect("/short_time_waiting")
+
+        active_rows = con.execute("""
+            SELECT * FROM short_time_waiting
+            WHERE status='active'
+            ORDER BY expected_departure_at ASC, id DESC
+            LIMIT 300
+        """).fetchall()
+        q = request.args.get("q", "").strip()[:120]
+        history_rows = []
+        if q:
+            pattern = "%" + q + "%"
+            history_rows = con.execute("""
+                SELECT * FROM short_time_waiting
+                WHERE plate_number LIKE ? OR plate_code LIKE ? OR guest_name LIKE ?
+                   OR room_number LIKE ? OR contact_number LIKE ?
+                ORDER BY started_at DESC, id DESC LIMIT 200
+            """, (pattern, pattern, pattern, pattern, pattern)).fetchall()
+
+        page = """<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Short-Time Waiting | IPS</title>
+        <style>body{margin:0;padding:14px;background:#eef3f7;color:#183047;font-family:Arial,sans-serif}.wrap{max-width:1050px;margin:auto}.panel{background:#fff;padding:17px;margin:13px 0;border:1px solid #dce6ee;border-radius:14px;box-shadow:0 6px 18px #102b4610}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:9px}input,select,textarea,button{box-sizing:border-box;width:100%;padding:11px;margin:5px 0;border:1px solid #cbd5e1;border-radius:8px}button{background:#173e5c;color:#fff;border:0;font-weight:bold}table{width:100%;border-collapse:collapse;min-width:760px}th,td{padding:9px;border-bottom:1px solid #e5edf3;text-align:left;font-size:13px;vertical-align:top}th{background:#173e5c;color:#fff}.tablewrap{overflow:auto}.muted{color:#64748b;font-size:13px}.tag{font-weight:bold;color:#0f766e}.depart{max-width:130px}a{color:#245d89}</style></head><body><main class='wrap'>
+        <p><a href='/'>← Dashboard</a></p><h2>SHORT-TIME WAITING</h2><p class='muted'>Separate from normal vehicle receiving and delivery. Departed entries remain in permanent history.</p>
+        {% if can_write %}<section class='panel'><h3>New Short-Time Waiting Entry</h3><form method='post'><div class='grid'>
+        <input name='plate_number' placeholder='Plate number' maxlength='40' required><input name='plate_code' placeholder='Plate code' maxlength='20'><input name='emirate' placeholder='Emirate' maxlength='40'>
+        <input name='vehicle_description' placeholder='Vehicle make / model / colour' maxlength='120'><input name='guest_name' placeholder='Guest name' maxlength='120'><input name='room_number' placeholder='Room number' maxlength='40'><input name='contact_number' placeholder='Contact number' maxlength='40'><input name='parking_location' placeholder='Parking location' maxlength='120'>
+        <select name='wait_minutes' required><option value=''>Waiting duration</option>{% for d in durations %}<option value='{{d}}'>{{d}} minutes</option>{% endfor %}</select></div><textarea name='notes' placeholder='Notes (optional)' maxlength='1000'></textarea><button type='submit'>SAVE SHORT-TIME WAITING</button></form></section>{% endif %}
+        <section class='panel'><h3>Active Waiting List ({{active_rows|length}})</h3><div class='tablewrap'><table><tr><th>Plate / Vehicle</th><th>Guest / Room / Contact</th><th>Location</th><th>Started</th><th>Expected Departure</th><th>Duration</th><th>Action</th></tr>
+        {% for r in active_rows %}<tr><td>{{r['plate_number']}} {{r['plate_code'] or ''}}<br>{{r['emirate'] or ''}} · {{r['vehicle_description'] or ''}}</td><td>{{r['guest_name'] or '-'}} / {{r['room_number'] or '-'}}<br>{{r['contact_number'] or '-'}}</td><td>{{r['parking_location'] or '-'}}</td><td>{{r['started_at']}}</td><td>{{r['expected_departure_at']}}</td><td>{{r['wait_minutes']}} min</td><td>{% if can_write %}<form method='post' action='/short_time_waiting/{{r['id']}}/depart'><button class='depart' type='submit'>MARK DEPARTED</button></form>{% else %}<span class='tag'>ACTIVE</span>{% endif %}</td></tr>{% else %}<tr><td colspan='7'>No active short-time waiting vehicles.</td></tr>{% endfor %}</table></div></section>
+        <section class='panel'><h3>Search Returning Guest / Vehicle History</h3><form method='get'><input name='q' value='{{q}}' placeholder='Search plate, guest name, room or contact number' required><button type='submit'>SEARCH HISTORY</button></form>
+        {% if q %}<div class='tablewrap'><table><tr><th>Plate</th><th>Guest / Room</th><th>Started</th><th>Expected</th><th>Departed</th><th>Status</th><th>Notes</th></tr>{% for r in history_rows %}<tr><td>{{r['plate_number']}} {{r['plate_code'] or ''}}</td><td>{{r['guest_name'] or '-'}} / {{r['room_number'] or '-'}}</td><td>{{r['started_at']}}</td><td>{{r['expected_departure_at']}}</td><td>{{r['departed_at'] or '-'}}</td><td>{{r['status']|upper}}</td><td>{{r['notes'] or '-'}}</td></tr>{% else %}<tr><td colspan='7'>No matching history found.</td></tr>{% endfor %}</table></div>{% endif %}</section>
+        </main></body></html>"""
+        return render_template_string(page, can_write=can_write, active_rows=active_rows,
+                                      history_rows=history_rows, q=q,
+                                      durations=SHORT_WAITING_DURATIONS)
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
+@app.route("/short_time_waiting/<int:waiting_id>/depart", methods=["POST"])
+def short_time_waiting_depart(waiting_id):
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("operate"):
+        return "Access denied. Vehicle operation permission required.", 403
+    con = database()
+    try:
+        if not _feature_table_exists(con, "short_time_waiting"):
+            return "Short-Time Waiting migration is pending.", 503
+        row = con.execute("""
+            UPDATE short_time_waiting
+            SET status='departed', departed_at=NOW(), departed_by=?
+            WHERE id=? AND status='active'
+            RETURNING id, plate_number
+        """, (session.get("user", ""), waiting_id)).fetchone()
+        if not row:
+            return "Active short-time waiting entry not found.", 404
+        write_audit_log(con, "short_time_waiting_departed", "success", "short_time_waiting",
+                        waiting_id, {"plate_number": row["plate_number"]})
+        con.commit()
+        return redirect("/short_time_waiting")
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
+@app.route("/vehicle_observation", methods=["GET", "POST"])
+def vehicle_observation():
+    if not session.get("user"):
+        return redirect("/")
+    can_record = has_permission("record_parking_observation")
+    can_view = has_permission("view_wrong_parking") or has_permission("view_all_vehicles") or can_record
+    if not can_view:
+        return "Access denied. Vehicle Observation permission required.", 403
+
+    con = database()
+    try:
+        if not _feature_table_exists(con, "parking_observations"):
+            return "Vehicle Observation storage is unavailable.", 503
+        extension = con.execute("""
+            SELECT COUNT(*) AS n FROM information_schema.columns
+            WHERE table_schema='public' AND table_name='parking_observations'
+              AND column_name IN ('police_reported','police_report_reference','vehicle_id','photo_bytes','photo_mime','photo_filename')
+        """).fetchone()
+        if not extension or extension["n"] != 6:
+            return ("Vehicle Observation enhancement is ready in the source, but its approved Staging migration "
+                    "has not been applied yet."), 503
+
+        if request.method == "POST":
+            if not can_record:
+                return "Access denied. Manual observation permission required.", 403
+            plate = request.form.get("plate_number", "").strip()[:40]
+            if not plate:
+                return "Vehicle plate number is required.", 400
+            plate_code = request.form.get("plate_code", "").strip()[:20]
+            emirate = request.form.get("emirate", "").strip()[:40]
+            ticket_number = request.form.get("ticket_number", "").strip()[:80]
+            vehicle_id = None
+            if ticket_number:
+                matched = con.execute("""
+                    SELECT id FROM vehicles
+                    WHERE ticket_number=? AND plate_number=?
+                      AND COALESCE(archived,0)=0
+                    ORDER BY id DESC LIMIT 1
+                """, (ticket_number, plate)).fetchone()
+                if not matched:
+                    return "Ticket number and plate do not match an active IPS vehicle record.", 400
+                vehicle_id = matched["id"]
+            try:
+                photo_bytes, photo_mime, photo_filename, _photo_size = _valid_uploaded_image(request.files.get("observation_photo"))
+            except ValueError as exc:
+                return str(exc), 400
+            fields = {
+                "vehicle_description": request.form.get("vehicle_description", "").strip()[:120],
+                "room_number": request.form.get("room_number", "").strip()[:40],
+                "guest_name": request.form.get("guest_name", "").strip()[:120],
+                "contact_number": request.form.get("contact_number", "").strip()[:40],
+                "parking_location": request.form.get("parking_location", "").strip()[:120],
+                "notes": request.form.get("notes", "").strip()[:1000],
+                "police_report_reference": request.form.get("police_report_reference", "").strip()[:120],
+            }
+            row = con.execute("""
+                INSERT INTO parking_observations
+                    (observation_type, plate_number, plate_code, emirate, vehicle_description,
+                     room_number, guest_name, contact_number, parking_location, notes,
+                     created_by, created_role, police_reported, police_report_reference,
+                     vehicle_id, photo_bytes, photo_mime, photo_filename)
+                VALUES ('wrong_parking', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?, ?, ?, ?)
+                RETURNING id
+            """, (plate, plate_code, emirate, fields["vehicle_description"], fields["room_number"],
+                  fields["guest_name"], fields["contact_number"], fields["parking_location"],
+                  fields["notes"], session.get("user", ""), session.get("role", ""),
+                  fields["police_report_reference"], vehicle_id, photo_bytes, photo_mime, photo_filename)).fetchone()
+
+            if vehicle_id:
+                event_details = {
+                    "parking_observation_id": row["id"], "plate_number": plate,
+                    "plate_code": plate_code, "emirate": emirate,
+                    "parking_location": fields["parking_location"],
+                    "police_report_reference": fields["police_report_reference"],
+                    "photo_attached": bool(photo_bytes),
+                    "notes": fields["notes"],
+                }
+                event_time = datetime.now(ZoneInfo("Asia/Dubai")).isoformat(timespec="seconds")
+                con.execute("""
+                    INSERT INTO vehicle_events
+                        (vehicle_id, event_type, event_time, staff_name, details, created_by)
+                    VALUES (?, 'police_vehicle_observation', ?, ?, ?::jsonb, ?)
+                """, (vehicle_id, event_time, session.get("user", ""),
+                      json.dumps(event_details, ensure_ascii=False), session.get("user", "")))
+
+            write_audit_log(con, "vehicle_observation_police_report_recorded", "success",
+                            "parking_observation", row["id"],
+                            {"plate_number": plate, "vehicle_id": vehicle_id,
+                             "police_report_reference_present": bool(fields["police_report_reference"]),
+                             "photo_attached": bool(photo_bytes)})
+            con.commit()
+            return redirect("/vehicle_observation")
+
+        rows = con.execute("""
+            SELECT id, vehicle_id, plate_number, plate_code, emirate, vehicle_description,
+                   room_number, guest_name, contact_number, parking_location, notes,
+                   observed_at, created_by, created_role, police_report_reference,
+                   (photo_bytes IS NOT NULL) AS photo_available
+            FROM parking_observations
+            WHERE police_reported=TRUE
+            ORDER BY observed_at DESC, id DESC LIMIT 200
+        """).fetchall()
+        page = """<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Vehicle Observation | IPS</title>
+        <style>body{margin:0;padding:14px;background:#eef3f7;color:#183047;font-family:Arial,sans-serif}.wrap{max-width:1050px;margin:auto}.panel{background:#fff;padding:17px;margin:13px 0;border:1px solid #dce6ee;border-radius:14px;box-shadow:0 6px 18px #102b4610}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:9px}input,textarea,button{box-sizing:border-box;width:100%;padding:11px;margin:5px 0;border:1px solid #cbd5e1;border-radius:8px}button,.police-link{display:block;text-align:center;padding:13px;background:#173e5c;color:#fff;border:0;border-radius:8px;text-decoration:none;font-weight:bold}.police-link{background:#0b6b4b;margin:10px 0}table{width:100%;border-collapse:collapse;min-width:850px}th,td{padding:9px;border-bottom:1px solid #e5edf3;text-align:left;font-size:13px;vertical-align:top}th{background:#173e5c;color:#fff}.tablewrap{overflow:auto}.muted{color:#64748b;font-size:13px}label{display:block;font-size:13px;font-weight:bold;margin-top:8px}</style></head><body><main class='wrap'>
+        <p><a href='/'>← Dashboard</a> · <a href='/parking_monitoring'>Parking Monitoring</a></p><h2>VEHICLE OBSERVATION</h2>
+        <section class='panel'><h3>Step 1 — Report to Dubai Police</h3><p class='muted'>Open the official Dubai Police services page. Choose “Report a Vehicle or Driver” and then the vehicle obstruction service. Submit the report in Dubai Police first, then return here to save the IPS record.</p><a class='police-link' href='{{police_url}}' target='_blank' rel='noopener noreferrer'>OPEN OFFICIAL DUBAI POLICE SERVICES ↗</a><p class='muted'>The official website currently lists “Report a Vehicle or Driver”; a direct public deep link for the exact in-app obstruction form could not be verified.</p></section>
+        {% if can_record %}<section class='panel'><h3>Step 2 — Record the Police Report in IPS</h3><form method='post' enctype='multipart/form-data'><div class='grid'>
+        <input name='plate_number' placeholder='Vehicle plate number' maxlength='40' required><input name='plate_code' placeholder='Plate code' maxlength='20'><input name='emirate' placeholder='Emirate' maxlength='40'><input name='ticket_number' placeholder='IPS ticket number (optional; links vehicle history)' maxlength='80'>
+        <input name='vehicle_description' placeholder='Vehicle make / colour' maxlength='120'><input name='room_number' placeholder='Room number' maxlength='40'><input name='guest_name' placeholder='Guest name' maxlength='120'><input name='contact_number' placeholder='Contact number' maxlength='40'><input name='parking_location' placeholder='Observation location' maxlength='120'><input name='police_report_reference' placeholder='Dubai Police reference number (if provided)' maxlength='120'>
+        </div><label>Photo evidence (optional, JPG / PNG / WebP, max 5 MB)</label><input type='file' name='observation_photo' accept='image/jpeg,image/png,image/webp'><textarea name='notes' placeholder='Observation / police report notes' maxlength='1000'></textarea><button type='submit'>SAVE VEHICLE OBSERVATION</button></form></section>{% endif %}
+        <section class='panel'><h3>Saved Police Vehicle Observations</h3><div class='tablewrap'><table><tr><th>Observed</th><th>Vehicle / Guest</th><th>Location / Notes</th><th>Police Reference</th><th>Staff</th><th>History / Photo</th></tr>
+        {% for r in rows %}<tr><td>{{r['observed_at']}}</td><td>{{r['plate_number']}} {{r['plate_code'] or ''}}<br>{{r['emirate'] or ''}}<br>{{r['vehicle_description'] or ''}}<br>{{r['guest_name'] or '-'}} / {{r['room_number'] or '-'}}</td><td>{{r['parking_location'] or '-'}}<br>{{r['notes'] or '-'}}</td><td>{{r['police_report_reference'] or '-'}}</td><td>{{r['created_by']}} ({{r['created_role']}})</td><td>{% if r['vehicle_id'] and has_history %}<a href='/vehicle_history/{{r['vehicle_id']}}'>Vehicle History</a>{% endif %}{% if r['photo_available'] and can_view_photos %}<br><a href='/vehicle_observation_photo/{{r['id']}}'>View Photo</a>{% elif r['photo_available'] %}<br><span class='muted'>Photo restricted</span>{% endif %}</td></tr>{% else %}<tr><td colspan='6'>No police vehicle observations saved yet.</td></tr>{% endfor %}</table></div></section>
+        <p><a href='/'>Back to Dashboard</a></p></main></body></html>"""
+        return render_template_string(page, rows=rows, can_record=can_record,
+                                      has_history=has_permission("view_all_vehicles"),
+                                      can_view_photos=has_permission("view_vehicle_photos"),
+                                      police_url=DUBAI_POLICE_VEHICLE_OBSTRUCTION_URL)
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
+@app.route("/vehicle_observation_photo/<int:observation_id>", methods=["GET"])
+def vehicle_observation_photo(observation_id):
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("view_vehicle_photos") or not (has_permission("view_wrong_parking") or has_permission("view_all_vehicles")):
+        return "Access denied. Vehicle photo permission required.", 403
+    con = database()
+    try:
+        row = con.execute("""
+            SELECT photo_bytes, photo_mime FROM parking_observations
+            WHERE id=? AND police_reported=TRUE AND photo_bytes IS NOT NULL
+        """, (observation_id,)).fetchone()
+        if not row:
+            return "Observation photo not found.", 404
+        response = app.response_class(bytes(row["photo_bytes"]), mimetype=row["photo_mime"])
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+    finally:
+        con.close()
+
+
+@app.route("/vehicle_history/<int:vehicle_id>", methods=["GET"])
+def vehicle_history(vehicle_id):
+    if not session.get("user"):
+        return redirect("/")
+    if not has_permission("view_all_vehicles"):
+        return "Access denied. Vehicle history permission required.", 403
+    con = database()
+    try:
+        vehicle = con.execute("""
+            SELECT id, ticket_number, plate_number, plate_code, emirate, car_type,
+                   vehicle_model, guest_name, room_number, received_time, delivery_time
+            FROM vehicles WHERE id=?
+        """, (vehicle_id,)).fetchone()
+        if not vehicle:
+            return "Vehicle record not found.", 404
+        rows = con.execute("""
+            SELECT id, event_type, event_time, staff_name, details, created_by
+            FROM vehicle_events WHERE vehicle_id=?
+            ORDER BY id DESC LIMIT 300
+        """, (vehicle_id,)).fetchall()
+        timeline = []
+        for row in rows:
+            details = row.get("details") or {}
+            if isinstance(details, str):
+                try: details = json.loads(details)
+                except (TypeError, ValueError): details = {}
+            event_type = str(row.get("event_type") or "event")
+            if event_type.startswith("received_"):
+                summary = "Vehicle received — " + str(details.get("ticket_type") or event_type.replace("_", " "))
+            elif event_type.startswith("delivered_"):
+                summary = "Vehicle delivered — " + str(details.get("receiver_type") or event_type.replace("_", " "))
+            elif event_type == "police_vehicle_observation":
+                ref = details.get("police_report_reference") or "Reference not provided"
+                summary = "Dubai Police vehicle obstruction report recorded — " + str(ref)
+            else:
+                summary = event_type.replace("_", " ").title()
+            photo_url = None
+            if (event_type == "police_vehicle_observation"
+                    and details.get("photo_attached")
+                    and has_permission("view_vehicle_photos")
+                    and details.get("parking_observation_id")):
+                photo_url = f"/vehicle_observation_photo/{int(details['parking_observation_id'])}"
+            timeline.append({"event_time": row.get("event_time") or "", "summary": summary,
+                             "staff_name": row.get("staff_name") or row.get("created_by") or "-",
+                             "photo_url": photo_url})
+        page = """<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Vehicle History | IPS</title><style>body{font-family:Arial;background:#eef3f7;color:#183047;padding:14px}.wrap{max-width:850px;margin:auto}.panel{background:#fff;border:1px solid #dce6ee;border-radius:13px;padding:17px;margin:12px 0}.event{padding:13px 8px;border-bottom:1px solid #e5edf3}.event:last-child{border:0}.time{font-size:12px;color:#64748b}.summary{font-weight:bold;margin:5px 0;color:#173e5c}.staff{font-size:12px;color:#64748b}</style></head><body><main class='wrap'><p><a href='/'>← Dashboard</a> · <a href='/vehicle_search?by=plate&amp;q={{vehicle['plate_number']|urlencode}}'>Vehicle Search</a></p><h2>Vehicle History Timeline</h2><section class='panel'><b>Ticket:</b> {{vehicle['ticket_number'] or 'WITHOUT TICKET'}}<br><b>Plate:</b> {{vehicle['plate_code'] or ''}} {{vehicle['plate_number']}} · {{vehicle['emirate'] or '-'}}<br><b>Vehicle:</b> {{vehicle['car_type'] or vehicle['vehicle_model'] or '-'}}<br><b>Guest / Room:</b> {{vehicle['guest_name'] or '-'}} / {{vehicle['room_number'] or '-'}}<br><b>Received:</b> {{vehicle['received_time'] or '-'}}<br><b>Delivered:</b> {{vehicle['delivery_time'] or 'Pending'}}</section><section class='panel'><h3>Recorded Events</h3>{% for e in timeline %}<article class='event'><div class='time'>{{e['event_time']}}</div><div class='summary'>{{e['summary']}}</div><div class='staff'>Staff: {{e['staff_name']}}</div>{% if e['photo_url'] %}<p><a href='{{e['photo_url']}}'>View Observation Photo</a></p>{% endif %}</article>{% else %}<p>No vehicle events recorded yet.</p>{% endfor %}</section></main></body></html>"""
+        return render_template_string(page, vehicle=vehicle, timeline=timeline)
     finally:
         con.close()
 
@@ -10905,7 +11784,14 @@ def offline_sync_api():
     except (ValueError, TypeError, AttributeError):
         return jsonify({"ok": False, "message": "Valid operation_id required"}), 400
 
-    if operation_type not in ("receiving", "delivery", "guest_checkout"):
+    if operation_type not in ("receiving", "delivery", "guest_checkout", "payment_update",
+                              "short_time_waiting_create", "short_time_waiting_depart",
+                              "vehicle_observation_create", "parking_observation_create",
+                              "parking_observation_resolve", "notification_read",
+                              "notification_read_all", "account_registration_approve",
+                              "account_registration_reject", "second_vehicle_approval_create",
+                              "second_vehicle_approval_revoke", "staff_management_action",
+                              "manager_management_action"):
         return jsonify({"ok": False, "message": "Invalid operation type"}), 400
 
     if not isinstance(data, dict):
@@ -10915,10 +11801,32 @@ def offline_sync_api():
         return jsonify({"ok": False, "message": "Operation not permitted"}), 403
     if operation_type == "guest_checkout" and not has_permission("guest_checkout"):
         return jsonify({"ok": False, "message": "Guest check-out not permitted"}), 403
+    if operation_type == "payment_update" and not has_permission("edit_payments"):
+        return jsonify({"ok": False, "message": "Payment editing not permitted"}), 403
+    if operation_type in ("short_time_waiting_create", "short_time_waiting_depart") and not has_permission("operate"):
+        return jsonify({"ok": False, "message": "Short-Time Waiting operation not permitted"}), 403
+    if operation_type in ("vehicle_observation_create", "parking_observation_create") and not has_permission("record_parking_observation"):
+        return jsonify({"ok": False, "message": "Vehicle Observation permission required"}), 403
+    if operation_type == "parking_observation_resolve" and not has_permission("resolve_parking_observation"):
+        return jsonify({"ok": False, "message": "Parking observation resolution permission required"}), 403
+    if operation_type in ("account_registration_approve", "account_registration_reject") and not is_gm():
+        return jsonify({"ok": False, "message": "Main GM account required"}), 403
+    if operation_type == "second_vehicle_approval_create" and not has_permission("approve_second_vehicle"):
+        return jsonify({"ok": False, "message": "Second-vehicle approval permission required"}), 403
+    if operation_type == "second_vehicle_approval_revoke" and not has_permission("revoke_second_vehicle"):
+        return jsonify({"ok": False, "message": "Second-vehicle revocation permission required"}), 403
+    if operation_type == "staff_management_action" and not can_manage_staff():
+        return jsonify({"ok": False, "message": "Staff management permission required"}), 403
+    if operation_type == "manager_management_action" and not (is_gm() or session.get("role") == "IPS Area Manager"):
+        return jsonify({"ok": False, "message": "Manager management permission required"}), 403
 
     username = session.get("user")
+    # Re-authentication secrets are supplied only at sync time and are never persisted
+    # in the offline queue or included in the idempotency payload fingerprint.
+    fingerprint_data = {k: v for k, v in data.items()
+                        if k not in ("_manager_password", "_new_password")}
     payload_hash = hashlib.sha256(
-        json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        json.dumps(fingerprint_data, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     ).hexdigest()
 
     con = database()
@@ -11107,6 +12015,102 @@ def offline_sync_api():
                 payment_reference,
                 payment_status
             )).fetchone()
+
+
+            valuables = data.get("guest_valuables")
+            if valuables is not None:
+                if not has_permission("guest_valuables"):
+                    return save_conflict("Guest Valuables permission required.")
+                if not isinstance(valuables, dict):
+                    return save_conflict("Invalid Guest Valuables declaration.")
+                declaration_status = str(valuables.get("declaration_status", ""))
+                items = valuables.get("items", [])
+                description = str(valuables.get("description", "")).strip()
+                photo = valuables.get("photo")
+                photo_bytes = photo_mime = photo_filename = None
+                if declaration_status not in ("items_declared", "none_declared"):
+                    return save_conflict("Invalid Guest Valuables declaration.")
+                if declaration_status == "items_declared":
+                    if not description or len(description) > 500:
+                        return save_conflict("Enter a valuables description (maximum 500 characters).")
+                    if items not in ([], None):
+                        return save_conflict("Use the simple Guest Valuables description field.")
+                elif description or photo or items not in ([], None):
+                    return save_conflict("No Valuables Declared cannot contain details.")
+                if photo is not None:
+                    if not isinstance(photo, dict):
+                        return save_conflict("Invalid valuables photo.")
+                    data_url = str(photo.get("data_url", ""))
+                    match = re.fullmatch(r"data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)", data_url)
+                    if not match:
+                        return save_conflict("Valuables photo must be JPG, PNG or WebP.")
+                    try:
+                        photo_bytes = base64.b64decode(match.group(2), validate=True)
+                    except (ValueError, base64.binascii.Error):
+                        return save_conflict("Invalid valuables photo data.")
+                    photo_mime = match.group(1)
+                    if not photo_bytes or len(photo_bytes) > 5 * 1024 * 1024:
+                        return save_conflict("Valuables photo must not exceed 5 MB.")
+                    signatures = {
+                        "image/jpeg": photo_bytes.startswith(b"\xff\xd8\xff"),
+                        "image/png": photo_bytes.startswith(b"\x89PNG\r\n\x1a\n"),
+                        "image/webp": len(photo_bytes) >= 12 and photo_bytes[:4] == b"RIFF" and photo_bytes[8:12] == b"WEBP"
+                    }
+                    if not signatures.get(photo_mime):
+                        return save_conflict("Valuables photo content does not match its type.")
+                    photo_filename = os.path.basename(str(photo.get("filename", "valuables-photo"))).replace("\x00", "")[:180]
+
+                declaration = con.execute("""
+                    INSERT INTO guest_valuables_declarations
+                        (vehicle_id, declaration_status, received_by, received_role,
+                         description, photo_bytes, photo_mime, photo_filename)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    RETURNING id
+                """, (
+                    vehicle["id"], declaration_status, username,
+                    str(session.get("role", "")), description or None,
+                    photo_bytes, photo_mime, photo_filename
+                )).fetchone()
+                declaration_id = declaration["id"]
+
+                for item in items:
+                    saved_item = con.execute("""
+                        INSERT INTO guest_valuables_items
+                            (declaration_id, item_type, description, quantity)
+                        VALUES (?, ?, ?, ?)
+                        RETURNING id
+                    """, (
+                        declaration_id, str(item["item_type"]),
+                        str(item["description"]).strip(), int(item["quantity"])
+                    )).fetchone()
+                    con.execute("""
+                        INSERT INTO guest_valuables_events
+                            (declaration_id, event_type, item_id,
+                             actor_username, actor_role, details)
+                        VALUES (?, 'received', ?, ?, ?, ?::jsonb)
+                    """, (
+                        declaration_id, saved_item["id"], username,
+                        str(session.get("role", "")),
+                        json.dumps({"quantity": int(item["quantity"]),
+                                    "item_type": str(item["item_type"])})
+                    ))
+
+                con.execute("""
+                    INSERT INTO guest_valuables_events
+                        (declaration_id, event_type, actor_username, actor_role, details)
+                    VALUES (?, 'received', ?, ?, ?::jsonb)
+                """, (
+                    declaration_id, username, str(session.get("role", "")),
+                    json.dumps({"declaration_status": declaration_status,
+                                "item_count": len(items)})
+                ))
+                write_audit_log(
+                    con, "guest_valuables_receive_offline_sync", "success",
+                    "guest_valuables_declaration", declaration_id,
+                    {"vehicle_id": vehicle["id"], "item_count": len(items),
+                     "declaration_status": declaration_status,
+                     "operation_id": operation_id}
+                )
 
             if second_approval:
                 con.execute("""UPDATE second_vehicle_approvals
@@ -11318,6 +12322,22 @@ def offline_sync_api():
             if cur.rowcount != 1:
                 return save_conflict("Another phone has already delivered this vehicle.")
 
+            valuables_declaration = con.execute("""
+                UPDATE guest_valuables_declarations
+                SET delivery_status='completed', delivered_by=?, delivered_role=?,
+                    delivered_at=NOW()
+                WHERE vehicle_id=? AND delivery_status='pending'
+                RETURNING id
+            """, (username, str(session.get("role", "")), vehicle_id)).fetchone()
+            if valuables_declaration:
+                con.execute("""
+                    INSERT INTO guest_valuables_events
+                        (declaration_id, event_type, actor_username, actor_role, details)
+                    VALUES (?, 'delivered', ?, ?, ?::jsonb)
+                """, (valuables_declaration["id"], username,
+                      str(session.get("role", "")),
+                      json.dumps({"vehicle_id": vehicle_id, "offline_sync": True})))
+
             try:
                 if isinstance(data.get("condition_report"), dict):
                     persist_condition_report(con, vehicle_id, "delivery",
@@ -11368,8 +12388,272 @@ def offline_sync_api():
                 "vehicle_id": vehicle_id
             }
 
+        # ---------------- SHORT-TIME WAITING CREATE ----------------
+        elif operation_type == "short_time_waiting_create":
+            if not _feature_table_exists(con, "short_time_waiting"):
+                return save_conflict("Short-Time Waiting Staging migration is not available.")
+            plate = str(data.get("plate_number", "")).strip()[:40]
+            duration_raw = data.get("wait_minutes")
+            try:
+                duration = int(duration_raw)
+            except (TypeError, ValueError):
+                duration = 0
+            if not plate or duration not in SHORT_WAITING_DURATIONS:
+                return save_conflict("Enter a plate number and a valid waiting duration.")
+            fields = {
+                "plate_code": str(data.get("plate_code", "")).strip()[:20],
+                "emirate": str(data.get("emirate", "")).strip()[:40],
+                "vehicle_description": str(data.get("vehicle_description", "")).strip()[:120],
+                "guest_name": str(data.get("guest_name", "")).strip()[:120],
+                "room_number": str(data.get("room_number", "")).strip()[:40],
+                "contact_number": str(data.get("contact_number", "")).strip()[:40],
+                "parking_location": str(data.get("parking_location", "")).strip()[:120],
+                "notes": str(data.get("notes", "")).strip()[:1000],
+            }
+            row = con.execute("""
+                INSERT INTO short_time_waiting
+                    (plate_number, plate_code, emirate, vehicle_description,
+                     guest_name, room_number, contact_number, parking_location,
+                     wait_minutes, expected_departure_at, notes, created_by, created_role)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW() + (? * INTERVAL '1 minute'), ?, ?, ?)
+                RETURNING id, started_at, expected_departure_at
+            """, (plate, fields["plate_code"], fields["emirate"], fields["vehicle_description"],
+                  fields["guest_name"], fields["room_number"], fields["contact_number"],
+                  fields["parking_location"], duration, duration, fields["notes"], username,
+                  str(session.get("role", "")))).fetchone()
+            write_audit_log(con, "short_time_waiting_created_offline_sync", "success",
+                            "short_time_waiting", row["id"],
+                            {"plate_number": plate, "wait_minutes": duration, "operation_id": operation_id})
+            result = {"ok": True, "status": "completed", "operation_id": operation_id,
+                      "waiting_id": row["id"], "started_at": str(row["started_at"]),
+                      "expected_departure_at": str(row["expected_departure_at"])}
+
+        # ---------------- SHORT-TIME WAITING DEPART ----------------
+        elif operation_type == "short_time_waiting_depart":
+            if not _feature_table_exists(con, "short_time_waiting"):
+                return save_conflict("Short-Time Waiting Staging migration is not available.")
+            try:
+                waiting_id = int(data.get("waiting_id"))
+            except (TypeError, ValueError):
+                return save_conflict("Invalid Short-Time Waiting record ID.")
+            row = con.execute("""
+                UPDATE short_time_waiting
+                SET status='departed', departed_at=NOW(), departed_by=?
+                WHERE id=? AND status='active'
+                RETURNING id, plate_number
+            """, (username, waiting_id)).fetchone()
+            if not row:
+                return save_conflict("Active Short-Time Waiting record not found or already departed.")
+            write_audit_log(con, "short_time_waiting_departed_offline_sync", "success",
+                            "short_time_waiting", waiting_id,
+                            {"plate_number": row["plate_number"], "operation_id": operation_id})
+            result = {"ok": True, "status": "completed", "operation_id": operation_id,
+                      "waiting_id": waiting_id}
+
+        # ---------------- VEHICLE OBSERVATION CREATE ----------------
+        elif operation_type == "vehicle_observation_create":
+            if not _feature_table_exists(con, "parking_observations"):
+                return save_conflict("Vehicle Observation storage is unavailable.")
+            extension = con.execute("""
+                SELECT COUNT(*) AS n FROM information_schema.columns
+                WHERE table_schema='public' AND table_name='parking_observations'
+                  AND column_name IN ('police_reported','police_report_reference','vehicle_id','photo_bytes','photo_mime','photo_filename')
+            """).fetchone()
+            if not extension or extension["n"] != 6:
+                return save_conflict("Vehicle Observation Staging migration is not applied.")
+            plate = str(data.get("plate_number", "")).strip()[:40]
+            if not plate:
+                return save_conflict("Vehicle plate number is required.")
+            plate_code = str(data.get("plate_code", "")).strip()[:20]
+            emirate = str(data.get("emirate", "")).strip()[:40]
+            ticket_number = str(data.get("ticket_number", "")).strip()[:80]
+            vehicle_id = None
+            if ticket_number:
+                matched = con.execute("""
+                    SELECT id FROM vehicles WHERE ticket_number=? AND plate_number=?
+                      AND COALESCE(archived,0)=0 ORDER BY id DESC LIMIT 1
+                """, (ticket_number, plate)).fetchone()
+                if not matched:
+                    return save_conflict("Ticket number and plate do not match an active IPS vehicle record.")
+                vehicle_id = matched["id"]
+            fields = {
+                "vehicle_description": str(data.get("vehicle_description", "")).strip()[:120],
+                "room_number": str(data.get("room_number", "")).strip()[:40],
+                "guest_name": str(data.get("guest_name", "")).strip()[:120],
+                "contact_number": str(data.get("contact_number", "")).strip()[:40],
+                "parking_location": str(data.get("parking_location", "")).strip()[:120],
+                "notes": str(data.get("notes", "")).strip()[:1000],
+                "police_report_reference": str(data.get("police_report_reference", "")).strip()[:120],
+            }
+            photo_bytes = photo_mime = photo_filename = None
+            photo = data.get("photo")
+            if photo is not None:
+                if not isinstance(photo, dict):
+                    return save_conflict("Invalid Vehicle Observation photo.")
+                data_url = str(photo.get("data_url", ""))
+                match = re.fullmatch(r"data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)", data_url)
+                if not match:
+                    return save_conflict("Observation photo must be JPG, PNG or WebP.")
+                try:
+                    photo_bytes = base64.b64decode(match.group(2), validate=True)
+                except (ValueError, base64.binascii.Error):
+                    return save_conflict("Invalid observation photo data.")
+                photo_mime = match.group(1)
+                if not photo_bytes or len(photo_bytes) > 5 * 1024 * 1024:
+                    return save_conflict("Observation photo must not exceed 5 MB.")
+                signatures = {
+                    "image/jpeg": photo_bytes.startswith(b"\xff\xd8\xff"),
+                    "image/png": photo_bytes.startswith(b"\x89PNG\r\n\x1a\n"),
+                    "image/webp": len(photo_bytes) >= 12 and photo_bytes[:4] == b"RIFF" and photo_bytes[8:12] == b"WEBP"
+                }
+                if not signatures.get(photo_mime):
+                    return save_conflict("Observation photo content does not match its type.")
+                photo_filename = os.path.basename(str(photo.get("filename", "observation-photo"))).replace("\x00", "")[:180]
+            row = con.execute("""
+                INSERT INTO parking_observations
+                    (observation_type, plate_number, plate_code, emirate, vehicle_description,
+                     room_number, guest_name, contact_number, parking_location, notes,
+                     created_by, created_role, police_reported, police_report_reference,
+                     vehicle_id, photo_bytes, photo_mime, photo_filename)
+                VALUES ('wrong_parking', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?, ?, ?, ?)
+                RETURNING id
+            """, (plate, plate_code, emirate, fields["vehicle_description"], fields["room_number"],
+                  fields["guest_name"], fields["contact_number"], fields["parking_location"],
+                  fields["notes"], username, str(session.get("role", "")),
+                  fields["police_report_reference"], vehicle_id, photo_bytes, photo_mime, photo_filename)).fetchone()
+            if vehicle_id:
+                event_details = {"parking_observation_id": row["id"], "plate_number": plate,
+                    "plate_code": plate_code, "emirate": emirate,
+                    "parking_location": fields["parking_location"],
+                    "police_report_reference": fields["police_report_reference"],
+                    "photo_attached": bool(photo_bytes), "notes": fields["notes"],
+                    "offline_sync": True}
+                event_time = datetime.now(ZoneInfo("Asia/Dubai")).isoformat(timespec="seconds")
+                con.execute("""
+                    INSERT INTO vehicle_events (vehicle_id, event_type, event_time, staff_name, details, created_by)
+                    VALUES (?, 'police_vehicle_observation', ?, ?, ?::jsonb, ?)
+                """, (vehicle_id, event_time, username, json.dumps(event_details, ensure_ascii=False), username))
+            write_audit_log(con, "vehicle_observation_police_report_recorded_offline_sync", "success",
+                            "parking_observation", row["id"],
+                            {"plate_number": plate, "vehicle_id": vehicle_id,
+                             "police_report_reference_present": bool(fields["police_report_reference"]),
+                             "photo_attached": bool(photo_bytes), "operation_id": operation_id})
+            result = {"ok": True, "status": "completed", "operation_id": operation_id,
+                      "observation_id": row["id"], "vehicle_id": vehicle_id}
+
+        # ---------------- MANUAL PARKING OBSERVATION CREATE ----------------
+        elif operation_type == "parking_observation_create":
+            if not _feature_table_exists(con, "parking_observations"):
+                return save_conflict("Parking Observation storage is unavailable.")
+            observation_type = str(data.get("observation_type", "")).strip()
+            plate = str(data.get("plate_number", "")).strip()[:40]
+            if observation_type not in ("without_ticket", "wrong_parking") or not plate:
+                return save_conflict("Select an observation type and enter a vehicle plate number.")
+            fields = {
+                "plate_code": str(data.get("plate_code", "")).strip()[:20],
+                "emirate": str(data.get("emirate", "")).strip()[:40],
+                "vehicle_description": str(data.get("vehicle_description", "")).strip()[:120],
+                "room_number": str(data.get("room_number", "")).strip()[:40],
+                "guest_name": str(data.get("guest_name", "")).strip()[:120],
+                "contact_number": str(data.get("contact_number", "")).strip()[:40],
+                "parking_location": str(data.get("parking_location", "")).strip()[:120],
+                "notes": str(data.get("notes", "")).strip()[:1000],
+            }
+            row = con.execute("""
+                INSERT INTO parking_observations
+                    (observation_type, plate_number, plate_code, emirate, vehicle_description,
+                     room_number, guest_name, contact_number, parking_location, notes,
+                     created_by, created_role)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                RETURNING id
+            """, (observation_type, plate, fields["plate_code"], fields["emirate"],
+                  fields["vehicle_description"], fields["room_number"], fields["guest_name"],
+                  fields["contact_number"], fields["parking_location"], fields["notes"],
+                  username, str(session.get("role", "")))).fetchone()
+            write_audit_log(con, "parking_observation_created_offline_sync", "success",
+                            "parking_observation", row["id"],
+                            {"observation_type": observation_type, "plate_number": plate,
+                             "operation_id": operation_id, "source": "offline_sync"})
+            result = {"ok": True, "status": "completed", "operation_id": operation_id,
+                      "observation_id": row["id"], "observation_type": observation_type}
+
+        # ---------------- MANUAL PARKING OBSERVATION RESOLVE ----------------
+        elif operation_type == "parking_observation_resolve":
+            try:
+                observation_id = int(data.get("observation_id"))
+            except (TypeError, ValueError):
+                return save_conflict("Invalid parking observation ID.")
+            note = str(data.get("resolution_note", "")).strip()[:500]
+            if len(note) < 3:
+                return save_conflict("Enter a resolution note of at least 3 characters.")
+            row = con.execute("""
+                UPDATE parking_observations SET status='resolved', resolved_by=?,
+                    resolved_at=NOW(), resolution_note=?
+                WHERE id=? AND status='active'
+                RETURNING id, observation_type, plate_number
+            """, (username, note, observation_id)).fetchone()
+            if not row:
+                return save_conflict("Active manual parking observation not found or already resolved.")
+            write_audit_log(con, "parking_observation_resolved_offline_sync", "success",
+                            "parking_observation", observation_id,
+                            {"observation_type": row["observation_type"], "plate_number": row["plate_number"],
+                             "resolution_note": note, "operation_id": operation_id})
+            result = {"ok": True, "status": "completed", "operation_id": operation_id,
+                      "observation_id": observation_id}
+
+        # ---------------- PAYMENT UPDATE ----------------
+        elif operation_type == "payment_update":
+            try:
+                vehicle_id = int(data.get("vehicle_id"))
+            except (ValueError, TypeError):
+                return save_conflict("Invalid vehicle ID.")
+            reason = str(data.get("reason", "")).strip()[:300]
+            if len(reason) < 3:
+                return save_conflict("A payment update reason of at least 3 characters is required.")
+            status = str(data.get("payment_status", "")).strip()
+            method = str(data.get("payment_method", "")).strip() or None
+            reference = str(data.get("payment_reference", "")).strip()[:180] or None
+            amount_raw = str(data.get("payment_amount", "")).strip()
+            if status not in ("unpaid", "paid", "partial", "refunded"):
+                return save_conflict("Invalid payment status.")
+            if method not in (None, "Card", "Cash", "Online", "Bank"):
+                return save_conflict("Invalid payment method.")
+            try:
+                amount = round(float(amount_raw), 2) if amount_raw else None
+                if amount is not None and (amount < 0 or amount > 99999999):
+                    raise ValueError
+            except (TypeError, ValueError):
+                return save_conflict("Invalid payment amount.")
+            vehicle = con.execute("""
+                SELECT id, payment_amount, payment_method, payment_reference, payment_status,
+                       payment_archived
+                FROM vehicles
+                WHERE id=? AND COALESCE(archived,0)=0
+                FOR UPDATE
+            """, (vehicle_id,)).fetchone()
+            if not vehicle:
+                return save_conflict("Vehicle record not found.")
+            if vehicle["payment_archived"]:
+                return save_conflict("This payment record is archived and cannot be changed.")
+            cur = con.execute("""
+                UPDATE vehicles
+                SET payment_amount=?, payment_method=?, payment_reference=?, payment_status=?
+                WHERE id=? AND COALESCE(archived,0)=0 AND COALESCE(payment_archived,0)=0
+            """, (amount, method, reference, status, vehicle_id))
+            if cur.rowcount != 1:
+                return save_conflict("Payment record changed or was archived by another user.")
+            write_audit_log(con, "payment_updated_offline_sync", "success", "vehicle", vehicle_id,
+                            {"operation_id": operation_id, "reason": reason,
+                             "old": {"amount": vehicle["payment_amount"], "method": vehicle["payment_method"],
+                                     "reference": vehicle["payment_reference"], "status": vehicle["payment_status"]},
+                             "new": {"amount": amount, "method": method,
+                                     "reference": reference, "status": status}})
+            result = {"ok": True, "status": "completed", "operation_id": operation_id,
+                      "vehicle_id": vehicle_id, "payment": {"amount": amount, "method": method,
+                      "reference": reference, "status": status}}
+
         # ---------------- HOTEL GUEST CHECKOUT ----------------
-        else:
+        elif operation_type == "guest_checkout":
             guest_name = str(data.get("guest_name", "")).strip()
             room = str(data.get("room_number", "")).strip()
             remarks = str(data.get("remarks", "")).strip()
@@ -11439,6 +12723,457 @@ def offline_sync_api():
                 "linked_vehicles": linked
             }
 
+        # ---------------- OFFLINE NOTIFICATION READ STATE ----------------
+        elif operation_type == "notification_read":
+            try:
+                notification_id = int(data.get("notification_id"))
+            except (TypeError, ValueError):
+                return save_conflict("Invalid notification ID.")
+            visible = con.execute("""
+                SELECT id FROM app_notifications
+                WHERE id=? AND target_roles @> ?::jsonb
+            """, (notification_id, json.dumps([session.get("role", "")]))).fetchone()
+            if not visible:
+                return save_conflict("Notification is no longer available to this account.")
+            con.execute("""
+                INSERT INTO app_notification_reads (notification_id, username)
+                VALUES (?, ?) ON CONFLICT (notification_id, username) DO NOTHING
+            """, (notification_id, username))
+            result = {"ok": True, "status": "completed", "operation_id": operation_id,
+                      "notification_id": notification_id}
+
+        elif operation_type == "notification_read_all":
+            con.execute("""
+                INSERT INTO app_notification_reads (notification_id, username)
+                SELECT n.id, ? FROM app_notifications n
+                WHERE n.target_roles @> ?::jsonb
+                ON CONFLICT (notification_id, username) DO NOTHING
+            """, (username, json.dumps([session.get("role", "")])))
+            result = {"ok": True, "status": "completed", "operation_id": operation_id}
+
+        # ---------------- GM ACCOUNT APPROVALS ----------------
+        elif operation_type in ("account_registration_approve", "account_registration_reject"):
+            admin = con.execute("""
+                SELECT password FROM users
+                WHERE username=? AND role IN ('admin','GM') AND active=1
+            """, (username,)).fetchone()
+            supplied_password = str(data.get("_manager_password", ""))
+            if not admin or not supplied_password or not check_password_hash(admin["password"], supplied_password):
+                con.rollback()
+                return jsonify({"ok": False, "message": "GM password verification failed. Retry sync with the correct password."}), 403
+            try:
+                registration_id = int(data.get("registration_id"))
+            except (TypeError, ValueError):
+                return save_conflict("Invalid account registration ID.")
+            if operation_type == "account_registration_reject":
+                note = str(data.get("review_note", "")).strip()[:300]
+                row = con.execute("""
+                    UPDATE account_registrations
+                    SET status='rejected', reviewed_by=?, reviewed_at=NOW(), review_note=?
+                    WHERE id=? AND status='pending'
+                    RETURNING id, username, requested_role
+                """, (username, note, registration_id)).fetchone()
+                if not row:
+                    return save_conflict("Pending account application not found or already reviewed.")
+                write_audit_log(con, "account_registration_rejected_offline_sync", "success",
+                                "account_registration", registration_id,
+                                {"username": row["username"], "requested_role": row["requested_role"],
+                                 "review_note": note, "operation_id": operation_id})
+                result = {"ok": True, "status": "completed", "operation_id": operation_id,
+                          "registration_id": registration_id, "decision": "rejected"}
+            else:
+                application = con.execute("""
+                    SELECT * FROM account_registrations
+                    WHERE id=? AND status='pending' FOR UPDATE
+                """, (registration_id,)).fetchone()
+                if not application:
+                    return save_conflict("Pending account application not found or already reviewed.")
+                role = application["requested_role"]
+                if role not in PUBLIC_REGISTRATION_ROLES:
+                    return save_conflict("Invalid requested account role.")
+                duplicate = con.execute("SELECT id FROM users WHERE lower(username)=lower(?)",
+                                        (application["username"],)).fetchone()
+                if duplicate:
+                    return save_conflict("Username already exists. Resolve the conflict before approval.")
+                role_limit = {"IPS Area Manager": 1, "Supervisor / Team Leader": 1,
+                              "Security Staff": 2, "Valet Staff": 4}.get(role)
+                if role_limit is None:
+                    return save_conflict("Unsupported account role.")
+                role_count = con.execute("SELECT COUNT(*) AS total FROM users WHERE role=?",
+                                         (role,)).fetchone()["total"]
+                if role_count >= role_limit:
+                    return save_conflict("The account limit for this role has been reached.")
+                focal_id = application["focal_id"]
+                if role in PUBLIC_STAFF_ROLES:
+                    if not focal_id:
+                        return save_conflict("Staff application is missing its Focal ID.")
+                    duplicate_focal = con.execute("SELECT id FROM staff WHERE focal_id=?",
+                                                  (focal_id,)).fetchone()
+                    if duplicate_focal:
+                        return save_conflict("Focal ID already exists. Resolve the conflict before approval.")
+                user = con.execute("""
+                    INSERT INTO users (username, password, role, active, permissions)
+                    VALUES (?, ?, ?, 1, ?) RETURNING id
+                """, (application["username"], application["password_hash"], role,
+                      json.dumps({"manage_staff": False}) if role in PUBLIC_MANAGER_ROLES else "{}")).fetchone()
+                if role in PUBLIC_STAFF_ROLES:
+                    con.execute("""
+                        INSERT INTO staff (focal_id, name, active, user_id, archived)
+                        VALUES (?, ?, 1, ?, 0)
+                    """, (focal_id, application["full_name"], user["id"]))
+                con.execute("""
+                    UPDATE account_registrations
+                    SET status='approved', reviewed_by=?, reviewed_at=NOW(),
+                        review_note='Approved'
+                    WHERE id=? AND status='pending'
+                """, (username, registration_id))
+                write_audit_log(con, "account_registration_approved_offline_sync", "success",
+                                "user", user["id"],
+                                {"registration_id": registration_id, "username": application["username"],
+                                 "role": role, "operation_id": operation_id})
+                result = {"ok": True, "status": "completed", "operation_id": operation_id,
+                          "registration_id": registration_id, "decision": "approved"}
+
+        # ---------------- SECOND VEHICLE APPROVALS ----------------
+        elif operation_type == "second_vehicle_approval_create":
+            room = str(data.get("room_number", "")).strip()[:40]
+            reason = str(data.get("reason", "")).strip()[:500]
+            if not room or len(reason) < 3:
+                return save_conflict("Room number and approval reason (at least 3 characters) are required.")
+            con.execute("LOCK TABLE vehicles IN SHARE ROW EXCLUSIVE MODE")
+            parked = con.execute("""
+                SELECT COUNT(*) AS total FROM vehicles
+                WHERE COALESCE(archived,0)=0
+                  AND (delivery_time IS NULL OR delivery_time='')
+                  AND TRIM(COALESCE(room_number,''))=?
+            """, (room,)).fetchone()
+            count = int(parked["total"] or 0)
+            if count != 1:
+                return save_conflict("Approval requires exactly one currently parked vehicle for this room.")
+            existing = con.execute("""
+                SELECT id FROM second_vehicle_approvals
+                WHERE room_number=? AND status='approved' LIMIT 1 FOR UPDATE
+            """, (room,)).fetchone()
+            if existing:
+                return save_conflict("An unused approval already exists for this room.")
+            approval = con.execute("""
+                INSERT INTO second_vehicle_approvals
+                    (room_number, reason, approved_by, approved_role)
+                VALUES (?, ?, ?, ?) RETURNING id
+            """, (room, reason, username, session.get("role", ""))).fetchone()
+            write_audit_log(con, "second_vehicle_approved_offline_sync", "success",
+                            "second_vehicle_approval", approval["id"],
+                            {"room_number": room, "reason": reason, "operation_id": operation_id})
+            result = {"ok": True, "status": "completed", "operation_id": operation_id,
+                      "approval_id": approval["id"]}
+
+        elif operation_type == "second_vehicle_approval_revoke":
+            try:
+                approval_id = int(data.get("approval_id"))
+            except (TypeError, ValueError):
+                return save_conflict("Invalid second-vehicle approval ID.")
+            reason = str(data.get("reason", "")).strip()[:500]
+            if len(reason) < 3:
+                return save_conflict("A revocation reason of at least 3 characters is required.")
+            approval = con.execute("""
+                SELECT * FROM second_vehicle_approvals
+                WHERE id=? AND status='approved' FOR UPDATE
+            """, (approval_id,)).fetchone()
+            if not approval:
+                return save_conflict("Only an unused approval can be revoked.")
+            con.execute("""
+                UPDATE second_vehicle_approvals
+                SET status='revoked', revoked_by=?, revoked_role=?, revoked_at=NOW(), revoke_reason=?
+                WHERE id=? AND status='approved'
+            """, (username, session.get("role", ""), reason, approval_id))
+            write_audit_log(con, "second_vehicle_approval_revoked_offline_sync", "success",
+                            "second_vehicle_approval", approval_id,
+                            {"room_number": approval["room_number"], "reason": reason,
+                             "operation_id": operation_id})
+            result = {"ok": True, "status": "completed", "operation_id": operation_id,
+                      "approval_id": approval_id, "decision": "revoked"}
+
+        # ---------------- STAFF MANAGEMENT ----------------
+        elif operation_type == "staff_management_action":
+            action = str(data.get("action", "")).strip()
+            manager = con.execute("""
+                SELECT password FROM users WHERE username=? AND active=1
+            """, (username,)).fetchone()
+            supplied_password = str(data.get("_manager_password", ""))
+            if (not manager or not supplied_password
+                    or not check_password_hash(manager["password"], supplied_password)):
+                con.rollback()
+                return jsonify({"ok": False, "message": "Staff manager password verification failed. Retry sync with the correct password."}), 403
+
+            if action == "add_staff":
+                name = str(data.get("name", "")).strip()[:120]
+                focal_id = str(data.get("focal_id", "")).strip()[:80]
+                staff_role = str(data.get("staff_role", "")).strip()
+                new_username = str(data.get("username", "")).strip()
+                new_password = str(data.get("_new_password", ""))
+                if len(new_password) < 8:
+                    con.rollback()
+                    return jsonify({"ok": False, "message": "New staff password must be at least 8 characters."}), 400
+                if (not name or not focal_id or staff_role not in ("Security Staff", "Valet Staff")
+                        or len(new_username) < 3 or len(new_username) > 50):
+                    return save_conflict("Staff details are invalid. Username must be 3–50 characters.")
+                role_limit = 2 if staff_role == "Security Staff" else 4
+                role_count = con.execute("SELECT COUNT(*) AS total FROM users WHERE role=?",
+                                         (staff_role,)).fetchone()["total"]
+                if role_count >= role_limit:
+                    return save_conflict("The account limit for this staff role has been reached.")
+                if con.execute("SELECT id FROM users WHERE lower(username)=lower(?)",
+                               (new_username,)).fetchone():
+                    return save_conflict("Username already exists.")
+                if con.execute("SELECT id FROM staff WHERE focal_id=?", (focal_id,)).fetchone():
+                    return save_conflict("Focal ID already exists.")
+                user = con.execute("""
+                    INSERT INTO users (username,password,role,active)
+                    VALUES (?,?,?,1) RETURNING id
+                """, (new_username, generate_password_hash(new_password), staff_role)).fetchone()
+                staff = con.execute("""
+                    INSERT INTO staff (focal_id,name,active,user_id,archived)
+                    VALUES (?,?,1,?,0) RETURNING id
+                """, (focal_id, name, user["id"])).fetchone()
+                target_id = staff["id"]
+                audit_action = "staff_create_offline_sync"
+                audit_details = {"username": new_username, "focal_id": focal_id, "role": staff_role,
+                                 "operation_id": operation_id}
+            else:
+                try:
+                    staff_id = int(data.get("staff_id"))
+                except (TypeError, ValueError):
+                    return save_conflict("A valid staff ID is required.")
+                if action == "edit_staff":
+                    name = str(data.get("name", "")).strip()[:120]
+                    focal_id = str(data.get("focal_id", "")).strip()[:80]
+                    if not name or not focal_id:
+                        return save_conflict("Staff name and Focal ID are required.")
+                    if con.execute("SELECT id FROM staff WHERE focal_id=? AND id<>?",
+                                   (focal_id, staff_id)).fetchone():
+                        return save_conflict("Focal ID is already in use.")
+                    row = con.execute("""
+                        UPDATE staff SET name=?, focal_id=?
+                        WHERE id=? AND archived=0 RETURNING id
+                    """, (name, focal_id, staff_id)).fetchone()
+                    if not row:
+                        return save_conflict("Active staff record not found.")
+                    audit_action, audit_details, target_id = "staff_edit_offline_sync", {
+                        "name": name, "focal_id": focal_id, "operation_id": operation_id}, staff_id
+                elif action == "update_staff_role":
+                    new_role = str(data.get("staff_role", "")).strip()
+                    if new_role not in ("Security Staff", "Valet Staff"):
+                        return save_conflict("Select Security Staff or Valet Staff.")
+                    staff = con.execute("""
+                        SELECT s.user_id, u.role AS old_role FROM staff s
+                        JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.archived=0
+                    """, (staff_id,)).fetchone()
+                    if not staff or not staff["user_id"]:
+                        return save_conflict("Active linked staff account not found.")
+                    role_limit = 2 if new_role == "Security Staff" else 4
+                    count = con.execute("SELECT COUNT(*) AS total FROM users WHERE role=? AND id<>?",
+                                        (new_role, staff["user_id"])).fetchone()["total"]
+                    if count >= role_limit:
+                        return save_conflict("The account limit for this staff role has been reached.")
+                    con.execute("UPDATE users SET role=? WHERE id=?", (new_role, staff["user_id"]))
+                    audit_action, audit_details, target_id = "staff_role_update_offline_sync", {
+                        "old_role": staff["old_role"], "new_role": new_role, "operation_id": operation_id}, staff_id
+                elif action == "update_staff_username":
+                    new_username = str(data.get("username", "")).strip()
+                    if len(new_username) < 3 or len(new_username) > 50:
+                        return save_conflict("Username must be 3 to 50 characters.")
+                    staff = con.execute("SELECT user_id FROM staff WHERE id=? AND archived=0",
+                                        (staff_id,)).fetchone()
+                    if not staff or not staff["user_id"]:
+                        return save_conflict("Staff login account not found.")
+                    if con.execute("SELECT id FROM users WHERE lower(username)=lower(?) AND id<>?",
+                                   (new_username, staff["user_id"])).fetchone():
+                        return save_conflict("Username already exists.")
+                    updated = con.execute("""
+                        UPDATE users SET username=?
+                        WHERE id=? AND role IN ('staff','Security Staff','Valet Staff') RETURNING id
+                    """, (new_username, staff["user_id"])).fetchone()
+                    if not updated:
+                        return save_conflict("Staff login account not found.")
+                    audit_action, audit_details, target_id = "staff_username_update_offline_sync", {
+                        "username": new_username, "operation_id": operation_id}, staff_id
+                elif action in ("toggle_staff", "remove_staff", "restore_staff"):
+                    archived_only = action == "restore_staff"
+                    staff = con.execute("""
+                        SELECT id, user_id, active, archived FROM staff WHERE id=? AND archived=?
+                        FOR UPDATE
+                    """, (staff_id, 1 if archived_only else 0)).fetchone()
+                    if not staff or not staff["user_id"]:
+                        return save_conflict("Staff record or linked login account not found.")
+                    if action == "toggle_staff":
+                        status = 0 if staff["active"] else 1
+                        event_name = "staff_account_toggle_offline_sync"
+                        details = {"new_active_status": bool(status), "operation_id": operation_id}
+                    elif action == "remove_staff":
+                        status = 0
+                        event_name = "staff_remove_offline_sync"
+                        details = {"result": "staff_archived", "operation_id": operation_id}
+                    else:
+                        status = 1
+                        event_name = "staff_restore_offline_sync"
+                        details = {"result": "staff_restored", "operation_id": operation_id}
+                    user_update = con.execute("""
+                        UPDATE users SET active=? WHERE id=?
+                          AND role IN ('staff','Security Staff','Valet Staff') RETURNING id
+                    """, (status, staff["user_id"])).fetchone()
+                    if not user_update:
+                        return save_conflict("Linked staff login account not found.")
+                    if action == "remove_staff":
+                        con.execute("UPDATE staff SET active=0, archived=1 WHERE id=?", (staff_id,))
+                    elif action == "restore_staff":
+                        con.execute("UPDATE staff SET active=1, archived=0 WHERE id=?", (staff_id,))
+                    else:
+                        con.execute("UPDATE staff SET active=? WHERE id=?", (status, staff_id))
+                    audit_action, audit_details, target_id = event_name, details, staff_id
+                elif action == "reset_staff_password":
+                    new_password = str(data.get("_new_password", ""))
+                    if len(new_password) < 8:
+                        con.rollback()
+                        return jsonify({"ok": False, "message": "New staff password must be at least 8 characters."}), 400
+                    staff = con.execute("SELECT user_id FROM staff WHERE id=? AND archived=0",
+                                        (staff_id,)).fetchone()
+                    if not staff or not staff["user_id"]:
+                        return save_conflict("Staff login account not found.")
+                    updated = con.execute("""
+                        UPDATE users SET password=?
+                        WHERE id=? AND role IN ('staff','Security Staff','Valet Staff') RETURNING id
+                    """, (generate_password_hash(new_password), staff["user_id"])).fetchone()
+                    if not updated:
+                        return save_conflict("Staff login account not found.")
+                    audit_action, audit_details, target_id = "staff_password_reset_offline_sync", {
+                        "result": "password_reset", "operation_id": operation_id}, staff_id
+                else:
+                    return save_conflict("Unsupported staff management action.")
+
+            write_audit_log(con, audit_action, "success", "staff_account", target_id, audit_details)
+            result = {"ok": True, "status": "completed", "operation_id": operation_id,
+                      "staff_id": target_id, "action": action}
+
+        # ---------------- MANAGER ACCOUNT MANAGEMENT ----------------
+        elif operation_type == "manager_management_action":
+            action = str(data.get("action", "")).strip()
+            manager_auth = con.execute("""
+                SELECT password FROM users WHERE username=? AND active=1
+            """, (username,)).fetchone()
+            supplied_password = str(data.get("_manager_password", ""))
+            if (not manager_auth or not supplied_password
+                    or not check_password_hash(manager_auth["password"], supplied_password)
+                    or (session.get("role") not in ADMIN_ROLES and not has_permission("manage_staff"))):
+                con.rollback()
+                return jsonify({"ok": False, "message": "Manager account password verification failed. Retry sync with the correct password."}), 403
+
+            if action == "add_manager":
+                new_username = str(data.get("username", "")).strip()
+                role = str(data.get("role", "")).strip()
+                new_password = str(data.get("_new_password", ""))
+                if len(new_password) < 8:
+                    con.rollback()
+                    return jsonify({"ok": False, "message": "New manager password must be at least 8 characters."}), 400
+                if len(new_username) < 3 or role not in MANAGER_ROLES:
+                    return save_conflict("Manager username or role is invalid.")
+                if con.execute("SELECT id FROM users WHERE lower(username)=lower(?)",
+                               (new_username,)).fetchone():
+                    return save_conflict("Username already exists.")
+                count = con.execute("SELECT COUNT(*) AS total FROM users WHERE role=?",
+                                    (role,)).fetchone()["total"]
+                if count >= 1:
+                    return save_conflict("Only one account is allowed for this manager role.")
+                row = con.execute("""
+                    INSERT INTO users (username,password,role,active,permissions)
+                    VALUES (?,?,?,1,?) RETURNING id
+                """, (new_username, generate_password_hash(new_password), role,
+                      json.dumps({"manage_staff": False}))).fetchone()
+                target_id = row["id"]
+                audit_action = "manager_create_offline_sync"
+                audit_details = {"username": new_username, "role": role, "operation_id": operation_id}
+            else:
+                try:
+                    user_id = int(data.get("user_id"))
+                except (TypeError, ValueError):
+                    return save_conflict("A valid manager account ID is required.")
+                if action == "reset_manager_password":
+                    new_password = str(data.get("_new_password", ""))
+                    if len(new_password) < 8:
+                        con.rollback()
+                        return jsonify({"ok": False, "message": "Manager password must be at least 8 characters."}), 400
+                    row = con.execute("""
+                        UPDATE users SET password=?
+                        WHERE id=? AND role IN (
+                            'IPS Area Manager','Supervisor / Team Leader',
+                            'Operation Manager','Security Manager',
+                            'Valet Parking Area Manager'
+                        ) RETURNING id, username
+                    """, (generate_password_hash(new_password), user_id)).fetchone()
+                    if not row:
+                        return save_conflict("Manager account not found.")
+                    target_id = row["id"]
+                    audit_action = "manager_password_reset_offline_sync"
+                    audit_details = {"username": row["username"], "operation_id": operation_id}
+                elif action == "toggle_manager":
+                    row = con.execute("""
+                        UPDATE users SET active=CASE WHEN active=1 THEN 0 ELSE 1 END
+                        WHERE id=? AND role IN (
+                            'IPS Area Manager','Supervisor / Team Leader',
+                            'Operation Manager','Security Manager',
+                            'Valet Parking Area Manager'
+                        ) RETURNING id, username, active
+                    """, (user_id,)).fetchone()
+                    if not row:
+                        return save_conflict("Manager account not found.")
+                    target_id = row["id"]
+                    audit_action = "manager_account_toggle_offline_sync"
+                    audit_details = {"username": row["username"], "new_active_status": bool(row["active"]),
+                                     "operation_id": operation_id}
+                elif action in ("toggle_manager_staff", "toggle_manager_permission"):
+                    manager_row = con.execute("""
+                        SELECT id, username, role, permissions FROM users
+                        WHERE id=? AND role IN (
+                            'IPS Area Manager','Supervisor / Team Leader',
+                            'Operation Manager','Security Manager',
+                            'Valet Parking Area Manager'
+                        ) FOR UPDATE
+                    """, (user_id,)).fetchone()
+                    if not manager_row:
+                        return save_conflict("Manager account not found.")
+                    try:
+                        permissions_data = json.loads(manager_row["permissions"] or "{}")
+                        if not isinstance(permissions_data, dict):
+                            permissions_data = {}
+                    except (TypeError, ValueError):
+                        permissions_data = {}
+                    if action == "toggle_manager_staff":
+                        permission_name = "manage_staff"
+                        current = permissions_data.get(permission_name) is True
+                    else:
+                        permission_name = str(data.get("permission", "")).strip()
+                        if permission_name not in ("operate", "view_all_vehicles", "view_reports", "manage_staff"):
+                            return save_conflict("Invalid manager permission.")
+                        defaults = {
+                            "Operation Manager": {"operate": True, "view_reports": True, "view_all_vehicles": True, "manage_staff": False},
+                            "Security Manager": {"operate": False, "view_reports": True, "view_all_vehicles": True, "manage_staff": False},
+                            "Valet Parking Area Manager": {"operate": True, "view_reports": True, "view_all_vehicles": True, "manage_staff": False}
+                        }
+                        current = permissions_data.get(permission_name, defaults.get(manager_row["role"], {}).get(permission_name, False)) is True
+                    new_value = not current
+                    permissions_data[permission_name] = new_value
+                    con.execute("UPDATE users SET permissions=? WHERE id=?",
+                                (json.dumps(permissions_data), user_id))
+                    target_id = manager_row["id"]
+                    audit_action = "manager_permission_toggle_offline_sync"
+                    audit_details = {"username": manager_row["username"], "permission": permission_name,
+                                     "old_value": current, "new_value": new_value,
+                                     "operation_id": operation_id}
+                else:
+                    return save_conflict("Unsupported manager management action.")
+            write_audit_log(con, audit_action, "success", "manager_account", target_id, audit_details)
+            result = {"ok": True, "status": "completed", "operation_id": operation_id,
+                      "manager_id": target_id, "action": action}
+
         con.execute("""
             UPDATE offline_sync_operations
             SET status='completed', result=?::jsonb, completed_at=NOW()
@@ -11456,6 +13191,137 @@ def offline_sync_api():
         con.close()
 
 
+
+
+
+@app.route("/api/offline-feature-snapshot", methods=["GET"])
+def offline_feature_snapshot_api():
+    if not session.get("user"):
+        return jsonify({"ok": False, "message": "Login required"}), 401
+    con = database()
+    try:
+        payload = {"ok": True, "username": session.get("user"),
+                   "short_time_waiting": [], "short_time_waiting_history": [],
+                   "vehicle_observations": [], "manual_parking_observations": [],
+                   "notifications": [], "account_approvals": [],
+                   "second_vehicle_approvals": [], "parked_rooms": [],
+                   "staff_management": [], "manager_management": []}
+        can_wait = has_permission("operate") or has_permission("view_all_vehicles")
+        if can_wait and _feature_table_exists(con, "short_time_waiting"):
+            payload["short_time_waiting"] = [dict(r) for r in con.execute("""
+                SELECT id, plate_number, plate_code, emirate, vehicle_description,
+                       guest_name, room_number, contact_number, parking_location,
+                       wait_minutes, started_at, expected_departure_at, status, notes, created_by
+                FROM short_time_waiting WHERE status='active'
+                ORDER BY expected_departure_at ASC, id DESC LIMIT 300
+            """).fetchall()]
+            payload["short_time_waiting_history"] = [dict(r) for r in con.execute("""
+                SELECT id, plate_number, plate_code, emirate, vehicle_description,
+                       guest_name, room_number, contact_number, parking_location,
+                       wait_minutes, started_at, expected_departure_at, status, notes,
+                       created_by, departed_by, departed_at
+                FROM short_time_waiting ORDER BY started_at DESC, id DESC LIMIT 200
+            """).fetchall()]
+        can_observe = (has_permission("view_wrong_parking") or has_permission("view_all_vehicles")
+                       or has_permission("record_parking_observation"))
+        if can_observe and _feature_table_exists(con, "parking_observations"):
+            extension = con.execute("""
+                SELECT COUNT(*) AS n FROM information_schema.columns
+                WHERE table_schema='public' AND table_name='parking_observations'
+                  AND column_name IN ('police_reported','police_report_reference','vehicle_id','photo_bytes','photo_mime','photo_filename')
+            """).fetchone()
+            manual_types = []
+            if has_permission("view_wrong_parking"):
+                manual_types.append("wrong_parking")
+            if has_permission("view_without_ticket"):
+                manual_types.append("without_ticket")
+            if manual_types:
+                marks = ",".join("?" for _ in manual_types)
+                police_filter = "police_reported=FALSE AND " if extension and extension["n"] == 6 else ""
+                payload["manual_parking_observations"] = [dict(r) for r in con.execute(f"""
+                    SELECT id, observation_type, plate_number, plate_code, emirate,
+                           vehicle_description, room_number, guest_name, contact_number,
+                           parking_location, notes, observed_at, status, created_by, created_role
+                    FROM parking_observations
+                    WHERE {police_filter}status='active' AND observation_type IN ({marks})
+                    ORDER BY observed_at DESC, id DESC LIMIT 300
+                """, tuple(manual_types)).fetchall()]
+            if extension and extension["n"] == 6:
+                payload["vehicle_observations"] = [dict(r) for r in con.execute("""
+                    SELECT id, vehicle_id, plate_number, plate_code, emirate, vehicle_description,
+                           room_number, guest_name, contact_number, parking_location, notes,
+                           observed_at, created_by, created_role, police_report_reference,
+                           (photo_bytes IS NOT NULL) AS photo_available
+                    FROM parking_observations WHERE police_reported=TRUE
+                    ORDER BY observed_at DESC, id DESC LIMIT 200
+                """).fetchall()]
+        # Notifications are cached only for the signed-in role and never include other roles.
+        notification_rows = con.execute("""
+            SELECT n.id, n.event_type, n.title, n.message, n.target_type,
+                   n.target_id, n.action_url, n.created_at,
+                   CASE WHEN r.id IS NULL THEN FALSE ELSE TRUE END AS is_read
+            FROM app_notifications n
+            LEFT JOIN app_notification_reads r
+              ON r.notification_id=n.id AND r.username=?
+            WHERE n.target_roles @> ?::jsonb
+            ORDER BY n.id DESC LIMIT 40
+        """, (session.get("user"), json.dumps([session.get("role", "")]))).fetchall()
+        payload["notifications"] = [dict(r) for r in notification_rows]
+
+        if is_gm() and _feature_table_exists(con, "account_registrations"):
+            payload["account_approvals"] = [dict(r) for r in con.execute("""
+                SELECT id, full_name, username, requested_role, focal_id,
+                       status, submitted_at
+                FROM account_registrations
+                WHERE status='pending'
+                ORDER BY submitted_at ASC, id ASC LIMIT 100
+            """).fetchall()]
+
+        if (has_permission("approve_second_vehicle") or has_permission("revoke_second_vehicle")) \
+                and _feature_table_exists(con, "second_vehicle_approvals"):
+            payload["second_vehicle_approvals"] = [dict(r) for r in con.execute("""
+                SELECT a.id, a.room_number, a.reason, a.status, a.approved_by,
+                       a.approved_role, a.approved_at, a.used_at,
+                       v.ticket_number AS used_ticket, v.plate_number AS used_plate
+                FROM second_vehicle_approvals a
+                LEFT JOIN vehicles v ON v.id=a.used_vehicle_id
+                ORDER BY a.id DESC LIMIT 200
+            """).fetchall()]
+            if has_permission("approve_second_vehicle"):
+                payload["parked_rooms"] = [dict(r) for r in con.execute("""
+                    SELECT room_number, COUNT(*) AS parked_count,
+                           STRING_AGG(COALESCE(ticket_number, plate_number), ', ' ORDER BY id) AS vehicles
+                    FROM vehicles
+                    WHERE COALESCE(archived,0)=0
+                      AND (delivery_time IS NULL OR delivery_time='')
+                      AND TRIM(COALESCE(room_number,''))<>''
+                    GROUP BY room_number ORDER BY room_number
+                """).fetchall()]
+
+        if can_manage_staff() and _feature_table_exists(con, "staff"):
+            payload["staff_management"] = [dict(r) for r in con.execute("""
+                SELECT s.id, s.name, s.focal_id, s.active, s.archived,
+                       u.username, u.role AS account_role, u.active AS account_active
+                FROM staff s
+                LEFT JOIN users u ON u.id=s.user_id
+                ORDER BY s.archived ASC, s.name ASC, s.id ASC LIMIT 300
+            """).fetchall()]
+
+        if (is_gm() or session.get("role") == "IPS Area Manager"):
+            payload["manager_management"] = [dict(r) for r in con.execute("""
+                SELECT id, username, role, active, permissions
+                FROM users
+                WHERE role IN ('IPS Area Manager','Supervisor / Team Leader',
+                               'Operation Manager','Security Manager',
+                               'Valet Parking Area Manager')
+                ORDER BY role, username LIMIT 50
+            """).fetchall()]
+
+        response = jsonify(payload)
+        response.headers["Cache-Control"] = "no-store, private"
+        return response
+    finally:
+        con.close()
 
 
 @app.route("/api/offline-bootstrap", methods=["GET"])
@@ -11496,7 +13362,25 @@ def offline_bootstrap_api():
                 "operate": has_permission("operate"),
                 "view_all_vehicles": has_permission("view_all_vehicles"),
                 "can_search_all": has_permission("view_all_vehicles"),
-                "guest_checkout": has_permission("guest_checkout")
+                "guest_checkout": has_permission("guest_checkout"),
+                    "guest_valuables": has_permission("guest_valuables"),
+                    "edit_payments": has_permission("edit_payments"),
+                    "view_condition_reports": has_permission("view_condition_reports"),
+                    "view_vehicle_photos": has_permission("view_vehicle_photos"),
+                    "view_staff_reports": has_permission("view_staff_reports"),
+                    "record_parking_observation": has_permission("record_parking_observation"),
+                    "view_wrong_parking": has_permission("view_wrong_parking"),
+                    "view_without_ticket": has_permission("view_without_ticket"),
+                    "resolve_parking_observation": has_permission("resolve_parking_observation"),
+                    "approve_second_vehicle": has_permission("approve_second_vehicle"),
+                    "revoke_second_vehicle": has_permission("revoke_second_vehicle"),
+                    "manage_staff": can_manage_staff(),
+                    "manage_managers": bool(is_gm() or session.get("role") == "IPS Area Manager"),
+                    "use_barcode_scanner": has_permission("use_barcode_scanner"),
+                    "use_qr_scanner": has_permission("use_qr_scanner"),
+                    "use_photo_plate_scanner": has_permission("use_photo_plate_scanner"),
+                    "view_reports": has_permission("view_reports"),
+                    "is_gm": is_gm()
             },
             "own_staff_id": own_staff_id,
             "staff": staff,
@@ -11640,6 +13524,169 @@ def offline_vehicle_cache_api():
         response.headers["Cache-Control"] = "no-store, private"
         return response
 
+    finally:
+        con.close()
+
+
+
+@app.route("/api/offline-vehicle-details", methods=["GET"])
+def offline_vehicle_details_api():
+    if not session.get("user"):
+        return jsonify({"ok": False, "message": "Login required"}), 401
+    if not has_permission("view_all_vehicles"):
+        return jsonify({"ok": False, "message": "Vehicle detail access denied"}), 403
+    raw_ids = request.args.get("ids", "")
+    try:
+        vehicle_ids = list(dict.fromkeys(int(value) for value in raw_ids.split(",") if value.strip()))
+        if not vehicle_ids or len(vehicle_ids) > 500 or any(value <= 0 for value in vehicle_ids):
+            raise ValueError
+    except (ValueError, TypeError):
+        return jsonify({"ok": False, "message": "Provide 1 to 500 valid vehicle IDs."}), 400
+
+    con = database()
+    try:
+        placeholders = ",".join("?" for _ in vehicle_ids)
+        active = {row["id"] for row in con.execute(
+            f"SELECT id FROM vehicles WHERE COALESCE(archived,0)=0 AND id IN ({placeholders})",
+            tuple(vehicle_ids)).fetchall()}
+        details = {str(vehicle_id): {"condition_reports": [], "guest_valuables": None,
+                                     "vehicle_events": []}
+                   for vehicle_id in active}
+
+        if active:
+            ids = list(active)
+            marks = ",".join("?" for _ in ids)
+            events = con.execute(f"""
+                SELECT id, vehicle_id, event_type, event_time, staff_name, details, created_by
+                FROM vehicle_events
+                WHERE vehicle_id IN ({marks})
+                ORDER BY vehicle_id, id DESC
+            """, tuple(ids)).fetchall()
+            for event in events:
+                item = dict(event)
+                if isinstance(item.get("details"), str):
+                    try: item["details"] = json.loads(item["details"] or "{}")
+                    except (TypeError, ValueError): item["details"] = {}
+                details[str(item["vehicle_id"])]["vehicle_events"].append(item)
+
+        if has_permission("view_condition_reports") and active:
+            ids = list(active)
+            marks = ",".join("?" for _ in ids)
+            reports = con.execute(f"""
+                SELECT id, vehicle_id, report_stage, condition_label, damage_marks,
+                       remarks, (photo_bytes IS NOT NULL) AS photo_available,
+                       created_by, created_role, created_at
+                FROM vehicle_condition_reports
+                WHERE vehicle_id IN ({marks})
+                ORDER BY created_at, id
+            """, tuple(ids)).fetchall()
+            for report in reports:
+                item = dict(report)
+                if isinstance(item.get("damage_marks"), str):
+                    try: item["damage_marks"] = json.loads(item["damage_marks"] or "[]")
+                    except (TypeError, ValueError): item["damage_marks"] = []
+                details[str(item["vehicle_id"])]["condition_reports"].append(item)
+
+        if has_permission("guest_valuables") and active:
+            ids = list(active)
+            marks = ",".join("?" for _ in ids)
+            declarations = con.execute(f"""
+                SELECT id, vehicle_id, declaration_status, received_by, received_role,
+                       received_at, delivery_status, delivered_by, delivered_role,
+                       delivered_at, description,
+                       (photo_bytes IS NOT NULL) AS photo_available
+                FROM guest_valuables_declarations
+                WHERE vehicle_id IN ({marks})
+            """, tuple(ids)).fetchall()
+            declaration_ids = []
+            for declaration in declarations:
+                item = dict(declaration)
+                declaration_ids.append(item["id"])
+                details[str(item["vehicle_id"])]["guest_valuables"] = {
+                    "declaration": item, "items": []
+                }
+            if declaration_ids:
+                marks = ",".join("?" for _ in declaration_ids)
+                items = con.execute(f"""
+                    SELECT id, declaration_id, item_type, description, quantity,
+                           return_status, missing_reason
+                    FROM guest_valuables_items
+                    WHERE declaration_id IN ({marks}) ORDER BY id
+                """, tuple(declaration_ids)).fetchall()
+                by_declaration = {}
+                for item in items:
+                    by_declaration.setdefault(item["declaration_id"], []).append(dict(item))
+                for detail in details.values():
+                    valuables = detail.get("guest_valuables")
+                    if valuables:
+                        valuables["items"] = by_declaration.get(valuables["declaration"]["id"], [])
+
+        response = jsonify({"ok": True, "username": session.get("user"), "details": details})
+        response.headers["Cache-Control"] = "no-store, private"
+        return response
+    finally:
+        con.close()
+
+
+@app.route("/api/guest-valuables/<int:vehicle_id>", methods=["GET"])
+def guest_valuables_api(vehicle_id):
+    if not session.get("user"):
+        return jsonify({"ok": False, "message": "Login required"}), 401
+    if not has_permission("guest_valuables"):
+        return jsonify({"ok": False, "message": "Guest Valuables permission required"}), 403
+
+    con = database()
+    try:
+        declaration = con.execute("""
+            SELECT id, declaration_status, received_by, received_role,
+                   received_at, delivery_status, delivered_by,
+                   delivered_role, delivered_at, description,
+                   (photo_bytes IS NOT NULL) AS photo_available
+            FROM guest_valuables_declarations
+            WHERE vehicle_id = ?
+        """, (vehicle_id,)).fetchone()
+
+        if not declaration:
+            return jsonify({"ok": True, "declaration": None, "items": []})
+
+        items = con.execute("""
+            SELECT id, item_type, description, quantity,
+                   return_status, missing_reason
+            FROM guest_valuables_items
+            WHERE declaration_id = ?
+            ORDER BY id
+        """, (declaration["id"],)).fetchall()
+
+        response = jsonify({
+            "ok": True,
+            "declaration": dict(declaration),
+            "items": [dict(item) for item in items]
+        })
+        response.headers["Cache-Control"] = "no-store, private"
+        return response
+    finally:
+        con.close()
+
+
+@app.route("/api/guest-valuables/<int:vehicle_id>/photo", methods=["GET"])
+def guest_valuables_photo_api(vehicle_id):
+    if not session.get("user"):
+        return jsonify({"ok": False, "message": "Login required"}), 401
+    if not has_permission("guest_valuables") or not has_permission("view_vehicle_photos"):
+        return jsonify({"ok": False, "message": "Guest valuables photo access denied"}), 403
+    con = database()
+    try:
+        row = con.execute("""
+            SELECT photo_bytes, photo_mime, photo_filename
+            FROM guest_valuables_declarations
+            WHERE vehicle_id=? AND photo_bytes IS NOT NULL
+        """, (vehicle_id,)).fetchone()
+        if not row:
+            return jsonify({"ok": False, "message": "Photo not found"}), 404
+        response = app.response_class(bytes(row["photo_bytes"]), mimetype=row["photo_mime"])
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     finally:
         con.close()
 

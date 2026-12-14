@@ -12,8 +12,11 @@ class WebAuthnPasskeyTests(unittest.TestCase):
     def test_exact_https_render_origin_is_bound_to_rp_id(self):
         self.assertIn('"ips-vehicle-tracking.onrender.com"', APP)
         self.assertIn('"https://ips-vehicle-tracking.onrender.com"', APP)
-        self.assertIn('_origin_parts.scheme != "https"', APP)
-        self.assertIn('_origin_parts.hostname != WEBAUTHN_RP_ID', APP)
+        self.assertIn('_is_hosted_https = (', APP)
+        self.assertIn('_origin_parts.scheme == "https"', APP)
+        self.assertIn('WEBAUTHN_RP_ID == "localhost"', APP)
+        self.assertIn('_origin_parts.hostname == "localhost"', APP)
+        self.assertIn('_origin_parts.hostname == WEBAUTHN_RP_ID', APP)
         self.assertIn('expected_origin=WEBAUTHN_ORIGIN', APP)
         self.assertIn('expected_rp_id=WEBAUTHN_RP_ID', APP)
 

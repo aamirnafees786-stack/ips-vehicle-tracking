@@ -58,6 +58,26 @@ hr{border:0;border-top:1px solid #ddd;margin:18px 0}
 <p id="vehicleCount">Saved vehicles: 0</p>
 <p id="lastUpdate">Last update: Not available</p>
 
+<section id="offlineSummary" class="section" aria-live="polite">
+<h3>Offline Dashboard Snapshot</h3>
+<p id="offlineScope">Unlock to view saved summary.</p>
+<div class="grid">
+<div class="vehicle"><strong>Total Received</strong><p id="offlineTotal">0</p></div>
+<div class="vehicle"><strong>Currently Parked</strong><p id="offlineParked">0</p></div>
+<div class="vehicle"><strong>Total Delivered</strong><p id="offlineDelivered">0</p></div>
+<div class="vehicle"><strong>Pending Sync</strong><p id="offlinePending">0</p></div>
+</div>
+<div id="offlineStaffReport" hidden>
+<h4>Staff-wise Vehicle Report (Saved Snapshot)</h4>
+<div id="offlineStaffRows"></div>
+</div>
+<div class="section" id="offlineParkingMonitoring">
+<h3>Parking Monitoring Snapshot</h3>
+<p id="offlineParkingSummary">Refresh while online to update long-parking estimates.</p>
+<div id="offlineParkingRows"></div>
+</div>
+</section>
+
 <button id="refreshButton" class="secondary">Download / Refresh Vehicle Data</button>
 <button id="syncButton">Sync Pending Operations</button>
 
@@ -68,6 +88,42 @@ hr{border:0;border-top:1px solid #ddd;margin:18px 0}
 <input id="searchInput" placeholder="Search plate, ticket, guest or room">
 <button id="searchButton">Search Saved Vehicles</button>
 <div id="searchResults"></div>
+
+<section class="section" id="phase6ScannerSection" hidden>
+<h3>5. Barcode / QR Scanner — Offline</h3>
+<p>Use the phone camera where the browser supports Barcode Detection, or connect a USB / Bluetooth scanner. Scanned ticket or plate values are searched only in the saved vehicle snapshot.</p>
+<video id="offlineBarcodeVideo" playsinline muted style="display:none;width:100%;max-height:320px;background:#07111c;border-radius:10px"></video>
+<div class="grid">
+<button type="button" id="startOfflineBarcodeButton">Start Camera Scanner</button>
+<button type="button" class="secondary" id="stopOfflineBarcodeButton" disabled>Stop Camera</button>
+</div>
+<label>Scanned / USB Scanner Value</label>
+<input id="offlineBarcodeValue" autocomplete="off" placeholder="Scan barcode / QR or enter ticket">
+<button type="button" id="searchOfflineBarcodeButton">Search Saved Vehicles</button>
+<p id="offlineBarcodeStatus" class="status">Camera scanning requires a supported browser and camera permission. Manual scanner input remains available.</p>
+</section>
+
+<section class="section" id="phase6PlateSection" hidden>
+<h3>6. Smart Number Plate Search — Offline</h3>
+<p>Enter or verify the plate number and code to search saved records on this device. Automatic photo OCR requires the online Smart Number Plate Scanner; offline mode does not guess plate text.</p>
+<label>Plate Number</label>
+<input id="offlinePlateNumber" inputmode="text" autocomplete="off" placeholder="Enter plate number">
+<label>Plate Code (optional)</label>
+<input id="offlinePlateCode" inputmode="text" autocomplete="off" placeholder="Enter plate code">
+<button type="button" id="searchOfflinePlateButton">Search Saved Plate Records</button>
+</section>
+
+<section class="section" id="phase6ReportsSection" hidden>
+<h3>7. Offline Reports</h3>
+<p>Reports are calculated from the latest permission-filtered vehicle snapshot downloaded while online. They are not live server totals.</p>
+<label>Daily Report Date</label>
+<input type="date" id="offlineReportDate">
+<label>Monthly Report</label>
+<input type="month" id="offlineReportMonth">
+<button type="button" id="runOfflineReportButton">Generate Offline Report</button>
+<div id="offlineReportResults" class="vehicle">Generate a report to view cached totals.</div>
+<button type="button" class="secondary" id="exportOfflineReportButton">Export Daily Vehicle Report CSV</button>
+</section>
 
 <hr>
 <section class="section">
@@ -155,10 +211,33 @@ hr{border:0;border-top:1px solid #ddd;margin:18px 0}
 <label>Transaction / Bill Reference</label><input id="payment_reference" placeholder="Reference number">
 <label>Payment Status</label><select id="payment_status"><option value="unpaid">Unpaid</option><option value="paid">Paid</option><option value="partial">Partial</option><option value="refunded">Refunded</option></select>
 
+<h4>Guest Valuables — Receiving</h4>
+<label>Guest Valuables Declaration</label>
+<select id="valuables_declaration">
+<option value="">Select declaration</option>
+<option value="items_declared">Yes — Guest has valuables</option>
+<option value="none_declared">No — Guest has no valuables</option>
+</select>
+<div id="valuables_receive_items" hidden>
+<label>Valuables Description</label>
+<textarea id="valuables_item_description" maxlength="500" rows="3" placeholder="Describe the guest's valuables"></textarea>
+<label>Photo (optional)</label>
+<input id="valuables_item_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
+</div>
 <h4>Receiving Condition / Damage</h4>
 <label>Condition</label><select id="receive_condition_label"><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
-<svg id="offlineReceiveDiagram" viewBox="0 0 600 300" style="width:100%;max-width:600px;background:#f6f8fa;border:1px solid #ccd5dd;touch-action:manipulation"><rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/><rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/><g id="offlineReceiveMarks"></g></svg>
-<button type="button" class="secondary" id="clearOfflineReceiveMarks">Clear marks</button>
+<svg id="offlineReceiveDiagram" viewBox="0 0 600 300" style="width:100%;max-width:600px;background:#fff;border:1px solid #ccd5dd;touch-action:manipulation"><image x="0" y="0" width="600" height="300" href="/static/vehicle-damage-multiview.png" preserveAspectRatio="xMidYMid meet"/><g id="offlineReceiveMarks"></g></svg>
+<div class="grid">
+<label>Damage Mark Colour</label>
+<select id="offlineReceiveDamageColor">
+<option value="red">Red — Receiving</option>
+<option value="blue">Blue</option>
+<option value="green">Green</option>
+</select>
+<button type="button" class="secondary" id="deleteOfflineReceiveMark" disabled>Delete selected mark</button>
+<button type="button" class="secondary" id="clearOfflineReceiveMarks">Clear all marks</button>
+<span id="offlineReceiveDamageCount">0 marks</span>
+</div>
 <textarea id="receive_condition_remarks" rows="2" placeholder="Condition remarks"></textarea><input id="receive_condition_reason" value="Initial receiving inspection" placeholder="Inspection reason"><label>Damage Photo (optional, max 5 MB)</label><input id="receive_condition_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
 <label>Remarks</label>
 <textarea id="remarks" rows="2"></textarea>
@@ -230,10 +309,26 @@ hr{border:0;border-top:1px solid #ddd;margin:18px 0}
 
 <label>Delivery Remarks</label>
 <textarea id="delivery_remarks" rows="2"></textarea>
+<h4>Guest Valuables — Delivery</h4>
+<div id="valuables_delivery_list">
+<div id="valuables_delivery_items"></div>
+
+<p>Select a vehicle to load its received valuables.</p>
+</div>
 <h4>Delivery Condition / Damage</h4>
 <label>Condition</label><select id="delivery_condition_label"><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
-<svg id="offlineDeliveryDiagram" viewBox="0 0 600 300" style="width:100%;max-width:600px;background:#f6f8fa;border:1px solid #ccd5dd;touch-action:manipulation"><rect x="185" y="12" width="230" height="276" rx="78" fill="#dbe5ed" stroke="#30485d" stroke-width="5"/><rect x="210" y="65" width="180" height="70" rx="22" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><rect x="210" y="165" width="180" height="65" rx="20" fill="#9eb5c8" stroke="#30485d" stroke-width="3"/><path d="M185 95 H160 V205 H185 M415 95 H440 V205 H415" fill="none" stroke="#30485d" stroke-width="6"/><g id="offlineDeliveryMarks"></g></svg>
-<button type="button" class="secondary" id="clearOfflineDeliveryMarks">Clear marks</button>
+<svg id="offlineDeliveryDiagram" viewBox="0 0 600 300" style="width:100%;max-width:600px;background:#fff;border:1px solid #ccd5dd;touch-action:manipulation"><image x="0" y="0" width="600" height="300" href="/static/vehicle-damage-multiview.png" preserveAspectRatio="xMidYMid meet"/><g id="offlineDeliveryMarks"></g></svg>
+<div class="grid">
+<label>Damage Mark Colour</label>
+<select id="offlineDeliveryDamageColor">
+<option value="blue">Blue — Delivery</option>
+<option value="red">Red</option>
+<option value="green">Green</option>
+</select>
+<button type="button" class="secondary" id="deleteOfflineDeliveryMark" disabled>Delete selected mark</button>
+<button type="button" class="secondary" id="clearOfflineDeliveryMarks">Clear all marks</button>
+<span id="offlineDeliveryDamageCount">0 marks</span>
+</div>
 <textarea id="delivery_condition_remarks" rows="2" placeholder="Delivery condition remarks"></textarea><input id="delivery_condition_reason" value="Delivery condition inspection" placeholder="Inspection reason"><label>Damage Photo (optional, max 5 MB)</label><input id="delivery_condition_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
 
 <h4>Payment Details</h4>
@@ -244,8 +339,22 @@ hr{border:0;border-top:1px solid #ddd;margin:18px 0}
 <button id="deliveryButton">Save Delivery Locally</button>
 </section>
 
+<section class="section" id="paymentUpdateSection" hidden>
+<h3>3. Update Existing Vehicle Payment</h3>
+<p>Payment updates are encrypted on this device and synced after reconnecting.</p>
+<label>Search by ticket, plate, guest or room</label>
+<input id="payment_vehicle_search" placeholder="Enter ticket / plate / guest / room">
+<label>Vehicle</label><select id="payment_vehicle_id"><option value="">Select vehicle</option></select>
+<button type="button" class="secondary" id="paymentLoadButton">Load Payment Details</button>
+<div class="grid"><div><label>Amount</label><input id="offline_payment_amount" type="number" min="0" step="0.01"></div><div><label>Method</label><select id="offline_payment_method"><option value="">Not selected</option><option>Card</option><option>Cash</option><option>Online</option><option>Bank</option></select></div></div>
+<label>Transaction / Bill Reference</label><input id="offline_payment_reference" maxlength="180">
+<label>Payment Status</label><select id="offline_payment_status"><option value="unpaid">Unpaid</option><option value="paid">Paid</option><option value="partial">Partial</option><option value="refunded">Refunded</option></select>
+<label>Reason for payment correction</label><input id="offline_payment_reason" maxlength="300" placeholder="Required correction reason">
+<button type="button" id="savePaymentUpdateButton">Save Payment Update Locally</button>
+</section>
+
 <section class="section">
-<h3>3. Hotel Guest Check-Out</h3>
+<h3>4. Hotel Guest Check-Out</h3>
 
 <label>Guest Name</label>
 <input id="checkout_guest_name" placeholder="Guest name">
@@ -270,8 +379,116 @@ hr{border:0;border-top:1px solid #ddd;margin:18px 0}
 <button id="checkoutButton">Save Guest Check-Out Locally</button>
 </section>
 
+<section class="section" id="shortWaitingOfflineSection" hidden>
+<h3>6. Short-Time Waiting — Offline</h3>
+<p>Entries are saved securely on this device and added to the shared register after sync.</p>
+<div id="shortWaitingForm"><div class="grid"><input id="sw_plate_number" maxlength="40" placeholder="Plate number"><input id="sw_plate_code" maxlength="20" placeholder="Plate code"><input id="sw_emirate" maxlength="40" placeholder="Emirate"><input id="sw_vehicle_description" maxlength="120" placeholder="Vehicle make / model / colour"><input id="sw_guest_name" maxlength="120" placeholder="Guest name"><input id="sw_room_number" maxlength="40" placeholder="Room number"><input id="sw_contact_number" maxlength="40" placeholder="Contact number"><input id="sw_parking_location" maxlength="120" placeholder="Parking location"></div>
+<label>Waiting duration</label><select id="sw_wait_minutes"><option value="">Select duration</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="20">20 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option></select>
+<textarea id="sw_notes" maxlength="1000" placeholder="Notes"></textarea><button type="button" id="saveShortWaitingButton">Save Waiting Entry Locally</button></div>
+<h4>Cached Active Waiting List</h4><div id="shortWaitingList"></div><h4>Cached Waiting History</h4><div id="shortWaitingHistory"></div>
+</section>
+
+<section class="section" id="parkingManualOfflineSection" hidden>
+<h3>Parking Monitoring — Manual Observation</h3>
+<p>Manual observations are separate from verified hotel vehicle receiving records.</p>
+<div id="parkingManualForm"><label>Observation Type</label><select id="pm_observation_type"><option value="">Select type</option><option value="without_ticket">Without Ticket</option><option value="wrong_parking">Wrong Parking</option></select>
+<div class="grid"><input id="pm_plate_number" maxlength="40" placeholder="Plate number"><input id="pm_plate_code" maxlength="20" placeholder="Plate code"><input id="pm_emirate" maxlength="40" placeholder="Emirate"><input id="pm_vehicle_description" maxlength="120" placeholder="Vehicle make / colour"><input id="pm_room_number" maxlength="40" placeholder="Room number"><input id="pm_guest_name" maxlength="120" placeholder="Guest name"><input id="pm_contact_number" maxlength="40" placeholder="Contact number"><input id="pm_parking_location" maxlength="120" placeholder="Parking location"></div>
+<textarea id="pm_notes" maxlength="1000" placeholder="Observation details / remarks"></textarea><button type="button" id="saveManualParkingObservationButton">Save Manual Observation Locally</button></div>
+<h4>Cached Active Manual Observations</h4><div id="manualParkingObservationList"></div>
+</section>
+
+<section class="section" id="vehicleObservationOfflineSection" hidden>
+<h3>7. Vehicle Observation — Offline</h3>
+<p>Complete the Dubai Police report separately when connected. This form saves the IPS record locally; it does not submit a report to Dubai Police.</p>
+<div id="vehicleObservationForm"><div class="grid"><input id="vo_plate_number" maxlength="40" placeholder="Vehicle plate number"><input id="vo_plate_code" maxlength="20" placeholder="Plate code"><input id="vo_emirate" maxlength="40" placeholder="Emirate"><input id="vo_ticket_number" maxlength="80" placeholder="IPS ticket number (optional)"><input id="vo_vehicle_description" maxlength="120" placeholder="Vehicle make / colour"><input id="vo_room_number" maxlength="40" placeholder="Room number"><input id="vo_guest_name" maxlength="120" placeholder="Guest name"><input id="vo_contact_number" maxlength="40" placeholder="Contact number"><input id="vo_parking_location" maxlength="120" placeholder="Observation location"><input id="vo_police_reference" maxlength="120" placeholder="Dubai Police reference number"></div>
+<label>Observation / police report notes</label><textarea id="vo_notes" maxlength="1000"></textarea>
+<label>Photo evidence (optional, JPG / PNG / WebP, max 5 MB)</label><input id="vo_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
+<button type="button" id="saveVehicleObservationButton">Save Observation Locally</button></div>
+<h4>Cached Police Vehicle Observations</h4><div id="vehicleObservationList"></div>
+</section>
+
+<section class="section" id="phase5NotificationsSection" hidden>
+<h3>9. Notifications — Offline</h3>
+<p>Latest role-authorized notifications are cached securely. Read-state changes sync when online.</p>
+<div id="offlineNotificationsList"></div>
+<button type="button" id="markAllNotificationsReadButton" class="secondary">Mark All Read (Queue Offline)</button>
+</section>
+
+<section class="section" id="phase5ApprovalsSection" hidden>
+<h3>10. Approvals — Offline</h3>
+<p>Approval decisions are queued locally and revalidated by the server during sync. Account approvals remain GM-only.</p>
+<div id="offlineAccountApprovals"></div>
+<div id="secondVehicleApprovalPanel" hidden>
+<h4>Second Vehicle Approval</h4>
+<div class="grid">
+<input id="offlineApprovalRoom" maxlength="40" placeholder="Room number">
+<textarea id="offlineApprovalReason" maxlength="500" placeholder="Reason (minimum 3 characters)"></textarea>
+</div>
+<button type="button" id="queueSecondVehicleApprovalButton">Queue Second Vehicle Approval</button>
+<div id="offlineSecondVehicleApprovals"></div>
+</div>
+</section>
+
+<section class="section" id="phase5StaffManagementSection" hidden>
+<h3>11. Staff Management — Offline</h3>
+<p>Cached staff details are permission-filtered. Changes are queued and revalidated on the server. Manager password and any new staff password are requested only during online sync and are never saved in the offline vault.</p>
+<div id="offlineStaffRoster"></div>
+<div class="grid">
+<select id="offlineStaffAction">
+<option value="add_staff">Add Staff</option>
+<option value="edit_staff">Edit Staff Details</option>
+<option value="update_staff_role">Change Staff Role</option>
+<option value="update_staff_username">Change Staff Username</option>
+<option value="toggle_staff">Activate / Deactivate Staff</option>
+<option value="remove_staff">Archive Staff</option>
+<option value="restore_staff">Restore Archived Staff</option>
+<option value="reset_staff_password">Reset Staff Password</option>
+</select>
+<select id="offlineStaffId"><option value="">Select Staff</option></select>
+<input id="offlineStaffName" maxlength="120" placeholder="Staff full name">
+<input id="offlineStaffFocal" maxlength="80" placeholder="Focal ID">
+<select id="offlineStaffRole">
+<option value="Security Staff">Security Staff</option>
+<option value="Valet Staff">Valet Staff</option>
+</select>
+<input id="offlineStaffUsername" maxlength="50" placeholder="Staff username">
+</div>
+<button type="button" id="queueStaffActionButton">Save Staff Change Locally</button>
+</section>
+
+<section class="section" id="phase5ManagerManagementSection" hidden>
+<h3>12. Manager Management — Offline</h3>
+<p>Only GM and IPS Area Manager accounts can queue these changes. Existing role limits and permission rules are rechecked on the server. Account passwords are requested only during online sync and are never stored in the offline vault.</p>
+<div id="offlineManagerRoster"></div>
+<div class="grid">
+<select id="offlineManagerAction">
+<option value="add_manager">Add Manager Account</option>
+<option value="reset_manager_password">Reset Manager Password</option>
+<option value="toggle_manager">Activate / Deactivate Manager</option>
+<option value="toggle_manager_staff">Toggle Staff Management Permission</option>
+<option value="toggle_manager_permission">Toggle Manager Permission</option>
+</select>
+<select id="offlineManagerId"><option value="">Select Manager</option></select>
+<input id="offlineManagerUsername" maxlength="50" placeholder="Manager username">
+<select id="offlineManagerRole">
+<option value="IPS Area Manager">IPS Area Manager</option>
+<option value="Supervisor / Team Leader">Supervisor / Team Leader</option>
+<option value="Operation Manager">Operation Manager</option>
+<option value="Security Manager">Security Manager</option>
+<option value="Valet Parking Area Manager">Valet Parking Area Manager</option>
+</select>
+<select id="offlineManagerPermission">
+<option value="operate">Operate</option>
+<option value="view_all_vehicles">View All Vehicles</option>
+<option value="view_reports">View Reports</option>
+<option value="manage_staff">Manage Staff</option>
+</select>
+</div>
+<button type="button" id="queueManagerActionButton">Save Manager Change Locally</button>
+</section>
+
 <section class="section">
-<h3>4. Pending Sync Operations</h3>
+<h3>13. Pending Sync Operations</h3>
 <p id="queueCount">Pending operations: 0</p>
 <div id="queueList"></div>
 <button id="syncButtonBottom" class="secondary">Sync Now</button>
@@ -289,6 +506,7 @@ Offline records may become outdated until refreshed and synced.
 </small>
 </main>
 
-<script src="/static/offline-work.js?v=20261210-ips-condition-integration-1"></script>
+<!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
+<script src="/static/offline-work.js?v=20261214-ips-offline-phase7"></script>
 </body>
 </html>
