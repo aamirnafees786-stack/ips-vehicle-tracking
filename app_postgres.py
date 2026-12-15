@@ -275,6 +275,58 @@ if ("serviceWorker" in navigator) {
         if "</body>" in html:
             html = html.replace("</body>", pwa_script + "</body>", 1)
 
+    # Automatically open the cached, PIN-protected Offline Workspace
+    # when an authenticated page loses its network connection.
+    if session.get("user") and request.path not in ("/offline-work", "/static/offline-work.html"):
+        dashboard_connection_script = """<script id="ips-dashboard-connection">
+(function () {
+  var redirecting = false;
+  var checking = false;
+  var failures = 0;
+
+  async function checkConnection() {
+    if (redirecting || checking) return;
+    checking = true;
+    var controller = new AbortController();
+    var timeout = setTimeout(function () { controller.abort(); }, 6000);
+    try {
+      var response = await fetch("/api/offline-ping", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal
+      });
+      if (response.status === 401) {
+        window.location.replace("/");
+        return;
+      }
+      if (!response.ok) throw new Error("Server unavailable");
+      failures = 0;
+    } catch (_) {
+      failures++;
+    } finally {
+      clearTimeout(timeout);
+      checking = false;
+    }
+    if (failures >= 2 && !redirecting) {
+      redirecting = true;
+      window.location.replace("/offline-work");
+    }
+  }
+
+  window.addEventListener("offline", function () {
+    if (redirecting) return;
+    redirecting = true;
+    window.location.replace("/offline-work");
+  });
+  window.addEventListener("online", checkConnection);
+  window.addEventListener("load", checkConnection);
+  setInterval(checkConnection, 15000);
+})();
+</script>"""
+        if "</body>" in html and 'id="ips-dashboard-connection"' not in html:
+            html = html.replace("</body>", dashboard_connection_script + "</body>", 1)
+
     csrf_token = session.get("_csrf_token")
     if not csrf_token:
         csrf_token = secrets.token_urlsafe(32)
@@ -2243,6 +2295,7 @@ button:focus-visible,a:focus-visible{
 <a href="#ips-vehicle-records">VEHICLE RECORDS</a>
 {% endif %}
 <hr>
+<a href="/offline-work">OFFLINE WORKSPACE</a>
 <a href="/logout" class="ips-menu-logout" onclick="return ipsLogout(event)">⏻ LOGOUT</a>
 </div>
 </details>
@@ -2323,22 +2376,22 @@ function toggleReceiveTicket(){
     ticket.disabled = (type === "without_ticket");
 }
 </script>
-<p class="small">Scanned ticket number ya next suggested number.</p>
+<p class="small">Scanned ticket number or next suggested number.</p>
 </div>
 <div>
 <label>Number Plate Photo (Camera / Gallery)</label>
 <input type="file" id="receivePlatePhoto" accept="image/*" capture="environment">
 <button type="button" id="receivePlateOcrButton" onclick="readReceivingPlate()">READ PLATE PHOTO</button>
-<p id="receivePlateOcrStatus" class="small">Photo select karein. OCR ke baad details verify karein.</p>
+<p id="receivePlateOcrStatus" class="small">Select a photo. Verify the details after OCR scanning.</p>
 </div>
 <div class="ips-document-ocr" style="grid-column:1/-1;border:1px solid #b9d9ed;border-radius:12px;padding:12px;background:linear-gradient(120deg,#f0f8ff,#f4fff8)">
 <label><b>SMART PHOTO / PARKING TICKET TEXT SCANNER</b></label>
-<p class="small">Kisi bhi printed ya handwritten parking ticket / photo ko upload karein. English aur Arabic text read karke pehchani hui vehicle details form mein fill karne ki koshish karega.</p>
+<p class="small">Upload any printed or handwritten parking ticket or photo. The scanner will read English and Arabic text and attempt to fill in the recognized vehicle details.</p>
 <input type="file" id="receiveTicketPhoto" accept="image/*" capture="environment">
 <button type="button" id="receiveTicketOcrButton" onclick="readTicketDocument()">SCAN FULL PHOTO & AUTO-FILL DETAILS</button>
-<p id="receiveTicketOcrStatus" class="small" aria-live="polite">Ticket ki clear, seedhi photo select karein. Scan ke baad har field verify karein.</p>
+<p id="receiveTicketOcrStatus" class="small" aria-live="polite">Select a clear, straight photo of the ticket. Verify every field after scanning.</p>
 <label for="receiveTicketOcrText">Scanned original text (editable)</label>
-<textarea id="receiveTicketOcrText" rows="6" placeholder="Photo se read hone wala tamam text yahan nazar aayega..."></textarea>
+<textarea id="receiveTicketOcrText" rows="6" placeholder="All text extracted from the photo will appear here..."></textarea>
 </div>
 <div>
 <label>Plate Number</label>
@@ -2357,9 +2410,15 @@ function toggleReceiveTicket(){
 </div>
 <div>
 <label>Emirate / Country (Arabic)</label>
-<input name="emirate_arabic" id="receiveEmirateArabic"
- value="{{ prefill_vehicle['emirate_arabic'] if prefill_vehicle else '' }}"
- placeholder="مثلاً دبي، أبوظبي، قطر">
+<select name="emirate_arabic" id="receiveEmirateArabic">
+<option value="">Select Arabic country / emirate</option>
+{% if prefill_vehicle and prefill_vehicle['emirate_arabic'] and prefill_vehicle['emirate_arabic'] not in arabic_countries %}
+<option value="{{ prefill_vehicle['emirate_arabic'] }}" selected>{{ prefill_vehicle['emirate_arabic'] }}</option>
+{% endif %}
+{% for x in arabic_countries %}
+<option value="{{x}}" {% if prefill_vehicle and prefill_vehicle['emirate_arabic'] == x %}selected{% endif %}>{{x}}</option>
+{% endfor %}
+</select>
 </div>
 <div>
 <label>Plate Category</label>
@@ -2476,7 +2535,7 @@ function toggleReceiveTicket(){
 </div>
 </div>
 <h4>Vehicle Condition / Damage — Receiving</h4>
-<p class="small">Gaari ki condition select karein. Diagram par touch karke damage ki jagah mark karein. Neat & Clean bhi record hota hai.</p>
+<p class="small">Select the vehicle condition. Tap the diagram to mark damage locations. Neat & Clean is also recorded.</p>
 <select name="condition_label" required><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
 <label>Inspection Reason</label>
 <input name="condition_reason" required minlength="3" maxlength="300" value="Initial receiving inspection" placeholder="Inspection reason">
@@ -2546,17 +2605,17 @@ async function readReceivingPlate() {
     const file = input && input.files && input.files[0];
 
     if (!file) {
-      status.innerText = "Pehle camera ya gallery se plate photo select karein.";
+      status.innerText = "Please select a number plate photo from your camera or gallery first.";
       return;
     }
     if (!window.Tesseract) {
-      status.innerText = "OCR library load nahi hui. Internet check karein.";
+      status.innerText = "The OCR library could not be loaded. Please check your internet connection.";
       return;
     }
 
     button.disabled = true;
     try {
-      status.innerText = "English aur Arabic OCR load ho raha hai...";
+      status.innerText = "Loading English and Arabic OCR...";
 
       const variants = await ipsOcrCanvasVariants(file);
       let result = null;
@@ -2607,7 +2666,7 @@ async function readReceivingPlate() {
       }
 
       if (!plateNumber) {
-        status.innerText = "Plate number clear nahi parha gaya. Manually enter karein.";
+        status.innerText = "The plate number could not be read clearly. Please enter it manually.";
         return;
       }
 
@@ -2627,7 +2686,7 @@ async function readReceivingPlate() {
         (plateCode ? " | Code: " + plateCode : "") +
         (region.english ? " | " + region.english : "") +
         (region.arabic ? " | " + region.arabic : "") +
-        ". Save se pehle verify karein.";
+        ". Please verify before saving.";
     } catch (e) {
       status.innerText = "OCR error: " + (e.message || e);
     } finally {
@@ -2730,7 +2789,7 @@ function ipsOcrCanvasVariants(file) {
         URL.revokeObjectURL(url);resolve([base,gray]);
       } catch(e){URL.revokeObjectURL(url);reject(e);}
     };
-    img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error("Image open nahi hui"));};img.src=url;
+    img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error("The image could not be opened"));};img.src=url;
   });
 }
 async function readTicketDocument(){
@@ -2739,12 +2798,12 @@ async function readTicketDocument(){
   const status=document.getElementById("receiveTicketOcrStatus");
   const button=document.getElementById("receiveTicketOcrButton");
   const output=document.getElementById("receiveTicketOcrText");
-  if(!file){status.innerText="Pehle ticket ya photo select karein.";return;}
-  if(!window.Tesseract){status.innerText="OCR engine load nahi hua. Internet connection check karein.";return;}
-  if(!file.type.startsWith("image/")){status.innerText="Image file select karein.";return;}
+  if(!file){status.innerText="Please select a ticket or photo first.";return;}
+  if(!window.Tesseract){status.innerText="The OCR engine could not be loaded. Please check your internet connection.";return;}
+  if(!file.type.startsWith("image/")){status.innerText="Please select a valid image file.";return;}
   button.disabled=true;
   try{
-    status.innerText="Image enhance ho rahi hai; English aur Arabic text read kiya ja raha hai...";
+    status.innerText="Enhancing the image and reading English and Arabic text...";
     const variants=await ipsOcrCanvasVariants(file);
     let bestText="",bestConfidence=-1;
     for(let i=0;i<variants.length;i++){
@@ -2757,11 +2816,11 @@ async function readTicketDocument(){
       if(text && confidence>bestConfidence){bestText=text;bestConfidence=confidence;}
     }
     output.value=bestText;
-    if(!bestText){status.innerText="Text read nahi ho saka. Photo ko seedha, roshni mein aur qareeb se dobara lein.";return;}
+    if(!bestText){status.innerText="The text could not be read. Retake the photo straight-on, in good lighting, and from closer range.";return;}
     const filled=ipsOcrFillTicketFields(bestText);
     status.innerText="Scan complete (OCR confidence "+Math.round(bestConfidence)+"%). "+
-      (filled.length?"Auto-filled: "+filled.join(", ")+".":"Text mil gaya, lekin labeled vehicle fields identify nahi huay.")+
-      " Har field ko original ticket se verify karein; low-quality ya handwriting mein ghalti ho sakti hai.";
+      (filled.length?"Auto-filled: "+filled.join(", ")+".":"Text was detected, but labeled vehicle fields could not be identified.")+
+      " Please verify every field against the original ticket. Low-quality images and handwriting may cause errors.";
   }catch(e){status.innerText="Photo OCR error: "+(e.message||e);}
   finally{button.disabled=false;}
 }
@@ -3239,7 +3298,7 @@ async function readTicketDocument(){
         if(!verifyResponse.ok || !verified.ok) throw new Error(verified.message || "Passkey verification failed.");
         window.location.href = verified.redirect || "/";
       }catch(error){
-        status.textContent = error.name === "NotAllowedError" ? "Passkey cancelled. Password se login kar sakte hain." : (error.message || "Passkey login failed.");
+        status.textContent = error.name === "NotAllowedError" ? "Passkey sign-in was cancelled. You can sign in with your password." : (error.message || "Passkey login failed.");
         passkeyLoginButton.disabled = false;
       }
     });
@@ -3505,7 +3564,7 @@ hr{border-top:1px solid #e1e9ef}
 </div>
 </header>
 <h3>Scan Ticket for Delivery</h3>
-<p>Barcode scan karein. Vehicle ka Delivery page khul jayega.</p>
+<p>Scan the barcode to open the vehicle delivery page.</p>
 <form method="POST" action="/scan_lookup" id="deliveryScanForm">
 <input type="hidden" name="ticket" id="deliveryScanTicket">
 </form>
@@ -3514,16 +3573,16 @@ hr{border-top:1px solid #e1e9ef}
 <p id="deliveryScanStatus"></p>
 <div class="ips-document-ocr" id="deliveryTicketOcrPanel" style="grid-column:1/-1;border:1px solid #b9d9ed;border-radius:12px;padding:12px;background:linear-gradient(120deg,#f0f8ff,#f4fff8);margin:14px 0">
  <h3 style="margin-top:5px">SMART DELIVERY TICKET PHOTO SCANNER</h3>
- <p class="small">Delivery ke waqt parking ticket ki camera ya gallery photo scan karein. English aur Arabic printed text, aur mumkin handwritten text read karne ki koshish hogi. OCR sirf verification ke liye hai; existing vehicle record ya ticket link ko khud se change nahi karega.</p>
+ <p class="small">Scan a parking ticket photo using your camera or gallery during delivery. The scanner will attempt to read printed English and Arabic text, as well as possible handwritten text. OCR is for verification only; it will not automatically change the existing vehicle record or ticket link.</p>
  <label for="deliveryTicketPhoto">Parking Ticket Photo (Camera / Gallery)</label>
  <input type="file" id="deliveryTicketPhoto" accept="image/*" capture="environment">
  <button type="button" id="deliveryTicketOcrButton" onclick="readDeliveryTicketDocument()">SCAN DELIVERY TICKET & READ DETAILS</button>
- <p id="deliveryTicketOcrStatus" class="small" aria-live="polite">Ticket ki clear aur seedhi photo select karein. Scan ke baad details verify karein.</p>
+ <p id="deliveryTicketOcrStatus" class="small" aria-live="polite">Select a clear, straight photo of the ticket. Verify the details after scanning.</p>
  <label for="deliveryTicketOcrText">Complete original OCR text (editable)</label>
- <textarea id="deliveryTicketOcrText" rows="5" placeholder="Ticket se parha gaya tamam text yahan nazar aayega..."></textarea>
+ <textarea id="deliveryTicketOcrText" rows="5" placeholder="All text extracted from the ticket will appear here..."></textarea>
  <label for="deliveryTicketParsedText">Recognized ticket / vehicle details (editable for review)</label>
- <textarea id="deliveryTicketParsedText" rows="6" placeholder="Recognized ticket fields yahan nazar aayenge..."></textarea>
- <p class="small">Upar ki OCR details ko Vehicle Details section ke saved record se milayein. Handwriting ya blur photo mein OCR ghalat ho sakta hai. Is scan se vehicle database update nahi hota.</p>
+ <textarea id="deliveryTicketParsedText" rows="6" placeholder="Recognized ticket fields will appear here..."></textarea>
+ <p class="small">Compare the OCR details above with the saved record in the Vehicle Details section. OCR may be inaccurate with handwriting or blurry photos. This scan does not update the vehicle database.</p>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
@@ -3560,21 +3619,21 @@ function playScanBeep(){
 async function startDeliveryScanner(){
     prepareScanAudio();
     const status=document.getElementById("deliveryScanStatus");
-    if(!window.Html5Qrcode){status.innerText="Scanner library load nahi hui. Internet check karein.";return;}
+    if(!window.Html5Qrcode){status.innerText="The scanner library could not be loaded. Please check your internet connection.";return;}
     try{
         deliveryScanner=new Html5Qrcode("deliveryReader");
         const cameras=await Html5Qrcode.getCameras();
-        if(!cameras.length){status.innerText="Camera nahi mila.";return;}
+        if(!cameras.length){status.innerText="No camera was found.";return;}
         const back=cameras.find(c=>/back|rear|environment/i.test(c.label))||cameras[cameras.length-1];
         await deliveryScanner.start(back.id,{fps:15,qrbox:{width:250,height:150}},
             async function(decodedText){
                 playScanBeep();
                 document.getElementById("deliveryScanTicket").value=decodedText.trim();
-                status.innerText="Barcode scanned. Vehicle search ho rahi hai...";
+                status.innerText="Barcode scanned. Searching for the vehicle...";
                 await deliveryScanner.stop();
                 document.getElementById("deliveryScanForm").submit();
             },function(error){});
-        status.innerText="Back camera active. Barcode saamne rakhein.";
+        status.innerText="Back camera is active. Position the barcode in front of the camera.";
     }catch(e){status.innerText="Camera error: "+e;}
 }
 </script>
@@ -3638,7 +3697,7 @@ function deliveryOcrCanvasVariants(file){
     g.putImageData(data,0,0);URL.revokeObjectURL(url);resolve([base,gray]);
    }catch(e){URL.revokeObjectURL(url);reject(e);}
   };
-  img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error("Image open nahi hui"));};
+  img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error("The image could not be opened"));};
   img.src=url;
  });
 }
@@ -3649,12 +3708,12 @@ async function readDeliveryTicketDocument(){
  const button=document.getElementById("deliveryTicketOcrButton");
  const rawOutput=document.getElementById("deliveryTicketOcrText");
  const parsedOutput=document.getElementById("deliveryTicketParsedText");
- if(!file){status.innerText="Pehle ticket photo camera ya gallery se select karein.";return;}
- if(!file.type.startsWith("image/")){status.innerText="Image file select karein.";return;}
- if(!window.Tesseract){status.innerText="OCR engine load nahi hua. Internet connection check karein.";return;}
+ if(!file){status.innerText="Please select a ticket photo from your camera or gallery first.";return;}
+ if(!file.type.startsWith("image/")){status.innerText="Please select a valid image file.";return;}
+ if(!window.Tesseract){status.innerText="The OCR engine could not be loaded. Please check your internet connection.";return;}
  button.disabled=true;
  try{
-  status.innerText="Image enhance ho rahi hai; English aur Arabic text scan ho raha hai...";
+  status.innerText="Enhancing the image and scanning English and Arabic text...";
   const variants=await deliveryOcrCanvasVariants(file);
   let bestText="",bestConfidence=-1;
   for(let i=0;i<variants.length;i++){
@@ -3667,14 +3726,14 @@ async function readDeliveryTicketDocument(){
    if(candidate&&confidence>bestConfidence){bestText=candidate;bestConfidence=confidence;}
   }
   rawOutput.value=bestText;
-  if(!bestText){status.innerText="Ticket ka text read nahi ho saka. Seedhi, roshni wali photo dobara lein.";return;}
+  if(!bestText){status.innerText="The ticket text could not be read. Retake the photo straight-on in good lighting.";return;}
   const parsed=deliveryOcrParse(bestText);
   parsedOutput.value=Object.keys(parsed).length?
    Object.entries(parsed).map(([k,v])=>k+": "+v).join("\\n"):
-   "Koi labeled detail yaqini taur par identify nahi hui. Original OCR text manually check karein.";
+   "No labeled details could be identified with confidence. Please check the original OCR text manually.";
   status.innerText="Scan complete. OCR confidence "+Math.round(bestConfidence)+"%. "+
    (Object.keys(parsed).length?"Recognized fields: "+Object.keys(parsed).join(", ")+". ":"")+
-   "Saved Vehicle Details se compare karein. Handwriting/blur mein ghalti mumkin hai.";
+   "Compare with the saved Vehicle Details. Handwriting or blurry images may cause errors.";
  }catch(e){status.innerText="Delivery ticket OCR error: "+(e.message||e);}
  finally{button.disabled=false;}
 }
@@ -3746,7 +3805,7 @@ async function readDeliveryTicketDocument(){
 <label>Payment Status</label>
 <select name="payment_status">{% for status in ['unpaid','paid','partial','refunded'] %}<option value="{{status}}" {% if (v['payment_status'] or 'unpaid')==status %}selected{% endif %}>{{status.title()}}</option>{% endfor %}</select>
 <h3>Delivery Condition / Damage Check</h3>
-<p class="small">Delivery se pehle gaari ki condition check karein aur damage positions mark karein.</p>
+<p class="small">Check the vehicle condition and mark any damage locations before delivery.</p>
 <label>Condition / Damage Type</label><select name="condition_label" required><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
 <svg id="deliveryDamageDiagram" data-damage-diagram
 data-input="deliveryDamageMarksInput" data-color-select="deliveryDamageColor"
@@ -3839,10 +3898,10 @@ function validateDeliveryForm(event){
  let focus=null;
 
  if(reason!=="normal_ticket" && !identityType){
-  message="Missing details: Identity Type select karein.";
+  message="Missing details: Please select an Identity Type.";
   focus=document.getElementById("deliveryIdentityType");
  }else if(reason!=="normal_ticket" && !identityNumber){
-  message="Missing details: Emirates ID, Passport, Licence ya Mobile Number enter karein.";
+  message="Missing details: Please enter an Emirates ID, Passport, Driving Licence, or Mobile Number.";
   focus=document.getElementById("deliveryIdentityNumber");
  }else if(!receiver){
   message="Please select who is receiving the vehicle.";
@@ -4719,6 +4778,50 @@ def home():
             "Dubai", "Abu Dhabi", "Sharjah", "Ajman",
             "Umm Al Quwain", "Ras Al Khaimah", "Fujairah",
             "Saudi Arabia", "Qatar", "Oman", "Bahrain", "Kuwait"
+        ],
+        arabic_countries=[
+            "أفغانستان", "ألبانيا", "الجزائر", "أندورا", "أنغولا",
+            "أنتيغوا وبربودا", "الأرجنتين", "أرمينيا", "أستراليا", "النمسا",
+            "أذربيجان", "جزر البهاما", "البحرين", "بنغلاديش", "بربادوس",
+            "بيلاروسيا", "بلجيكا", "بليز", "بنين", "بوتان", "بوليفيا",
+            "البوسنة والهرسك", "بوتسوانا", "البرازيل", "بروناي", "بلغاريا",
+            "بوركينا فاسو", "بوروندي", "الرأس الأخضر", "كمبوديا", "الكاميرون",
+            "كندا", "جمهورية أفريقيا الوسطى", "تشاد", "تشيلي", "الصين",
+            "كولومبيا", "جزر القمر", "الكونغو", "كوستاريكا", "ساحل العاج",
+            "كرواتيا", "كوبا", "قبرص", "التشيك", "كوريا الشمالية",
+            "جمهورية الكونغو الديمقراطية", "الدنمارك", "جيبوتي", "دومينيكا",
+            "جمهورية الدومينيكان", "الإكوادور", "مصر", "السلفادور",
+            "غينيا الاستوائية", "إريتريا", "إستونيا", "إسواتيني", "إثيوبيا",
+            "فيجي", "فنلندا", "فرنسا", "الغابون", "غامبيا", "جورجيا",
+            "ألمانيا", "غانا", "اليونان", "غرينادا", "غواتيمالا", "غينيا",
+            "غينيا بيساو", "غيانا", "هايتي", "هندوراس", "المجر", "آيسلندا",
+            "الهند", "إندونيسيا", "إيران", "العراق", "أيرلندا", "إسرائيل",
+            "إيطاليا", "جامايكا", "اليابان", "الأردن", "كازاخستان", "كينيا",
+            "كيريباتي", "الكويت", "قيرغيزستان", "لاوس", "لاتفيا", "لبنان",
+            "ليسوتو", "ليبيريا", "ليبيا", "ليختنشتاين", "ليتوانيا",
+            "لوكسمبورغ", "مدغشقر", "ملاوي", "ماليزيا", "المالديف", "مالي",
+            "مالطا", "جزر مارشال", "موريتانيا", "موريشيوس", "المكسيك",
+            "ميكرونيزيا", "مولدوفا", "موناكو", "منغوليا", "الجبل الأسود",
+            "المغرب", "موزمبيق", "ميانمار", "ناميبيا", "ناورو", "نيبال",
+            "هولندا", "نيوزيلندا", "نيكاراغوا", "النيجر", "نيجيريا",
+            "مقدونيا الشمالية", "النرويج", "سلطنة عُمان", "باكستان",
+            "بالاو", "فلسطين", "بنما", "بابوا غينيا الجديدة", "باراغواي",
+            "بيرو", "الفلبين", "بولندا", "البرتغال", "قطر", "كوريا الجنوبية",
+            "رومانيا", "روسيا", "رواندا", "سانت كيتس ونيفيس", "سانت لوسيا",
+            "سانت فنسنت والغرينادين", "ساموا", "سان مارينو",
+            "ساو تومي وبرينسيب", "المملكة العربية السعودية", "السنغال",
+            "صربيا", "سيشل", "سيراليون", "سنغافورة", "سلوفاكيا", "سلوفينيا",
+            "جزر سليمان", "الصومال", "جنوب أفريقيا", "جنوب السودان",
+            "إسبانيا", "سريلانكا", "السودان", "سورينام", "السويد",
+            "سويسرا", "سوريا", "طاجيكستان", "تنزانيا", "تايلاند",
+            "تيمور الشرقية", "توغو", "تونغا", "ترينيداد وتوباغو", "تونس",
+            "تركيا", "تركمانستان", "توفالو", "أوغندا", "أوكرانيا",
+            "الإمارات العربية المتحدة", "المملكة المتحدة", "الولايات المتحدة",
+            "أوروغواي", "أوزبكستان", "فانواتو", "الفاتيكان", "فنزويلا",
+            "فيتنام", "اليمن", "زامبيا", "زيمبابوي",
+            "دبي", "أبوظبي", "الشارقة", "عجمان", "أم القيوين",
+            "رأس الخيمة", "الفجيرة",
+            "السعودية", "عمان"
         ],
         categories=["Private", "Taxi", "Limousine", "Commercial", "Other"],
         colors=["White", "Black", "Silver", "Grey", "Red", "Blue",
@@ -9228,7 +9331,7 @@ a:hover{background:#e7f1f7;text-decoration:none}
 <div class="brand-subtitle">INTEGRATED PARKING SERVICES · UAE</div>
 </div>
 </header>
-    <p>USB / Bluetooth scanner se ticket scan karein ya number likhein.</p>
+    <p>Scan the ticket using a USB/Bluetooth scanner or enter the number manually.</p>
     <form onsubmit="event.preventDefault();showChoices();">
     <input id="ticket" placeholder="Scan Ticket or enter Number Plate" autofocus required>
     <button class="blue" type="submit">CONTINUE</button>
@@ -9254,7 +9357,7 @@ a:hover{background:#e7f1f7;text-decoration:none}
     let scanner;
     function showChoices(){
         const value=document.getElementById("ticket").value.trim();
-        if(!value){alert("Ticket Number enter karein");return;}
+        if(!value){alert("Please enter a ticket number");return;}
         document.getElementById("ticket").value=value;
         document.getElementById("shownTicket").innerText=value;
         document.getElementById("deliveryTicket").value=value;
@@ -9266,7 +9369,7 @@ a:hover{background:#e7f1f7;text-decoration:none}
     }
     function searchVehicle(){
     const value=document.getElementById("ticket").value.trim();
-    if(!value){alert("Ticket number ya number plate enter karein.");return;}
+    if(!value){alert("Please enter a ticket number or number plate.");return;}
     window.location.href="/vehicle_search?by=plate&q="+encodeURIComponent(value);
 }
 
@@ -9301,12 +9404,12 @@ async function startScanner(){
     prepareScanAudio();
         const status=document.getElementById("status");
         if(typeof Html5Qrcode==="undefined"){
-            status.innerText="Scanner library load nahi hui. Internet check karein.";return;
+            status.innerText="The scanner library could not be loaded. Please check your internet connection.";return;
         }
         try{
             scanner=new Html5Qrcode("reader");
             const cameras=await Html5Qrcode.getCameras();
-            if(!cameras.length){status.innerText="Camera nahi mila.";return;}
+            if(!cameras.length){status.innerText="No camera was found.";return;}
             const back=cameras.find(c=>/back|rear|environment/i.test(c.label))||cameras[cameras.length-1];
             status.innerText="Camera starting...";
             await scanner.start(back.id,{fps:15,qrbox:{width:250,height:150}},
@@ -9317,7 +9420,7 @@ async function startScanner(){
                     await scanner.stop();
                     showChoices();
                 },function(error){});
-            status.innerText="Camera active. Barcode saamne rakhein.";
+            status.innerText="Camera is active. Position the barcode in front of the camera.";
         }catch(e){status.innerText="Camera error: "+e;}
     }
     </script>
@@ -9537,7 +9640,7 @@ h1{font-size:20px;line-height:1.25;margin:0 0 10px;color:#102b46}
 <section class="content" style="--accent:#b42318;--soft:#fff0ef">
 <div class="status">!</div>
 <h1>Ticket or Number Plate Not Found</h1>
-<p class="message">Ticket number ya number plate check karein. Barcode dobara scan karein ya number plate se search karein.</p>
+<p class="message">Please check the ticket number or number plate. Scan the barcode again or search by number plate.</p>
 
 
 <a class="action main-action" href="/scan">&#8635; &nbsp; TRY AGAIN</a>
@@ -9709,7 +9812,7 @@ def plate_scanner():
     <div class="container">
       <div class="panel">
         <h3>1. Live Camera Scan</h3>
-        <p class="sub">Gaari ki number plate camera ke saamne rakhein, phir capture karein.</p>
+        <p class="sub">Position the vehicle number plate in front of the camera, then capture the photo.</p>
         <button type="button" onclick="startPlateCamera()">OPEN LIVE CAMERA</button>
         <div id="cameraBox">
           <div class="camera-view">
@@ -9722,7 +9825,7 @@ def plate_scanner():
             </label>
             <button type="button" id="plateTorchButton" onclick="togglePlateTorch()">TURN ON FLASH</button>
           </div>
-          <p class="sub">Green frame ke andar plate ko seedha aur clear rakhein. Zoom aur flash phone support ke mutabiq kaam karenge.</p>
+          <p class="sub">Keep the plate straight and clear inside the green frame. Zoom and flash availability depend on your phone.</p>
           <button type="button" onclick="capturePlate()">AUTO ZOOM & READ PLATE</button>
           <button type="button" onclick="stopPlateCamera()">STOP CAMERA</button>
         </div>
@@ -9730,14 +9833,14 @@ def plate_scanner():
 
       <div class="panel">
         <h3>2. Upload Number Plate Photo</h3>
-        <p class="sub">Phone gallery se number plate ki tasveer select karein.</p>
+        <p class="sub">Select a number plate photo from your phone gallery.</p>
         <input type="file" id="platePhoto" accept="image/*" onchange="readUploadedPlate(event)">
         <button type="button" onclick="readUploadedPlate()">READ PLATE FROM PHOTO</button>
       </div>
 
       <div class="panel">
         <h3>3. Verify Plate & Search</h3>
-        <p class="sub">OCR se nikla hua number aur code check karein. UAE ke 7 emirates aur GCC countries available hain. Agar plate par region ka naam/code nazar na aaye to country/emirate manually select karein—system andaza laga kar ghalat region save nahi karega.</p>
+        <p class="sub">Check the number and code extracted by OCR. The 7 UAE emirates and GCC countries are available. If the region name or code is not visible on the plate, select the country/emirate manually. The system will not guess and save an incorrect region.</p>
         <form id="plateSearchForm" method="GET" action="/plate_scanner" onsubmit="preparePlateSearch()">
           <label for="plateRegion"><b>Country / Emirate</b></label>
           <select id="plateRegion">
@@ -9763,7 +9866,7 @@ def plate_scanner():
           <input type="hidden" id="plateText" name="q" value="{{term}}">
           <button type="submit">SEARCH COMPLETE VEHICLE HISTORY</button>
         </form>
-        <p id="scanStatus">Camera ya gallery se plate read karein, ya number manually enter karein.</p>
+        <p id="scanStatus">Read the plate using your camera or gallery, or enter the number manually.</p>
         <canvas id="plateCanvas" style="display:none"></canvas>
       </div>
 
@@ -9802,7 +9905,7 @@ def plate_scanner():
           </div>
           {% endfor %}
         {% else %}
-          <div class="empty">No matching vehicle found. Plate number check karein ya manually correct karke dobara search karein.</div>
+          <div class="empty">No matching vehicle found. Please check the plate number or correct it manually and search again.</div>
         {% endif %}
       </div>
       {% endif %}
@@ -9852,7 +9955,7 @@ def plate_scanner():
     async function startPlateCamera(){
       try{
         if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-          setPlateStatus("Camera access available nahi. HTTPS browser use karein ya gallery upload karein.");
+          setPlateStatus("Camera access is unavailable. Please use an HTTPS browser or upload a photo from your gallery.");
           return;
         }
         stopPlateCamera();
@@ -9883,9 +9986,9 @@ def plate_scanner():
           try{ await track.applyConstraints({advanced:[{focusMode:"continuous"}]}); }catch(e){}
         }
         playCameraStartSound();
-        setPlateStatus("Back camera active. Green frame mein plate ko centre karein. Zoom control adjust kar sakte hain.");
+        setPlateStatus("Back camera is active. Centre the plate inside the green frame. You can adjust the zoom control.");
       }catch(e){
-        setPlateStatus("Camera error: " + e.message + ". Camera permission allow karein.");
+        setPlateStatus("Camera error: " + e.message + ". Please allow camera permission.");
       }
     }
 
@@ -9907,12 +10010,12 @@ def plate_scanner():
     async function togglePlateTorch(){
       const track = plateStream && plateStream.getVideoTracks()[0];
       const caps = track && track.getCapabilities ? track.getCapabilities() : {};
-      if(!track || !caps.torch){ setPlateStatus("Is phone camera mein flash/torch control available nahi."); return; }
+      if(!track || !caps.torch){ setPlateStatus("Flash/torch control is not available on this phone's camera."); return; }
       try{
         plateTorchOn = !plateTorchOn;
         await track.applyConstraints({advanced:[{torch:plateTorchOn}]});
         document.getElementById("plateTorchButton").textContent = plateTorchOn ? "TURN OFF FLASH" : "TURN ON FLASH";
-      }catch(e){ setPlateStatus("Flash control phone/browser ne support nahi kiya: " + e.message); }
+      }catch(e){ setPlateStatus("Flash control is not supported by this phone or browser: " + e.message); }
     }
 
     function stopPlateCamera(){
@@ -10727,14 +10830,14 @@ async function startBarcodeSearchScanner(){
     prepareScanAudio();
     const status=document.getElementById("barcodeSearchStatus");
     if(!window.Html5Qrcode){
-        status.innerText="Scanner library load nahi hui. Internet check karein.";
+        status.innerText="The scanner library could not be loaded. Please check your internet connection.";
         return;
     }
     try{
         barcodeSearchScanner=new Html5Qrcode("barcodeSearchReader");
         const cameras=await Html5Qrcode.getCameras();
         if(!cameras.length){
-            status.innerText="Mobile camera nahi mila.";
+            status.innerText="No mobile camera was found.";
             return;
         }
         const back=cameras.find(c=>/back|rear|environment/i.test(c.label))||cameras[cameras.length-1];
@@ -10749,7 +10852,7 @@ async function startBarcodeSearchScanner(){
             },
             function(error){}
         );
-        status.innerText="Back camera active. Ticket barcode ya QR code scan karein.";
+        status.innerText="Back camera active. Scan the ticket barcode or QR code.";
     }catch(e){
         status.innerText="Camera error: "+e;
     }
@@ -13322,6 +13425,20 @@ def offline_feature_snapshot_api():
         return response
     finally:
         con.close()
+
+
+@app.route("/api/offline-ping", methods=["GET"])
+def offline_ping_api():
+    if not session.get("user"):
+        response = jsonify({"ok": False, "message": "Login required"})
+        response.status_code = 401
+    else:
+        response = jsonify({
+            "ok": True,
+            "username": session.get("user")
+        })
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
 
 
 @app.route("/api/offline-bootstrap", methods=["GET"])

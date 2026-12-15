@@ -21,7 +21,7 @@ class GeneralTicketOCRTests(unittest.TestCase):
         for field in ("ticket_number", "plate_number", "plate_code", "guest_name",
                       "room_number", "emirate", "car_type", "color", "parking_location"):
             self.assertIn(f'ipsOcrSet("{field}"', self.source)
-        self.assertIn("Har field ko original ticket se verify karein", self.source)
+        self.assertIn("Please verify every field against the original ticket.", self.source)
 
     def test_receiving_plate_ocr_uses_enhanced_variants(self):
         self.assertIn("const variants = await ipsOcrCanvasVariants(file);", self.source)

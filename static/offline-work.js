@@ -12,6 +12,7 @@ let currentKey = null;
 let currentSalt = null;
 let vaultData = null;
 let busy = false;
+let recoveryBusy = false;
 
 const $ = id => document.getElementById(id);
 
@@ -1715,12 +1716,15 @@ async function syncQueue() {
     if(!vaultData.queue.length) {
       showMessage("All pending operations have been synced to the server.");
       await refreshOfflineData(true);
+      return true;
     } else {
       showMessage("Some operations are still pending. Please check their status.");
+      return false;
     }
 
   } catch(error) {
     showMessage("Sync: "+(error.message || "Retry required."));
+    return false;
   } finally {
     busy=false;
     $("syncButton").disabled=false;
@@ -1877,12 +1881,51 @@ async function unlockOrCreate() {
   }
 }
 
+async function recoverWhenOnline() {
+  if (recoveryBusy) return;
+  recoveryBusy = true;
+  try {
+    const pingResponse = await fetch("/api/offline-ping", {
+      credentials: "same-origin",
+      cache: "no-store"
+    });
+    if (!pingResponse.ok) return;
+    const ping = await pingResponse.json();
+
+    if (currentUsername && ping.username !== currentUsername) {
+      showMessage("A different account is logged in. Offline data remains protected.");
+      return;
+    }
+
+    if (currentKey && vaultData) {
+      if ((vaultData.queue || []).length) {
+        const serverConfig = await fetchBootstrap();
+        if (!serverConfig || serverConfig.username !== currentUsername) {
+          showMessage("Please verify your IPS account before syncing.");
+          return;
+        }
+        vaultData.config = serverConfig;
+        const synced = await syncQueue();
+        if (!synced || (vaultData.queue || []).length) return;
+      } else {
+        await refreshOfflineData(true);
+      }
+    }
+    window.location.replace("/");
+  } catch (_) {
+    // Keep the offline workspace open while the server is unreachable.
+  } finally {
+    recoveryBusy = false;
+  }
+}
+
 function start() {
   updateConnection();
   window.addEventListener("online",()=>{
     updateConnection();
-    if(currentKey && vaultData) syncQueue();
+    recoverWhenOnline();
   });
+  window.setInterval(recoverWhenOnline, 15000);
   window.addEventListener("offline",updateConnection);
   window.addEventListener("pagehide",stopOfflineBarcodeScanner);
   window.addEventListener("focus",()=>{
