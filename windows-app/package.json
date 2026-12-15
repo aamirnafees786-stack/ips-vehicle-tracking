@@ -1,7 +1,7 @@
 {
   "name": "ips-vehicle-tracking",
-  "version": "1.0.0",
-  "description": "IPS Vehicle Tracking System for Windows",
+  "version": "0.11.0",
+  "description": "IPS Vehicle Tracking System \u2014 Staging Windows desktop client",
   "main": "main.js",
   "author": "IPS",
   "license": "UNLICENSED",
@@ -14,8 +14,8 @@
     "electron-builder": "^26.0.12"
   },
   "build": {
-    "appId": "com.ips.vehicletracking",
-    "productName": "IPS Vehicle Tracking",
+    "appId": "com.ips.vehicletracking.staging",
+    "productName": "IPS Vehicle Tracking Staging",
     "directories": {
       "output": "release"
     },
@@ -38,6 +38,6 @@
       "createStartMenuShortcut": true,
       "shortcutName": "IPS Vehicle Tracking"
     },
-    "artifactName": "IPS-Vehicle-Tracking-Setup-${version}.${ext}"
+    "artifactName": "IPS-Vehicle-Tracking-Staging-Setup-${version}.${ext}"
   }
 }

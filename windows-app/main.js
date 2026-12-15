@@ -1,11 +1,11 @@
 const { app, BrowserWindow, session, shell } = require("electron");
 const path = require("path");
 
-const APP_URL = "https://ips-vehicle-tracking.onrender.com/";
+const APP_URL = "https://ips-vehicle-tracking-staging.onrender.com/";
 
 function isOurWebsite(value) {
   try {
-    return new URL(value).origin === "https://ips-vehicle-tracking.onrender.com";
+    return new URL(value).origin === "https://ips-vehicle-tracking-staging.onrender.com";
   } catch {
     return false;
   }
