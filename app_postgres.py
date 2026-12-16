@@ -7353,40 +7353,33 @@ def deliver(vehicle_id):
             else "delivered_without_ticket"
         )
 
+        delivery_event_details = {
+            "ticket_status": delivery_reason,
+            "identity_type": identity_type if delivery_reason != "normal_ticket" else None,
+            "identity_number": identity_number if delivery_reason != "normal_ticket" else None,
+            "mobile": delivery_mobile,
+            "receiver_type": receiver_type,
+            "receiver_name": receiver_name,
+            "remarks": delivery_remarks,
+            "delivery_operator_staff_id": delivery_operator_staff_id,
+            "delivery_operator_staff_name": delivery_operator_staff_name
+        }
+        delivery_event_details_json = json.dumps(
+            delivery_event_details, ensure_ascii=False
+        )
+
         con.execute("""
             INSERT INTO vehicle_events (
                 vehicle_id, event_type, event_time, staff_name,
                 details, created_by
             )
-            VALUES (
-                ?, ?, ?, ?,
-                jsonb_build_object(
-                    'ticket_status', ?,
-                    'identity_type', ?,
-                    'identity_number', ?,
-                    'mobile', ?,
-                    'receiver_type', ?,
-                    'receiver_name', ?,
-                    'remarks', ?,
-                    'delivery_operator_staff_id', ?,
-                    'delivery_operator_staff_name', ?
-                ),
-                ?
-            )
+            VALUES (?, ?, ?, ?, ?::jsonb, ?)
         """, (
             vehicle_id,
             event_type,
             delivery_time,
             receiver_name,
-            delivery_reason,
-            identity_type if delivery_reason != "normal_ticket" else None,
-            identity_number if delivery_reason != "normal_ticket" else None,
-            delivery_mobile,
-            receiver_type,
-            receiver_name,
-            delivery_remarks,
-            delivery_operator_staff_id,
-            delivery_operator_staff_name,
+            delivery_event_details_json,
             session.get("user", "")
         ))
 
