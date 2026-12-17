@@ -263,6 +263,14 @@ def automatic_daily_backup(response):
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
     navigator.serviceWorker.register("/service-worker.js")
+      .then(function () {
+        return navigator.serviceWorker.ready;
+      })
+      .then(function (registration) {
+        if (registration.active) {
+          registration.active.postMessage({ type: "CACHE_IPS_OFFLINE_V2" });
+        }
+      })
       .catch(function (error) {
         console.error("IPS service worker registration failed:", error);
       });
@@ -277,7 +285,7 @@ if ("serviceWorker" in navigator) {
 
     # Automatically open the cached, PIN-protected Offline Workspace
     # when an authenticated page loses its network connection.
-    if session.get("user") and request.path not in ("/offline-work", "/static/offline-work.html"):
+    if session.get("user") and request.path not in ("/offline-work", "/offline-work-v2", "/static/offline-work.html", "/static/offline-work-v2.html"):
         dashboard_connection_script = """<script id="ips-dashboard-connection">
 (function () {
   var redirecting = false;
@@ -310,14 +318,14 @@ if ("serviceWorker" in navigator) {
     }
     if (failures >= 2 && !redirecting) {
       redirecting = true;
-      window.location.replace("/offline-work");
+      window.location.replace("/offline-work-v2");
     }
   }
 
   window.addEventListener("offline", function () {
     if (redirecting) return;
     redirecting = true;
-    window.location.replace("/offline-work");
+    window.location.replace("/offline-work-v2");
   });
   window.addEventListener("online", checkConnection);
   window.addEventListener("load", checkConnection);
@@ -421,6 +429,21 @@ def offline_workspace_page():
     )
     response.headers["Cache-Control"] = "no-store, private"
     return response
+
+
+
+@app.route("/offline-work-v2", methods=["GET"])
+def offline_workspace_v2_page():
+    if not session.get("user"):
+        return redirect("/")
+    response = send_from_directory(
+        app.static_folder,
+        "offline-work-v2.html",
+        mimetype="text/html"
+    )
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
+
 
 @app.route("/.well-known/assetlinks.json")
 def android_assetlinks():
@@ -2295,7 +2318,7 @@ button:focus-visible,a:focus-visible{
 <a href="#ips-vehicle-records">VEHICLE RECORDS</a>
 {% endif %}
 <hr>
-<a href="/offline-work">OFFLINE WORKSPACE</a>
+<a href="/offline-work-v2">OFFLINE WORKSPACE</a>
 <a href="/logout" class="ips-menu-logout" onclick="return ipsLogout(event)">⏻ LOGOUT</a>
 </div>
 </details>
@@ -3306,6 +3329,20 @@ async function readTicketDocument(){
 
   window.ipsLogout = function(event){
     event.preventDefault();
+    // Notify other same-origin IPS tabs before the authenticated session is cleared.
+    // The message contains no account or session data; the offline tab only locks
+    // decrypted in-memory state and preserves its encrypted vault and pending queue.
+    try {
+      const notice = {type:"ips-logout", at:Date.now()};
+      if ("BroadcastChannel" in window) {
+        const channel = new BroadcastChannel("ips-session-events-v1");
+        channel.postMessage(notice);
+        channel.close();
+      }
+    } catch (_) {}
+    try {
+      localStorage.setItem("ips_session_event_v1", JSON.stringify({type:"ips-logout", at:Date.now(), nonce:String(Math.random())}));
+    } catch (_) {}
     playIPSNotes([880, 660, 440]);
     setTimeout(function(){
       const meta = document.querySelector('meta[name="csrf-token"]');
@@ -7353,33 +7390,40 @@ def deliver(vehicle_id):
             else "delivered_without_ticket"
         )
 
-        delivery_event_details = {
-            "ticket_status": delivery_reason,
-            "identity_type": identity_type if delivery_reason != "normal_ticket" else None,
-            "identity_number": identity_number if delivery_reason != "normal_ticket" else None,
-            "mobile": delivery_mobile,
-            "receiver_type": receiver_type,
-            "receiver_name": receiver_name,
-            "remarks": delivery_remarks,
-            "delivery_operator_staff_id": delivery_operator_staff_id,
-            "delivery_operator_staff_name": delivery_operator_staff_name
-        }
-        delivery_event_details_json = json.dumps(
-            delivery_event_details, ensure_ascii=False
-        )
-
         con.execute("""
             INSERT INTO vehicle_events (
                 vehicle_id, event_type, event_time, staff_name,
                 details, created_by
             )
-            VALUES (?, ?, ?, ?, ?::jsonb, ?)
+            VALUES (
+                ?, ?, ?, ?,
+                jsonb_build_object(
+                    'ticket_status', ?,
+                    'identity_type', ?,
+                    'identity_number', ?,
+                    'mobile', ?,
+                    'receiver_type', ?,
+                    'receiver_name', ?,
+                    'remarks', ?,
+                    'delivery_operator_staff_id', ?,
+                    'delivery_operator_staff_name', ?
+                ),
+                ?
+            )
         """, (
             vehicle_id,
             event_type,
             delivery_time,
             receiver_name,
-            delivery_event_details_json,
+            delivery_reason,
+            identity_type if delivery_reason != "normal_ticket" else None,
+            identity_number if delivery_reason != "normal_ticket" else None,
+            delivery_mobile,
+            receiver_type,
+            receiver_name,
+            delivery_remarks,
+            delivery_operator_staff_id,
+            delivery_operator_staff_name,
             session.get("user", "")
         ))
 
@@ -7548,7 +7592,7 @@ def vehicle_condition(vehicle_id):
                     x, y = float(mark.get("x")), float(mark.get("y"))
                     if not (0 <= x <= 600 and 0 <= y <= 300):
                         raise ValueError
-                    color = str(mark.get("color") or ("red" if report_stage == "receiving" else "blue")).lower()
+                    color = str(mark.get("color") or ("red" if stage == "receiving" else "blue")).lower()
                     if color not in {"red", "blue", "green"}:
                         raise ValueError
                     normalized.append({"x": round(x, 1), "y": round(y, 1), "color": color})
@@ -13301,7 +13345,16 @@ def offline_feature_snapshot_api():
                    "vehicle_observations": [], "manual_parking_observations": [],
                    "notifications": [], "account_approvals": [],
                    "second_vehicle_approvals": [], "parked_rooms": [],
-                   "staff_management": [], "manager_management": []}
+                   "staff_management": [], "manager_management": [],
+                   "staff_activity": [], "audit_logs": [],
+                   "vehicle_event_timeline": [], "guest_checkout_history": [],
+                   "plate_scanner_vehicles": [],
+                   # Always return empty defaults for permission-filtered snapshots.
+                   # The client must not retain older cached rows when access is revoked.
+                   "vehicle_fine_checks": [], "mulkiya_documents": [],
+                   "mulkiya_document_download_allowed": False,
+                   "mulkiya_expiry_records": [], "staff_document_expiry": [],
+                   "staff_document_alerts": []}
         can_wait = has_permission("operate") or has_permission("view_all_vehicles")
         if can_wait and _feature_table_exists(con, "short_time_waiting"):
             payload["short_time_waiting"] = [dict(r) for r in con.execute("""
@@ -13364,6 +13417,152 @@ def offline_feature_snapshot_api():
         """, (session.get("user"), json.dumps([session.get("role", "")]))).fetchall()
         payload["notifications"] = [dict(r) for r in notification_rows]
 
+        # Audit history mirrors the existing /audit_logs route authorization:
+        # GM and IPS Area Manager only. Keep the same latest-200 read-only scope.
+        if is_gm() or session.get("role") == "IPS Area Manager":
+            if _feature_table_exists(con, "audit_logs"):
+                payload["audit_logs"] = [dict(r) for r in con.execute("""
+                    SELECT id, actor_username, actor_role, action,
+                           target_type, target_id, status, details, created_at
+                    FROM audit_logs
+                    ORDER BY id DESC
+                    LIMIT 200
+                """).fetchall()]
+
+        # Read-only vehicle fine-check history. The existing online page is
+        # gated by police_fine_check; cache only the same operational result
+        # fields and never imply that IPS queried Dubai Police automatically.
+        if has_permission("police_fine_check") and _feature_table_exists(con, "vehicle_fine_checks"):
+            payload["vehicle_fine_checks"] = [dict(r) for r in con.execute("""
+                SELECT f.id, f.vehicle_id, v.ticket_number, v.plate_number, v.plate_code,
+                       v.emirate, f.check_status, f.fine_amount, f.fine_reference,
+                       f.fine_date, f.fine_details, f.check_method, f.checked_by,
+                       f.checked_role, f.checked_at, f.remarks
+                FROM vehicle_fine_checks f
+                JOIN vehicles v ON v.id=f.vehicle_id
+                WHERE COALESCE(v.archived,0)=0
+                ORDER BY f.checked_at DESC, f.id DESC LIMIT 200
+            """).fetchall()]
+
+        # Mulkiya snapshot contains metadata only, never document bytes.
+        # Listing permission mirrors GET /vehicle_mulkiya; downloading remains
+        # governed separately by /vehicle_mulkiya_file.
+        if (has_permission("view_vehicle_records") or is_gm()) and _feature_table_exists(con, "vehicle_mulkiya_documents"):
+            payload["mulkiya_documents"] = [dict(r) for r in con.execute("""
+                SELECT d.id AS document_id, d.vehicle_id, v.ticket_number,
+                       v.plate_number, v.plate_code, d.document_mime,
+                       d.document_filename, d.uploaded_by, d.uploaded_role,
+                       d.uploaded_at
+                FROM vehicle_mulkiya_documents d
+                JOIN vehicles v ON v.id=d.vehicle_id
+                WHERE COALESCE(v.archived,0)=0
+                ORDER BY d.uploaded_at DESC, d.id DESC LIMIT 200
+            """).fetchall()]
+            payload["mulkiya_document_download_allowed"] = bool(
+                has_permission("view_vehicle_photos") or is_gm()
+            )
+
+        # Read-only Mulkiya expiry monitor. Reuses the existing registration
+        # expiry field and listing permission; no document bytes are cached.
+        if has_permission("view_vehicle_records") or is_gm():
+            payload["mulkiya_expiry_records"] = [dict(r) for r in con.execute("""
+                SELECT id AS vehicle_id, ticket_number, plate_number, plate_code,
+                       emirate, guest_name, room_number, mulkiya_number,
+                       mulkiya_expiry_date
+                FROM vehicles
+                WHERE COALESCE(archived,0)=0
+                  AND mulkiya_expiry_date IS NOT NULL
+                  AND CAST(mulkiya_expiry_date AS TEXT) <> ''
+                ORDER BY mulkiya_expiry_date ASC, id DESC
+                LIMIT 300
+            """).fetchall()]
+
+        # Guest check-out history mirrors /guest_checkout_history scope exactly:
+        # authenticated users can view it; legacy role "staff" sees only their own.
+        if _feature_table_exists(con, "hotel_guest_checkouts"):
+            checkout_sql = """
+                SELECT h.id, h.guest_name, h.room_number,
+                       h.checkout_time, h.checkout_staff_name,
+                       h.checkout_by, h.remarks,
+                       COUNT(v.id) AS vehicle_count,
+                       COALESCE(SUM(
+                           CASE WHEN v.id IS NOT NULL
+                             AND (v.delivery_time IS NULL OR v.delivery_time='')
+                           THEN 1 ELSE 0 END
+                       ), 0) AS pending_count
+                FROM hotel_guest_checkouts h
+                LEFT JOIN vehicles v ON v.guest_checkout_id = h.id
+            """
+            checkout_params = ()
+            if session.get("role") == "staff":
+                checkout_sql += " WHERE h.checkout_by = ?"
+                checkout_params = (session.get("user"),)
+            checkout_sql += " GROUP BY h.id ORDER BY h.id DESC LIMIT 500"
+            payload["guest_checkout_history"] = [dict(r) for r in con.execute(
+                checkout_sql, checkout_params
+            ).fetchall()]
+
+        # Offline plate lookup mirrors /plate_scanner: both scanner permission
+        # and view_all_vehicles are required before any vehicle rows are exposed.
+        # Keep the cache to the fields displayed by the scanner/search result UI.
+        if has_permission("use_photo_plate_scanner") and has_permission("view_all_vehicles"):
+            payload["plate_scanner_vehicles"] = [dict(r) for r in con.execute("""
+                SELECT id, ticket_number, plate_number, plate_code, emirate,
+                       car_type, vehicle_model, guest_name, room_number,
+                       received_time, delivery_time
+                FROM vehicles ORDER BY id DESC LIMIT 500
+            """).fetchall()]
+
+        # Vehicle event timeline mirrors /vehicle_history authorization exactly.
+        # Only the already-rendered summary fields are cached; raw JSON details and
+        # observation photo bytes/URLs are deliberately excluded.
+        if has_permission("view_all_vehicles") and _feature_table_exists(con, "vehicle_events"):
+            event_rows = con.execute("""
+                SELECT e.id, e.vehicle_id, v.ticket_number, v.plate_number,
+                       v.plate_code, v.emirate, e.event_type, e.event_time,
+                       e.staff_name, e.created_by, e.details
+                FROM vehicle_events e
+                JOIN vehicles v ON v.id=e.vehicle_id
+                ORDER BY e.id DESC LIMIT 500
+            """).fetchall()
+            payload["vehicle_event_timeline"] = []
+            for event in event_rows:
+                details = event.get("details") or {}
+                if isinstance(details, str):
+                    try:
+                        details = json.loads(details)
+                    except (TypeError, ValueError):
+                        details = {}
+                event_type = str(event.get("event_type") or "event")
+                if event_type.startswith("received_"):
+                    summary = "Vehicle received — " + str(details.get("ticket_type") or event_type.replace("_", " "))
+                elif event_type.startswith("delivered_"):
+                    summary = "Vehicle delivered — " + str(details.get("receiver_type") or event_type.replace("_", " "))
+                elif event_type == "police_vehicle_observation":
+                    reference = details.get("police_report_reference") or "Reference not provided"
+                    summary = "Dubai Police vehicle obstruction report recorded — " + str(reference)
+                else:
+                    summary = event_type.replace("_", " ").title()
+                payload["vehicle_event_timeline"].append({
+                    "id": event.get("id"), "vehicle_id": event.get("vehicle_id"),
+                    "ticket_number": event.get("ticket_number"),
+                    "plate_number": event.get("plate_number"),
+                    "plate_code": event.get("plate_code"), "emirate": event.get("emirate"),
+                    "event_time": event.get("event_time") or "", "summary": summary,
+                    "staff_name": event.get("staff_name") or event.get("created_by") or "-"
+                })
+
+        # Staff login/logout history is cached only for users with the existing
+        # view_staff_activity permission. Supervisor scope remains Valet Staff only.
+        if has_permission("view_staff_activity") and _feature_table_exists(con, "staff_activity"):
+            activity_rows = con.execute("""
+                SELECT username, staff_name, role, event_type, event_at, source
+                FROM staff_activity
+                WHERE (? <> 'Supervisor / Team Leader' OR role='Valet Staff')
+                ORDER BY event_at DESC, id DESC LIMIT 300
+            """, (session.get("role", ""),)).fetchall()
+            payload["staff_activity"] = [dict(r) for r in activity_rows]
+
         if is_gm() and _feature_table_exists(con, "account_registrations"):
             payload["account_approvals"] = [dict(r) for r in con.execute("""
                 SELECT id, full_name, username, requested_role, focal_id,
@@ -13394,6 +13593,46 @@ def offline_feature_snapshot_api():
                     GROUP BY room_number ORDER BY room_number
                 """).fetchall()]
 
+        # Staff document expiry snapshot is read-only offline. Preserve the same
+        # role and permission gates as /staff_monitoring; sensitive numbers are
+        # omitted unless the separate sensitive-document permission is present.
+        if has_permission("view_document_expiry") and _feature_table_exists(con, "staff") and _feature_table_exists(con, "staff_documents"):
+            show_sensitive_docs = has_permission("view_sensitive_staff_documents")
+            document_rows = con.execute("""
+                SELECT s.id AS staff_id, s.name, s.focal_id, u.role,
+                       d.emirates_id_number, d.emirates_id_expiry,
+                       d.driving_licence_number, d.driving_licence_expiry,
+                       d.mobile, d.joining_date
+                FROM staff s LEFT JOIN users u ON u.id=s.user_id
+                LEFT JOIN staff_documents d ON d.staff_id=s.id
+                WHERE COALESCE(s.archived,0)=0
+                  AND (? <> 'Supervisor / Team Leader' OR u.role='Valet Staff')
+                ORDER BY s.name LIMIT 300
+            """, (session.get("role", ""),)).fetchall()
+            payload["staff_document_expiry"] = []
+            for row in document_rows:
+                item = dict(row)
+                if not show_sensitive_docs:
+                    item.pop("emirates_id_number", None)
+                    item.pop("driving_licence_number", None)
+                    item.pop("mobile", None)
+                payload["staff_document_expiry"].append(item)
+            today_dubai = datetime.now(ZoneInfo("Asia/Dubai")).date()
+            alert_rows = con.execute("""
+                SELECT a.id, a.staff_id, s.name, a.document_type, a.alert_type,
+                       a.expiry_date, a.created_at
+                FROM staff_document_alerts a JOIN staff s ON s.id=a.staff_id
+                JOIN staff_documents d ON d.staff_id=a.staff_id
+                LEFT JOIN users u ON u.id=s.user_id
+                WHERE ((a.document_type='emirates_id' AND a.expiry_date=d.emirates_id_expiry)
+                    OR (a.document_type='driving_licence' AND a.expiry_date=d.driving_licence_expiry))
+                  AND (a.expiry_date <= ? OR a.expiry_date = ? + 7)
+                  AND COALESCE(s.archived,0)=0
+                  AND (? <> 'Supervisor / Team Leader' OR u.role='Valet Staff')
+                ORDER BY a.expiry_date, s.name LIMIT 300
+            """, (today_dubai, today_dubai, session.get("role", ""))).fetchall()
+            payload["staff_document_alerts"] = [dict(r) for r in alert_rows]
+
         if can_manage_staff() and _feature_table_exists(con, "staff"):
             payload["staff_management"] = [dict(r) for r in con.execute("""
                 SELECT s.id, s.name, s.focal_id, s.active, s.archived,
@@ -13420,6 +13659,44 @@ def offline_feature_snapshot_api():
         con.close()
 
 
+@app.route("/api/offline-archives", methods=["GET"])
+def offline_archives_api():
+    """Permission-filtered, read-only archive snapshot for the encrypted offline vault."""
+    if not session.get("user"):
+        return jsonify({"ok": False, "message": "Login required"}), 401
+    can_vehicles = has_permission("archive_vehicle_records") and session.get("role") != "Valet Staff"
+    can_payments = has_permission("archive_payments") and session.get("role") != "Valet Staff"
+    if not can_vehicles and not can_payments:
+        return jsonify({"ok": False, "message": "Archive access denied"}), 403
+    con = database()
+    try:
+        vehicles = []
+        payments = []
+        if can_vehicles:
+            vehicles = [dict(row) for row in con.execute("""
+                SELECT id, ticket_number, plate_number, plate_code, guest_name,
+                       room_number, archived_at, archived_by, archive_reason
+                FROM vehicles WHERE COALESCE(archived,0)=1
+                ORDER BY archived_at DESC, id DESC LIMIT 500
+            """).fetchall()]
+        if can_payments:
+            payments = [dict(row) for row in con.execute("""
+                SELECT id, ticket_number, plate_number, guest_name, room_number,
+                       payment_amount, payment_method, payment_reference, payment_status,
+                       payment_archived_at, payment_archived_by, payment_archive_reason
+                FROM vehicles WHERE COALESCE(payment_archived,0)=1
+                ORDER BY payment_archived_at DESC, id DESC LIMIT 500
+            """).fetchall()]
+        response = jsonify({"ok": True, "username": session.get("user"),
+                            "archived_vehicles": vehicles, "archived_payments": payments,
+                            "permissions": {"archive_vehicle_records": can_vehicles,
+                                            "archive_payments": can_payments}})
+        response.headers["Cache-Control"] = "no-store, private"
+        return response
+    finally:
+        con.close()
+
+
 @app.route("/api/offline-ping", methods=["GET"])
 def offline_ping_api():
     if not session.get("user"):
@@ -13428,7 +13705,8 @@ def offline_ping_api():
     else:
         response = jsonify({
             "ok": True,
-            "username": session.get("user")
+            "username": session.get("user"),
+            "csrf_token": session.get("_csrf_token")
         })
     response.headers["Cache-Control"] = "no-store, private"
     return response
@@ -13469,6 +13747,16 @@ def offline_bootstrap_api():
             "username": session.get("user"),
             "role": role,
             "permissions": {
+                "view_dashboard": has_permission("view_dashboard"),
+                "view_notifications": has_permission("view_notifications"),
+                "search_vehicles": has_permission("search_vehicles"),
+                "view_vehicle_records": has_permission("view_vehicle_records"),
+                "view_vehicle_status": has_permission("view_vehicle_status"),
+                "view_staff_info": has_permission("view_staff_info"),
+                "view_live_activity": has_permission("view_live_activity"),
+                "view_long_parking": has_permission("view_long_parking"),
+                "view_without_ticket": has_permission("view_without_ticket"),
+                "view_wrong_parking": has_permission("view_wrong_parking"),
                 "operate": has_permission("operate"),
                 "view_all_vehicles": has_permission("view_all_vehicles"),
                 "can_search_all": has_permission("view_all_vehicles"),
@@ -13539,12 +13827,26 @@ def offline_bootstrap_api():
             }
         }
 
+        # Publish the complete authoritative permission vocabulary to the
+        # encrypted offline client. This does not alter the permission matrix;
+        # every value is still calculated by the existing has_permission().
+        _offline_permission_names = set()
+        for _role_permissions in ROLE_PERMISSION_DEFAULTS.values():
+            _offline_permission_names.update(_role_permissions.keys())
+        payload["permissions"].update({
+            _permission_name: has_permission(_permission_name)
+            for _permission_name in _offline_permission_names
+        })
+        payload["permission_catalog"] = sorted(_offline_permission_names)
+
         response = jsonify(payload)
         response.headers["Cache-Control"] = "no-store, private"
         return response
 
     finally:
         con.close()
+
+
 
 
 

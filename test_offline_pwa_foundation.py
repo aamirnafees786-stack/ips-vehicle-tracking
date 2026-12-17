@@ -23,7 +23,8 @@ class OfflinePwaFoundationTests(unittest.TestCase):
         self.assertIn("ignoreSearch: true", SW)
 
     def test_authenticated_pages_and_api_responses_are_not_cached(self):
-        self.assertIn("Never cache authenticated HTML pages or API responses", SW)
+        self.assertIn("Never cache API", SW)
+        self.assertIn("authenticated route HTML, CSRF tokens, or user records.", SW)
         self.assertIn('if (req.mode === "navigate")', SW)
         self.assertIn('if (OFFLINE_ASSETS.includes(url.pathname))', SW)
         self.assertNotIn('url.pathname.startsWith("/api/")', SW)
@@ -34,7 +35,7 @@ class OfflinePwaFoundationTests(unittest.TestCase):
 
     def test_old_ips_pwa_caches_are_replaced(self):
         self.assertIn('key.startsWith("ips-pwa-") && key !== CACHE_NAME', SW)
-        self.assertIn('ips-pwa-v6-offline-phase5', SW)
+        self.assertIn('ips-pwa-v8-offline-phase7', SW)
 
 
 if __name__ == "__main__":

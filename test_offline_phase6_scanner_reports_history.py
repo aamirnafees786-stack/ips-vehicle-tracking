@@ -74,7 +74,7 @@ def test_offline_workspace_phase6_sections_are_permission_gated():
 
 
 def test_service_worker_cache_version_bumped_for_phase6_assets():
-    assert 'ips-pwa-v7-offline-phase6' in SW
+    assert 'ips-pwa-v8-offline-phase7' in SW
     assert '"/static/offline-work.js"' in SW
     assert '"/static/offline-work.html"' in SW
 

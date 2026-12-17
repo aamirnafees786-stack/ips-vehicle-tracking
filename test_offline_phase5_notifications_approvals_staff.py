@@ -104,7 +104,7 @@ def test_phase5_permissions_are_in_offline_bootstrap():
 
 
 def test_phase5_static_assets_have_new_cache_version():
-    assert "ips-pwa-v6-offline-phase5" in SW
+    assert "ips-pwa-v8-offline-phase7" in SW
     assert "offline-work.js?v=20261214-ips-offline-phase5" in HTML
 
 
