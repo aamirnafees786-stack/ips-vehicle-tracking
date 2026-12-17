@@ -180,6 +180,53 @@ main:has(#lockSection.hidden) #ipsOfflineBrand,
 main:has(#lockSection.hidden) > h2 {
   display: none;
 }
+
+/* ===== Online-like Offline Dashboard Parity ===== */
+.ips-offline-badge{
+  display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;
+  background:#9b2929;color:#fff;font-size:12px;font-weight:800;letter-spacing:.6px;
+  box-shadow:0 4px 12px rgba(155,41,41,.25);
+}
+.ips-dubai-clock{
+  margin:12px 0 16px;padding:14px 16px;border:1px solid #d6e5ef;border-radius:15px;
+  background:linear-gradient(120deg,#102b46,#173e5c 62%,#28669b);color:#fff;
+  box-shadow:0 9px 22px rgba(16,43,70,.14);display:flex;align-items:center;
+  justify-content:space-between;gap:12px;flex-wrap:wrap
+}
+.ips-dubai-clock-label{font-size:11px;letter-spacing:1.8px;text-transform:uppercase;color:#c8dced;font-weight:700}
+.ips-dubai-clock-time{font-size:clamp(25px,5vw,34px);font-weight:800;letter-spacing:1px;font-variant-numeric:tabular-nums}
+.ips-dubai-clock-date{font-size:13px;color:#e3edf6;margin-top:3px}
+.ips-dubai-clock-zone{font-size:11px;color:#b9d8ed;white-space:nowrap}
+.ips-corner-menu{position:absolute;top:14px;right:14px;z-index:1000}
+.ips-corner-menu>summary{
+  list-style:none;cursor:pointer;width:46px;height:42px;display:flex;
+  align-items:center;justify-content:center;border-radius:11px;
+  color:#fff;background:linear-gradient(135deg,#173e5c,#28669b);
+  box-shadow:0 5px 14px rgba(16,43,70,.2);font-size:25px;font-weight:700
+}
+.ips-corner-menu>summary::-webkit-details-marker{display:none}
+.ips-corner-menu-panel{
+  position:absolute;right:0;top:51px;width:min(290px,calc(100vw - 36px));
+  max-height:70vh;overflow:auto;padding:10px;background:#fff;border:1px solid #dce6ee;
+  border-radius:13px;box-shadow:0 14px 35px rgba(16,43,70,.2)
+}
+.ips-corner-menu-panel a, .ips-corner-menu-panel button.menu-link{
+  display:block;width:100%;text-align:left;padding:12px 13px;margin:3px 0;border-radius:8px;
+  color:#173e5c;text-decoration:none;font-size:13px;font-weight:700;background:transparent;border:0;cursor:pointer
+}
+.ips-corner-menu-panel a:hover, .ips-corner-menu-panel button.menu-link:hover{background:#edf5fa}
+.ips-corner-menu-panel .ips-menu-logout{color:#a32626;background:#fff0f0}
+.ips-corner-menu-panel hr{border:0;border-top:1px solid #e5edf3;margin:8px 2px}
+.workspace-top{position:relative;padding-top:8px}
+.ips-stat-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:12px 0}
+.ips-stat-card{
+  padding:14px;border-radius:12px;background:#fff;border:1px solid #dce6ee;
+  box-shadow:0 4px 12px rgba(16,43,70,.06);text-align:center
+}
+.ips-stat-card strong{display:block;font-size:22px;color:#123b63;margin-top:4px}
+.ips-stat-card span{font-size:12px;color:#5a6b7d;font-weight:700;letter-spacing:.3px}
+#workspace .account-line{font-size:14px;color:#334155;margin:6px 0}
+
 </style>
 </head>
 <body>
@@ -208,18 +255,48 @@ main:has(#lockSection.hidden) > h2 {
 </section>
 
 <section id="workspace" class="hidden">
-<p id="account">Account: Locked</p>
-<p id="vehicleCount">Saved vehicles: 0</p>
-<p id="lastUpdate">Last update: Not available</p>
+<div class="workspace-top">
+  <details class="ips-corner-menu" id="offlineCornerMenu">
+    <summary aria-label="Open offline menu" title="Menu"><span aria-hidden="true">☰</span></summary>
+    <div class="ips-corner-menu-panel" id="offlineMenuPanel">
+      <!-- populated by JS based on permissions -->
+      <button type="button" class="menu-link" data-jump="offlineSummary">Dashboard Snapshot</button>
+      <button type="button" class="menu-link" data-jump="searchSection">Vehicle Search</button>
+      <hr>
+      <button type="button" class="menu-link" id="menuRefreshBtn">Download / Refresh Data</button>
+      <button type="button" class="menu-link" id="menuSyncBtn">Sync Pending Operations</button>
+      <hr>
+      <button type="button" class="menu-link ips-menu-logout" id="menuLockBtn">Lock Offline Workspace</button>
+    </div>
+  </details>
+
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+    <div>
+      <span class="ips-offline-badge">OFFLINE MODE</span>
+      <p id="account" class="account-line" style="margin:8px 0 0">Account: Locked</p>
+      <p id="vehicleCount" class="account-line">Saved vehicles: 0</p>
+      <p id="lastUpdate" class="account-line">Last update: Not available</p>
+    </div>
+  </div>
+
+  <div class="ips-dubai-clock" aria-label="Dubai local date and time">
+    <div>
+      <div class="ips-dubai-clock-label">Dubai Local Time</div>
+      <div class="ips-dubai-clock-time" id="ipsDubaiClockTime">--:--:--</div>
+      <div class="ips-dubai-clock-date" id="ipsDubaiClockDate">Loading date…</div>
+    </div>
+    <div class="ips-dubai-clock-zone">UAE · UTC+4 · Asia/Dubai · OFFLINE</div>
+  </div>
+</div>
 
 <section id="offlineSummary" class="section" aria-live="polite">
 <h3>Offline Dashboard Snapshot</h3>
 <p id="offlineScope">Unlock to view saved summary.</p>
-<div class="grid">
-<div class="vehicle"><strong>Total Received</strong><p id="offlineTotal">0</p></div>
-<div class="vehicle"><strong>Currently Parked</strong><p id="offlineParked">0</p></div>
-<div class="vehicle"><strong>Total Delivered</strong><p id="offlineDelivered">0</p></div>
-<div class="vehicle"><strong>Pending Sync</strong><p id="offlinePending">0</p></div>
+<div class="ips-stat-cards">
+  <div class="ips-stat-card"><span>Total Received</span><strong id="offlineTotal">0</strong></div>
+  <div class="ips-stat-card"><span>Currently Parked</span><strong id="offlineParked">0</strong></div>
+  <div class="ips-stat-card"><span>Total Delivered</span><strong id="offlineDelivered">0</strong></div>
+  <div class="ips-stat-card"><span>Pending Sync</span><strong id="offlinePending">0</strong></div>
 </div>
 <div id="offlineStaffReport" hidden>
 <h4>Staff-wise Vehicle Report (Saved Snapshot)</h4>
@@ -238,7 +315,7 @@ main:has(#lockSection.hidden) > h2 {
 <div id="message" class="status">Offline workspace ready.</div>
 
 <hr>
-<h3>Vehicle Search</h3>
+<h3 id="searchSection">Vehicle Search</h3>
 <p>Search the encrypted vehicle snapshot by the same lookup categories used by the online Vehicle Search page. Results may be out of date until the next successful online refresh.</p>
 <label for="searchMode">Search By</label>
 <select id="searchMode">
@@ -291,7 +368,7 @@ main:has(#lockSection.hidden) > h2 {
 
 <hr>
 <section class="section">
-<h3>1. Receive Vehicle</h3>
+<h3 id="receiveSection">1. Receive Vehicle</h3>
 
 <label>Ticket Type</label>
 <select id="received_ticket_type">
@@ -410,7 +487,7 @@ main:has(#lockSection.hidden) > h2 {
 </section>
 
 <section class="section">
-<h3>2. Deliver Vehicle</h3>
+<h3 id="deliverySection">2. Deliver Vehicle</h3>
 <p id="selectedVehicle">Select a pending vehicle from Search Results.</p>
 <input id="delivery_vehicle_id" type="hidden">
 
@@ -732,7 +809,7 @@ main:has(#lockSection.hidden) > h2 {
 </section>
 
 <section class="section">
-<h3>13. Pending Sync Operations</h3>
+<h3 id="queueSection">13. Pending Sync Operations</h3>
 <p id="queueCount">Pending operations: 0</p>
 <div id="queueList"></div>
 <button id="syncButtonBottom" class="secondary">Sync Now</button>
@@ -751,7 +828,7 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261217-v2-14"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261217-v2-14"></script>
+<script src="/static/offline-work-v2.js?v=20261217-v2-15"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261217-v2-15"></script>
 </body>
 </html>

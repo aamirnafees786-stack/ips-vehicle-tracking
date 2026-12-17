@@ -4271,7 +4271,7 @@ def webauthn_authentication_verify():
         session["_login_at"] = int(time.time())
         session["user"] = username
         session["role"] = row["role"]
-        return jsonify({"ok": True, "redirect": "/?ips_sound=login"})
+        return jsonify({"ok": True, "redirect": "/offline-work-v2?ips_sound=login"})
     except Exception:
         con.rollback()
         app.logger.exception("WebAuthn authentication verification failed")

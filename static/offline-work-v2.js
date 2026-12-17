@@ -1,4 +1,104 @@
 
+/* ===== Online-like Offline Dashboard helpers ===== */
+function updateDubaiClock() {
+  try {
+    const now = new Date();
+    const timeFmt = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Dubai", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false
+    });
+    const dateFmt = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Dubai", weekday: "short", day: "2-digit", month: "short", year: "numeric"
+    });
+    const t = document.getElementById("ipsDubaiClockTime");
+    const d = document.getElementById("ipsDubaiClockDate");
+    if (t) t.textContent = timeFmt.format(now);
+    if (d) d.textContent = dateFmt.format(now);
+  } catch (e) {}
+}
+
+function buildOfflineCornerMenu(canPermission) {
+  const panel = document.getElementById("offlineMenuPanel");
+  if (!panel) return;
+
+  // Keep base buttons and add permission-aware jumps to major sections
+  const extra = [];
+  const add = (label, jumpId, needPerm) => {
+    if (needPerm && typeof canPermission === "function" && !canPermission(needPerm)) return;
+    const el = document.querySelector("#" + jumpId) || document.getElementById(jumpId);
+    if (!el && jumpId !== "offlineSummary" && jumpId !== "searchSection") return;
+    extra.push(`<button type="button" class="menu-link" data-jump="${jumpId}">${label}</button>`);
+  };
+
+  add("Receive Vehicle", "receiveSection", "operate");
+  add("Deliver Vehicle", "deliverySection", "operate");
+  add("Barcode / QR Scanner", "phase6ScannerSection", "use_barcode_scanner");
+  add("Number Plate Search", "phase6PlateSection", "use_photo_plate_scanner");
+  add("Reports Snapshot", "phase6ReportsSection", "view_reports");
+  add("Pending Sync Queue", "queueSection", null);
+
+  // Insert extras after the first Dashboard button if present
+  const existing = panel.innerHTML;
+  if (!existing.includes("data-jump=\"receiveSection\"")) {
+    const marker = existing.indexOf("<hr>");
+    if (marker > 0) {
+      panel.innerHTML = existing.slice(0, marker) + extra.join("\n") + existing.slice(marker);
+    } else {
+      panel.innerHTML = existing + extra.join("\n");
+    }
+  }
+
+  panel.querySelectorAll("[data-jump]").forEach(btn => {
+    if (btn._offlineJumpBound) return;
+    btn._offlineJumpBound = true;
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-jump");
+      const target = document.getElementById(id) || document.querySelector("#" + id);
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+        const menu = document.getElementById("offlineCornerMenu");
+        if (menu) menu.open = false;
+      }
+    });
+  });
+
+  const refreshBtn = document.getElementById("menuRefreshBtn");
+  const syncBtn = document.getElementById("menuSyncBtn");
+  const lockBtn = document.getElementById("menuLockBtn");
+  if (refreshBtn && !refreshBtn._bound) {
+    refreshBtn._bound = true;
+    refreshBtn.addEventListener("click", () => {
+      const b = document.getElementById("refreshButton");
+      if (b) b.click();
+    });
+  }
+  if (syncBtn && !syncBtn._bound) {
+    syncBtn._bound = true;
+    syncBtn.addEventListener("click", () => {
+      const b = document.getElementById("syncButton");
+      if (b) b.click();
+    });
+  }
+  if (lockBtn && !lockBtn._bound) {
+    lockBtn._bound = true;
+    lockBtn.addEventListener("click", () => {
+      window.dispatchEvent(new CustomEvent("ips-offline-v2-request-lock"));
+      const menu = document.getElementById("offlineCornerMenu");
+      if (menu) menu.open = false;
+    });
+  }
+}
+
+// Start clock when page loads
+setInterval(updateDubaiClock, 1000);
+updateDubaiClock();
+
+// Rebuild menu after successful unlock / dashboard render
+const _origRenderOfflineDashboard = typeof renderOfflineDashboard === "function" ? renderOfflineDashboard : null;
+if (_origRenderOfflineDashboard) {
+  // will be patched after function is defined — see bottom patch
+}
+
+
 (() => {
 "use strict";
 
@@ -77,6 +177,9 @@ function clearUnlockedWorkspace(message) {
   window.dispatchEvent(new CustomEvent("ips-offline-v2-locked"));
 }
 
+window.addEventListener("ips-offline-v2-request-lock", () => {
+  clearUnlockedWorkspace("Offline workspace locked. Enter your IPS username and PIN to unlock again.");
+});
 function lockForAccountSwitch() {
   clearUnlockedWorkspace("A different IPS account is signed in. This offline vault is locked. The encrypted data and pending queue remain saved for the original account.");
   // Rebuild the permission-aware shell for the currently authenticated account.
@@ -91,7 +194,10 @@ function updateConnection() {
   const hasPending=queue.length>0;
   const syncState=!online ? (hasPending ? "Offline — Sync Pending" : "Offline") :
     hasConflict ? "Online — Sync Conflict" : hasPending ? "Online — Sync Pending" : "Online — Synced";
-  $("connection").textContent="Internet: "+(online?"Online":"Offline")+" | "+syncState;
+  $("connection").textContent = online
+    ? ("Internet: Online | " + syncState)
+    : ("OFFLINE MODE — Internet disconnected | " + syncState);
+  $("connection").className = online ? "status status-success" : "status status-error";
 }
 
 function uid() {
@@ -359,6 +465,8 @@ function renderParkingMonitoringSnapshot() {
 }
 
 function renderOfflineDashboard() {
+  try { updateDubaiClock(); buildOfflineCornerMenu(permission); } catch(e) {}
+
   if (!vaultData) return;
   renderParkingMonitoringSnapshot();
   const vehicles = vaultData.vehicles || [];

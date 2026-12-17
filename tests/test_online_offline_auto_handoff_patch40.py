@@ -43,6 +43,6 @@ def test_online_unlock_waits_for_queue_sync_before_recovery_redirect():
 
 
 def test_offline_assets_share_one_patch40_version():
-    assert 'offline-work-v2.js?v=20261216-v2-13' in HTML
-    assert 'offline-work-v2-shell.js?v=20261216-v2-13' in HTML
-    assert '20261216-v2-13' in SW
+    assert 'offline-work-v2.js?v=20261217-v2-15' in HTML
+    assert 'offline-work-v2-shell.js?v=20261217-v2-15' in HTML
+    assert '20261217-v2-15' in SW

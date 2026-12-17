@@ -23,10 +23,10 @@ const OFFLINE_ASSETS = [
   "/static/icons/ips-512.png"
 ];
 
-const V2_CACHE_NAME = "ips-offline-v2-shell-20261217-v14";
+const V2_CACHE_NAME = "ips-offline-v2-shell-20261217-v15";
 const V2_SHELL_URLS = [
-  "/static/offline-work-v2.js?v=20261217-v2-14",
-  "/static/offline-work-v2-shell.js?v=20261217-v2-14"
+  "/static/offline-work-v2.js?v=20261217-v2-15",
+  "/static/offline-work-v2-shell.js?v=20261217-v2-15"
 ];
 
 async function cacheLegacyOfflineAssets() {
