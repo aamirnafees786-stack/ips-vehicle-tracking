@@ -56,5 +56,5 @@ def test_permission_revocation_does_not_clear_operation_queue():
 
 def test_snapshot_asset_cache_version_bumped():
     source = (ROOT / "static/offline-work-v2.html").read_text()
-    assert "offline-work-v2.js?v=20261219-same-look-v5" in source
-    assert "offline-work-v2-shell.js?v=20261219-same-look-v5" in source
+    assert "offline-work-v2.js?v=20261219-same-look-v6" in source
+    assert "offline-work-v2-shell.js?v=20261219-same-look-v6" in source

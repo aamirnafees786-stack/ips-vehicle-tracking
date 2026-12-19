@@ -16,16 +16,16 @@ def test_v2_parity_dashboard_elements_exist():
         assert f'id="{element_id}"' in HTML
 
 def test_v2_menu_uses_scoped_permissions_and_binds_once():
-    assert "buildOfflineCornerMenu(permission)" in JS
-    assert "canPermission(needPerm)" in JS
-    assert "_offlineJumpBound" in JS
-    assert 'extra.join("\\n")' in JS
+    assert "buildOfflineCornerMenu(permission, config())" in JS
+    assert "canPermission(name)" in JS
+    assert "panel.innerHTML = items.join" in JS
+    assert "data-jump" in JS
 
 def test_v2_asset_versions_are_bumped_together():
-    assert "offline-work-v2.js?v=20261219-same-look-v5" in HTML
-    assert "offline-work-v2-shell.js?v=20261219-same-look-v5" in HTML
-    assert "ips-offline-v2-shell-20261219-same-look-v5" in SW
-    assert "v=20261219-same-look-v5" in SW
+    assert "offline-work-v2.js?v=20261219-same-look-v6" in HTML
+    assert "offline-work-v2-shell.js?v=20261219-same-look-v6" in HTML
+    assert "ips-offline-v2-shell-20261219-same-look-v6" in SW
+    assert "v=20261219-same-look-v6" in SW
 
 def test_legacy_v1_workspace_is_preserved():
     assert V1_HTML

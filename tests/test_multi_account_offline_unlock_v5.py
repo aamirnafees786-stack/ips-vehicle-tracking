@@ -86,12 +86,12 @@ def test_first_time_vs_returning_pin_message():
     assert "First time setup complete for " in finish
     # PIN is the offline password; IPS password never stored/checked offline.
     assert "Your PIN is your offline password" in HTML
-    assert "never stored or checked offline" in HTML
+    assert "offline password for this phone only" in HTML
 
 
 def test_fingerprint_enable_prf_wrap_metadata_only():
     assert 'id="menuFingerprintBtn"' in HTML
-    assert "Enable fingerprint unlock" in HTML
+    assert "ENABLE FINGERPRINT UNLOCK" in HTML
     block = _block("async function enableFingerprintUnlock()",
                    "async function updateFingerprintMenuButton()")
     assert "navigator.credentials.create" in block
@@ -162,9 +162,9 @@ def test_auto_sync_and_pending_badge_stay_for_all_accounts():
 
 
 def test_v5_version_and_patch41_preserved():
-    assert "ips-offline-v2-shell-20261219-same-look-v5" in SW
-    assert "offline-work-v2.js?v=20261219-same-look-v5" in HTML
-    assert "offline-work-v2-shell.js?v=20261219-same-look-v5" in HTML
+    assert "ips-offline-v2-shell-20261219-same-look-v6" in SW
+    assert "offline-work-v2.js?v=20261219-same-look-v6" in HTML
+    assert "offline-work-v2-shell.js?v=20261219-same-look-v6" in HTML
     assert "same-look-v4" not in HTML and "same-look-v4" not in SW
     assert 'window.dispatchEvent(new CustomEvent("ips-offline-v2-request-lock"))' in JS
     assert 'window.addEventListener("ips-offline-v2-request-lock"' in JS

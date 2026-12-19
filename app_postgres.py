@@ -343,7 +343,7 @@ if ("serviceWorker" in navigator) {
       clearTimeout(timeout);
       checking = false;
     }
-    if (failures >= 2 && !redirecting) {
+    if ((failures >= 2 || (failures >= 1 && !navigator.onLine)) && !redirecting) {
       redirecting = true;
       window.location.replace("/offline-work-v2");
     }
@@ -361,7 +361,7 @@ if ("serviceWorker" in navigator) {
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden) checkConnection();
   });
-  setInterval(checkConnection, 5000);
+  setInterval(checkConnection, 3000);
 })();
 </script>"""
         if "</body>" in html and 'id="ips-dashboard-connection"' not in html:
@@ -13806,6 +13806,7 @@ def offline_bootstrap_api():
                     "revoke_second_vehicle": has_permission("revoke_second_vehicle"),
                     "manage_staff": can_manage_staff(),
                     "manage_managers": bool(is_gm() or session.get("role") == "IPS Area Manager"),
+                    "manage_ticket_settings": has_permission("manage_ticket_settings"),
                     "use_barcode_scanner": has_permission("use_barcode_scanner"),
                     "use_qr_scanner": has_permission("use_qr_scanner"),
                     "use_photo_plate_scanner": has_permission("use_photo_plate_scanner"),

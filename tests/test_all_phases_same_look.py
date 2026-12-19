@@ -59,10 +59,10 @@ def test_every_feature_section_is_placed_in_a_shell_page():
 
 
 def test_corner_menu_covers_all_phases_and_switches_page():
-    for label in ("Payment Status", "Guest Check-Out", "Short-Time Waiting",
-                  "Vehicle Observation", "Notifications", "Approvals",
-                  "Staff Management", "Manager Management",
-                  "Account & Online Services", "Pending Sync"):
+    for label in ("PAYMENT STATUS", "GUEST CHECK-OUT", "SHORT-TIME WAITING",
+                  "VEHICLE OBSERVATION", "NOTIFICATIONS", "APPROVALS",
+                  "STAFF MANAGEMENT", "MANAGER MANAGEMENT",
+                  "ACCOUNT &amp; ONLINE SERVICES", "PENDING SYNC"):
         assert label in JS, label
     assert "data-jump" in SHELL and "ipsV2Page-" in SHELL
     assert "window.IPSOfflineShell" in SHELL
@@ -80,7 +80,7 @@ def test_online_only_services_visible_but_marked_and_disabled_offline():
 
 
 def test_all_phases_cache_and_asset_versions_bumped_together():
-    assert "ips-offline-v2-shell-20261219-same-look-v5" in SW
-    assert "offline-work-v2.js?v=20261219-same-look-v5" in HTML
-    assert "offline-work-v2-shell.js?v=20261219-same-look-v5" in HTML
-    assert "v=20261219-same-look-v5" in SW
+    assert "ips-offline-v2-shell-20261219-same-look-v6" in SW
+    assert "offline-work-v2.js?v=20261219-same-look-v6" in HTML
+    assert "offline-work-v2-shell.js?v=20261219-same-look-v6" in HTML
+    assert "v=20261219-same-look-v6" in SW

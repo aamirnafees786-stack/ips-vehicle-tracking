@@ -16,86 +16,96 @@ function updateDubaiClock() {
   } catch (e) {}
 }
 
-function buildOfflineCornerMenu(canPermission) {
+function buildOfflineCornerMenu(canPermission, cfg) {
   const panel = document.getElementById("offlineMenuPanel");
   if (!panel) return;
-
-  // Keep base buttons and add permission-aware jumps to major sections
-  const extra = [];
-  const add = (label, jumpId, needPerm) => {
-    if (needPerm && typeof canPermission === "function" && !canPermission(needPerm)) return;
-    const el = document.querySelector("#" + jumpId) || document.getElementById(jumpId);
-    if (!el && jumpId !== "offlineSummary" && jumpId !== "searchSection") return;
-    extra.push(`<button type="button" class="menu-link" data-jump="${jumpId}">${label}</button>`);
+  const can = name => typeof canPermission === "function" && !!canPermission(name);
+  const role = (cfg && cfg.role) || "";
+  const isGm = can("is_gm");
+  const fingerprintWasHidden = (() => {
+    const b = document.getElementById("menuFingerprintBtn");
+    return !b || b.hidden;
+  })();
+  const items = [];
+  const jump = (label, jumpId, show) => {
+    if (show) items.push(`<button type="button" class="menu-link" data-jump="${jumpId}">${label}</button>`);
   };
-
-  add("Receive Vehicle", "receiveSection", "operate");
-  add("Deliver Vehicle", "deliverySection", "operate");
-  add("Payment Status", "paymentUpdateSection", "edit_payments");
-  add("Guest Check-Out", "guestCheckoutSection", "guest_checkout");
-  add("Short-Time Waiting", "shortWaitingOfflineSection", "operate");
-  add("Parking Monitoring", "parkingManualOfflineSection", "record_parking_observation");
-  add("Vehicle Observation", "vehicleObservationOfflineSection", "record_parking_observation");
-  add("Barcode / QR Scanner", "phase6ScannerSection", "use_barcode_scanner");
-  add("Smart Number Plate Scanner", "phase6PlateSection", "use_photo_plate_scanner");
-  add("Reports", "phase6ReportsSection", "view_reports");
-  add("Notifications", "phase5NotificationsSection", "view_notifications");
-  add("Approvals", "phase5ApprovalsSection", "approve_second_vehicle");
-  add("Staff Management", "phase5StaffManagementSection", "manage_staff");
-  add("Manager Management", "phase5ManagerManagementSection", "manage_managers");
-  add("Account & Online Services", "onlineOnlyBoundariesSection", null);
-  add("Pending Sync", "queueSection", null);
-
-  // Insert extras after the first Dashboard button if present
-  const existing = panel.innerHTML;
-  if (!existing.includes("data-jump=\"receiveSection\"")) {
-    const marker = existing.indexOf("<hr>");
-    if (marker > 0) {
-      panel.innerHTML = existing.slice(0, marker) + extra.join("\n") + existing.slice(marker);
-    } else {
-      panel.innerHTML = existing + extra.join("\n");
-    }
-  }
+  const onlineOnly = (label, show) => {
+    if (show) items.push(`<button type="button" class="menu-link" disabled aria-disabled="true">${label} <span class="ips-menu-online-only">Online only</span></button>`);
+  };
+  // Same names and order as the online dashboard corner menu.
+  jump("ACCOUNT APPROVALS", "phase5ApprovalsSection", isGm);
+  onlineOnly("ADMIN ACCOUNT", isGm);
+  onlineOnly("🔐 PASSKEYS / DEVICE SECURITY", true);
+  jump("QUICK LINKS &amp; OTHER FEATURES", "offlineSummary", true);
+  jump("SHORT-TIME WAITING", "shortWaitingOfflineSection", can("operate") || can("view_all_vehicles"));
+  jump("VEHICLE OBSERVATION", "vehicleObservationOfflineSection",
+    can("record_parking_observation") || can("view_wrong_parking") || can("view_without_ticket"));
+  jump("ACTIVE SHORT-TIME WAITING", "shortWaitingOfflineSection", can("view_all_vehicles"));
+  jump("CENTRAL BARCODE SCANNER", "phase6ScannerSection",
+    can("use_barcode_scanner") && can("use_qr_scanner") && role !== "Valet Staff");
+  jump("SMART NUMBER PLATE SCANNER", "phase6PlateSection",
+    can("use_photo_plate_scanner") && role !== "Valet Staff");
+  onlineOnly("TICKET NUMBER SETTINGS", can("manage_ticket_settings"));
+  jump("STAFF MANAGEMENT", "phase5StaffManagementSection", can("manage_staff"));
+  jump("MANAGER MANAGEMENT", "phase5ManagerManagementSection", can("manage_managers"));
+  const staffReport = can("view_staff_reports") && can("view_all_vehicles");
+  jump("STAFF-WISE VEHICLE REPORT", "offlineStaffReport", staffReport);
+  jump("DAILY &amp; MONTHLY REPORTS", "phase6ReportsSection", staffReport);
+  jump("EXPORT EXCEL", "phase6ReportsSection", staffReport);
+  jump("EXPORT PDF", "phase6ReportsSection", staffReport);
+  jump("VEHICLE SEARCH", "searchSection", can("search_vehicles"));
+  jump("VEHICLE RECORDS", "searchSection",
+    ["admin", "GM", "IPS Area Manager", "Security Staff", "Valet Staff"].includes(role) || can("view_vehicle_records"));
+  jump("IPS WORKSPACE", "offlineSummary", true);
+  items.push("<hr>");
+  // Offline extras, same white menu style.
+  jump("DASHBOARD", "offlineSummary", true);
+  jump("RECEIVE VEHICLE", "receiveSection", can("operate"));
+  jump("DELIVER VEHICLE", "deliverySection", can("operate"));
+  jump("PAYMENT STATUS", "paymentUpdateSection", can("edit_payments"));
+  jump("GUEST CHECK-OUT", "guestCheckoutSection", can("guest_checkout"));
+  jump("PARKING MONITORING", "parkingManualOfflineSection", can("record_parking_observation"));
+  jump("NOTIFICATIONS", "phase5NotificationsSection", can("view_notifications"));
+  jump("APPROVALS", "phase5ApprovalsSection", can("approve_second_vehicle") || isGm);
+  jump("ACCOUNT &amp; ONLINE SERVICES", "onlineOnlyBoundariesSection", true);
+  jump("PENDING SYNC", "queueSection", true);
+  items.push('<button type="button" class="menu-link" id="menuRefreshBtn">DOWNLOAD / REFRESH DATA</button>');
+  items.push('<button type="button" class="menu-link" id="menuSyncBtn">SYNC PENDING OPERATIONS</button>');
+  items.push(`<button type="button" class="menu-link" id="menuFingerprintBtn"${fingerprintWasHidden ? " hidden" : ""}>ENABLE FINGERPRINT UNLOCK</button>`);
+  items.push("<hr>");
+  items.push('<a href="/" id="menuOnlineBtn">BACK TO ONLINE IPS</a>');
+  items.push('<button type="button" class="menu-link ips-menu-logout" id="menuLockBtn">⏻ LOCK</button>');
+  panel.innerHTML = items.join("\n");
 
   panel.querySelectorAll("[data-jump]").forEach(btn => {
-    if (btn._offlineJumpBound) return;
-    btn._offlineJumpBound = true;
     btn.addEventListener("click", () => {
       const id = btn.getAttribute("data-jump");
       const target = document.getElementById(id) || document.querySelector("#" + id);
+      const menu = document.getElementById("offlineCornerMenu");
+      if (menu) menu.open = false;
       if (target) {
+        if (window.IPSOfflineShell && window.IPSOfflineShell.activateFor) {
+          window.IPSOfflineShell.activateFor(target);
+        }
         target.scrollIntoView({ behavior: "smooth", block: "start" });
-        const menu = document.getElementById("offlineCornerMenu");
-        if (menu) menu.open = false;
       }
     });
   });
-
   const refreshBtn = document.getElementById("menuRefreshBtn");
   const syncBtn = document.getElementById("menuSyncBtn");
   const lockBtn = document.getElementById("menuLockBtn");
-  if (refreshBtn && !refreshBtn._bound) {
-    refreshBtn._bound = true;
-    refreshBtn.addEventListener("click", () => {
-      const b = document.getElementById("refreshButton");
-      if (b) b.click();
-    });
-  }
-  if (syncBtn && !syncBtn._bound) {
-    syncBtn._bound = true;
-    syncBtn.addEventListener("click", () => {
-      const b = document.getElementById("syncButton");
-      if (b) b.click();
-    });
-  }
-  if (lockBtn && !lockBtn._bound) {
-    lockBtn._bound = true;
-    lockBtn.addEventListener("click", () => {
-      window.dispatchEvent(new CustomEvent("ips-offline-v2-request-lock"));
-      const menu = document.getElementById("offlineCornerMenu");
-      if (menu) menu.open = false;
-    });
-  }
+  if (refreshBtn) refreshBtn.addEventListener("click", () => {
+    const b = document.getElementById("refreshButton"); if (b) b.click();
+  });
+  if (syncBtn) syncBtn.addEventListener("click", () => {
+    const b = document.getElementById("syncButton"); if (b) b.click();
+  });
+  if (lockBtn) lockBtn.addEventListener("click", () => {
+    window.dispatchEvent(new CustomEvent("ips-offline-v2-request-lock"));
+    const menu = document.getElementById("offlineCornerMenu");
+    if (menu) menu.open = false;
+  });
 }
 
 // Start clock when page loads
@@ -181,6 +191,10 @@ function showMessage(message, type = "auto") {
   target.setAttribute("role", type === "error" ? "alert" : "status");
   target.setAttribute("aria-live", "polite");
   target.textContent = icons[type] + "  " + text;
+  if (target._ipsAutoHide) clearTimeout(target._ipsAutoHide);
+  if (type === "success") {
+    target._ipsAutoHide = setTimeout(() => { target.hidden = true; }, 4000);
+  }
 }
 
 const LAST_USERNAME_KEY = "ips_offline_last_username";
@@ -521,6 +535,8 @@ async function refreshLockAccountState() {
     select.append(option);
   });
   if (switcher) switcher.hidden = names.length === 0;
+  const usernameWrap = $("usernameFieldWrap");
+  if (usernameWrap) usernameWrap.hidden = names.length > 0;
   // Online with a confirmed session, selection is locked to the signed-in
   // account. Offline, each person selects their own account.
   select.disabled = !!lockSessionUsername;
@@ -850,7 +866,7 @@ function renderParkingMonitoringSnapshot() {
 }
 
 function renderOfflineDashboard() {
-  try { updateDubaiClock(); buildOfflineCornerMenu(permission); } catch(e) {}
+  try { updateDubaiClock(); buildOfflineCornerMenu(permission, config()); } catch(e) {}
 
   if (!vaultData) return;
   renderParkingMonitoringSnapshot();
@@ -872,37 +888,43 @@ function renderOfflineDashboard() {
   rows.replaceChildren();
   if (!canReport) return;
   const staff = new Map();
-  const ensure = (id, name) => {
+  const ensure = (id, name, focal) => {
     const key = String(id || name || "Unknown");
-    if (!staff.has(key)) staff.set(key, {name: name || "Unknown", received: 0, delivered: 0, pending: 0});
-    return staff.get(key);
+    if (!staff.has(key)) staff.set(key, {name: name || "Unknown", focal_id: focal || "-", received: 0, delivered: 0, pending: 0});
+    const item = staff.get(key);
+    if (name && item.name === "Unknown") item.name = name;
+    if (focal && item.focal_id === "-") item.focal_id = focal;
+    return item;
   };
+  // Every staff member from the snapshot, including zero-activity rows,
+  // exactly like the online Staff-wise Vehicle Report.
+  (config().staff || []).forEach(member => ensure(member.id, member.name, member.focal_id));
   vehicles.forEach(v => {
     if (v.received_staff_id || v.received_staff_name) {
-      const item = ensure(v.received_staff_id, v.received_staff_name);
+      const item = ensure(v.received_staff_id, v.received_staff_name, v.received_staff_focal_id);
       item.received += 1;
       if (!v.delivery_time || v.offline_delivery_pending) item.pending += 1;
     }
     if (v.delivery_operator_staff_id || v.delivery_operator_staff_name) {
-      ensure(v.delivery_operator_staff_id, v.delivery_operator_staff_name).delivered += 1;
+      ensure(v.delivery_operator_staff_id, v.delivery_operator_staff_name, v.delivery_operator_focal_id).delivered += 1;
     }
   });
-  if (!staff.size) { rows.textContent = "No staff activity in the saved records."; return; }
   const table = document.createElement("table");
-  table.style.width = "100%";
-  table.style.borderCollapse = "collapse";
+  const thead = document.createElement("thead");
   const head = document.createElement("tr");
-  ["Staff", "Received", "Delivered", "Pending"].forEach(label => {
-    const th = document.createElement("th"); th.textContent = label; th.style.textAlign = "left"; th.style.padding = "7px 4px"; head.appendChild(th);
+  ["Staff Name", "Focal ID", "Received", "Delivered", "Pending"].forEach(label => {
+    const th = document.createElement("th"); th.textContent = label; head.appendChild(th);
   });
-  table.appendChild(head);
+  thead.appendChild(head); table.appendChild(thead);
+  const tbody = document.createElement("tbody");
   [...staff.values()].sort((a,b) => a.name.localeCompare(b.name)).forEach(item => {
     const tr = document.createElement("tr");
-    [item.name, item.received, item.delivered, item.pending].forEach(value => {
-      const td = document.createElement("td"); td.textContent = String(value); td.style.padding = "7px 4px"; td.style.borderTop = "1px solid #dce3eb"; tr.appendChild(td);
+    [item.name, item.focal_id, item.received, item.delivered, item.pending].forEach(value => {
+      const td = document.createElement("td"); td.textContent = String(value); tr.appendChild(td);
     });
-    table.appendChild(tr);
+    tbody.appendChild(tr);
   });
+  table.appendChild(tbody);
   rows.appendChild(table);
 }
 

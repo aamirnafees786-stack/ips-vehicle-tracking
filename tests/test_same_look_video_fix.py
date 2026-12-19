@@ -17,7 +17,7 @@ def test_no_old_shell_header_nav_or_shared_block():
                   "ipsV2Role", "ipsV2Connection"):
         assert stale not in SHELL, stale
     # Page switching still works via corner menu / shell API.
-    assert "window.IPSOfflineShell={activate}" in SHELL
+    assert "window.IPSOfflineShell={activate,activateFor}" in SHELL
     assert "data-jump" in SHELL and "ipsV2Page-" in SHELL
     assert 'id="menuRefreshBtn"' in HTML and 'id="menuSyncBtn"' in HTML
 
@@ -58,7 +58,7 @@ def test_dashboard_matches_online_cards_and_headings():
 def test_parking_monitoring_lives_in_operations_not_dashboard():
     assert 'offlineParkingMonitoring:"operations"' in SHELL
     assert "<h3>Long Parking Monitoring</h3>" in HTML
-    assert 'add("Parking Monitoring", "parkingManualOfflineSection"' in JS
+    assert 'jump("PARKING MONITORING", "parkingManualOfflineSection"' in JS
 
 
 def test_clock_matches_online_format():
@@ -76,9 +76,9 @@ def test_secure_lock_and_badge_behavior_preserved():
 
 
 def test_cache_and_asset_versions_bumped_together():
-    assert "ips-offline-v2-shell-20261219-same-look-v5" in SW
-    assert "offline-work-v2.js?v=20261219-same-look-v5" in HTML
-    assert "offline-work-v2-shell.js?v=20261219-same-look-v5" in HTML
-    assert "v=20261219-same-look-v5" in SW
+    assert "ips-offline-v2-shell-20261219-same-look-v6" in SW
+    assert "offline-work-v2.js?v=20261219-same-look-v6" in HTML
+    assert "offline-work-v2-shell.js?v=20261219-same-look-v6" in HTML
+    assert "v=20261219-same-look-v6" in SW
     assert "20261219-all-phases" not in HTML
     assert "20261219-all-phases" not in SW

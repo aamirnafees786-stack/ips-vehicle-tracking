@@ -118,7 +118,8 @@ function setupShell() {
     try{sessionStorage.setItem("ips_offline_v2_page",id)}catch(_){}
   }
   // Single ONLINE/OFFLINE badge is updated by offline-work-v2.js.
-  window.IPSOfflineShell={activate};
+  function activateFor(target){const page=target&&target.closest?target.closest(".ips-v2-page"):null;if(page)activate(page.id.replace("ipsV2Page-",""));}
+  window.IPSOfflineShell={activate,activateFor};
   // Corner-menu jumps must first open the page that contains the target,
   // otherwise the section stays hidden inside an inactive page.
   document.addEventListener("click",event=>{

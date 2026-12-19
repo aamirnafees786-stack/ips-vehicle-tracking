@@ -8,7 +8,7 @@ HTML = (ROOT / "static" / "offline-work-v2.html").read_text()
 
 
 def test_online_pages_switch_offline_automatically_fast():
-    assert "setInterval(checkConnection, 5000)" in APP
+    assert "setInterval(checkConnection, 3000)" in APP
     assert 'window.addEventListener("offline"' in APP
     assert 'window.location.replace("/offline-work-v2")' in APP
     assert 'window.addEventListener("focus", checkConnection)' in APP
@@ -60,7 +60,7 @@ def test_lock_page_same_look_as_online_login():
     assert "IPS Secure Offline Workspace" not in HTML
     assert 'id="resetOfflineStorageButton"' in HTML  # Forgot PIN reset visible
     assert "Forgot PIN? Reset offline storage" in HTML
-    assert "It is not your IPS password" in HTML
+    assert "not your IPS password" in HTML
 
 
 def test_amir_fake_account_does_not_interfere_and_v5():
@@ -68,7 +68,7 @@ def test_amir_fake_account_does_not_interfere_and_v5():
     # fake 'Amir' vault is a separate record and is never auto-used.
     assert "prefillLockUsername" in JS
     assert "ips-username-readonly" in JS or "ips-username-readonly" in HTML
-    assert "20261219-same-look-v5" in HTML
-    assert "20261219-same-look-v5" in SW
+    assert "20261219-same-look-v6" in HTML
+    assert "20261219-same-look-v6" in SW
     assert "same-look-v4" not in HTML and "same-look-v4" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41 preserved

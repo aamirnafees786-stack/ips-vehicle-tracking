@@ -299,6 +299,55 @@ main:has(#lockSection.hidden) > h2{display:none}
 #offlineSummary .ips-stat-card{padding:16px 10px}
 #message.ips-message-compact{padding:9px 12px;margin:10px 0;font-size:13px}
 #workspace>hr{display:none}
+
+/* ===== V6 visual parity: offline = online, only badge changes ===== */
+main{position:relative}
+.workspace-top{position:static;padding-top:0}
+.ips-corner-menu{top:18px;right:18px}
+#ipsOfflineBrand{padding-right:72px}
+.user-welcome{padding-right:15px}
+.user-welcome .role-green{white-space:nowrap;flex:none}
+#workspace .ips-corner-menu-panel{background:#fff}
+#workspace .ips-corner-menu-panel a,
+#workspace .ips-corner-menu-panel button.menu-link{
+  display:block;width:100%;text-align:left;padding:12px 13px;margin:3px 0;
+  border-radius:8px;color:#173e5c;background:transparent;background-image:none;
+  text-decoration:none;font-size:13px;font-weight:700;letter-spacing:.2px;
+  text-transform:uppercase;border:0;box-shadow:none;cursor:pointer}
+#workspace .ips-corner-menu-panel a:hover,
+#workspace .ips-corner-menu-panel button.menu-link:hover{background:#edf5fa;color:#173e5c}
+#workspace .ips-corner-menu-panel button.menu-link:disabled,
+#workspace .ips-corner-menu-panel a[aria-disabled="true"]{color:#8aa0b4;background:#fff;cursor:not-allowed;opacity:.75}
+#workspace .ips-corner-menu-panel .ips-menu-online-only{font-size:10px;font-weight:800;color:#b32626;letter-spacing:.4px}
+#workspace .ips-corner-menu-panel .ips-menu-logout{color:#a32626;background:#fff0f0}
+#workspace .ips-corner-menu-panel .ips-menu-logout:hover{background:#ffe3e3;color:#a32626}
+.ips-stat-cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:22px 0}
+#offlineSummary .ips-stat-card{min-height:112px;padding:20px 8px;border-radius:16px;
+  background:linear-gradient(145deg,#f3f7fa,#fff);border:1px solid #dce6ed;color:#52677d}
+#offlineSummary .ips-stat-card:nth-child(2){background:linear-gradient(145deg,#fff8ed,#fff);border-color:#f0dfc4}
+#offlineSummary .ips-stat-card:nth-child(3){background:linear-gradient(145deg,#edf7f0,#fff);border-color:#d3e9d9}
+#offlineSummary .ips-stat-card span{white-space:nowrap;font-size:clamp(10px,2.9vw,13px);color:#52677d}
+#offlineSummary .ips-stat-card strong{font-size:32px;margin-top:9px;color:#28669b}
+#offlineSummary .ips-stat-card:nth-child(2) strong{color:#b87920}
+#offlineSummary .ips-stat-card:nth-child(3) strong{color:#328342}
+#offlineStaffReport{margin:24px 0;padding:18px;border:1px solid #dce6ee;border-radius:17px;
+  background:linear-gradient(145deg,#f5f9fc,#fff);box-shadow:0 9px 24px rgba(16,43,70,.065)}
+#offlineStaffReport h4{margin:0 0 15px;padding:13px 15px;border-left:5px solid #328342;
+  border-radius:9px;color:#173e5c;background:linear-gradient(110deg,#eaf2f8,#fff);font-size:17px}
+.ips-staff-report-table{overflow-x:auto;border:1px solid #dce6ee;border-radius:12px;background:#fff}
+.ips-staff-report-table table{width:100%;min-width:590px;border-collapse:separate;border-spacing:0}
+.ips-staff-report-table th{padding:13px 12px;color:#fff;text-align:left;white-space:nowrap;
+  background:linear-gradient(110deg,#102b46,#28669b)}
+.ips-staff-report-table td{padding:13px 12px;border-bottom:1px solid #e8eef3;color:#29465d;font-weight:500}
+.ips-staff-report-table tbody tr:nth-child(even){background:#f6f9fc}
+.ips-staff-report-table td:nth-child(3){color:#28669b;font-weight:700}
+.ips-staff-report-table td:nth-child(4){color:#328342;font-weight:700}
+.ips-staff-report-table td:nth-child(5){color:#b7791f;font-weight:700}
+main:has(#lockSection.hidden) #lockMessage,
+main:has(#lockSection.hidden) > small{display:none!important}
+#usernameFieldWrap[hidden]{display:none!important}
+@media(max-width:650px){.ips-corner-menu{top:12px;right:12px}#ipsOfflineBrand{padding-right:64px}
+ #offlineStaffReport{padding:11px}.ips-staff-report-table table{min-width:560px}}
 </style>
 </head>
 <body>
@@ -320,15 +369,17 @@ main:has(#lockSection.hidden) > h2{display:none}
 <div id="offlineAccountSwitcher" hidden>
 <label class="lock-label" for="offlineAccountSelect">Account on this phone</label>
 <select id="offlineAccountSelect" aria-label="Choose the account saved on this phone"></select>
-<p class="lock-hint">Shared phone: choose your own account, then enter your PIN or use fingerprint.</p>
+
 </div>
+<div id="usernameFieldWrap">
 <label class="lock-label" for="username">Username</label>
 <input id="username" name="ips-username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Username">
+</div>
 <p id="offlineSetupMessage" class="lock-hint" role="status"></p>
 
 <label class="lock-label" for="offlinePin">Offline PIN (minimum 6 characters)</label>
 <input id="offlinePin" name="ips-offline-pin" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" inputmode="text" data-lpignore="true" data-1p-ignore data-form-type="other" placeholder="Offline PIN">
-<p id="offlinePinHint" class="lock-hint">This PIN is only for offline storage on this phone. It is not your IPS password. Your PIN is your offline password: each account creates its own PIN on this phone, and the IPS password is never stored or checked offline.</p>
+<p id="offlinePinHint" class="lock-hint">Your PIN is your offline password for this phone only — not your IPS password.</p>
 
 <button id="unlockButton">Unlock Offline Workspace</button>
 <button type="button" id="fingerprintUnlockButton" hidden>Use fingerprint</button>
@@ -341,15 +392,15 @@ main:has(#lockSection.hidden) > h2{display:none}
     <summary aria-label="Open offline menu" title="Menu"><span aria-hidden="true">☰</span></summary>
     <div class="ips-corner-menu-panel" id="offlineMenuPanel">
       <!-- populated by JS based on permissions -->
-      <button type="button" class="menu-link" data-jump="offlineSummary">Dashboard</button>
-      <button type="button" class="menu-link" data-jump="searchSection">Vehicle Search</button>
+      <button type="button" class="menu-link" data-jump="offlineSummary">DASHBOARD</button>
+      <button type="button" class="menu-link" data-jump="searchSection">VEHICLE SEARCH</button>
       <hr>
-      <button type="button" class="menu-link" id="menuRefreshBtn">Download / Refresh Data</button>
-      <button type="button" class="menu-link" id="menuSyncBtn">Sync Pending Operations</button>
-      <button type="button" class="menu-link" id="menuFingerprintBtn" hidden>Enable fingerprint unlock</button>
+      <button type="button" class="menu-link" id="menuRefreshBtn">DOWNLOAD / REFRESH DATA</button>
+      <button type="button" class="menu-link" id="menuSyncBtn">SYNC PENDING OPERATIONS</button>
+      <button type="button" class="menu-link" id="menuFingerprintBtn" hidden>ENABLE FINGERPRINT UNLOCK</button>
       <hr>
-      <a href="/" id="menuOnlineBtn">Back to Online IPS</a>
-      <button type="button" class="menu-link ips-menu-logout" id="menuLockBtn">Lock</button>
+      <a href="/" id="menuOnlineBtn">BACK TO ONLINE IPS</a>
+      <button type="button" class="menu-link ips-menu-logout" id="menuLockBtn">⏻ LOCK</button>
     </div>
   </details>
 
@@ -384,7 +435,7 @@ main:has(#lockSection.hidden) > h2{display:none}
 </div>
 <div id="offlineStaffReport" hidden>
 <h4>Staff-wise Vehicle Report</h4>
-<div id="offlineStaffRows"></div>
+<div id="offlineStaffRows" class="ips-staff-report-table"></div>
 </div>
 <div class="section" id="offlineParkingMonitoring">
 <h3>Long Parking Monitoring</h3>
@@ -394,12 +445,12 @@ main:has(#lockSection.hidden) > h2{display:none}
 </section>
 
 <button id="refreshButton" class="secondary" hidden>Download / Refresh Vehicle Data</button>
-<button id="syncButton" hidden>Sync Pending Operations</button>
+<button id="syncButton" hidden>SYNC PENDING OPERATIONS</button>
 
 <div id="message" class="status ips-message-compact" hidden>IPS ready.</div>
 
 <hr>
-<h3 id="searchSection">Vehicle Search</h3>
+<h3 id="searchSection">VEHICLE SEARCH</h3>
 <p id="searchIntro">Search the encrypted vehicle snapshot by the same lookup categories used by the online Vehicle Search page. Results may be out of date until the next successful online refresh.</p>
 <label for="searchMode" id="searchModeLabel">Search By</label>
 <select id="searchMode">
@@ -924,7 +975,7 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261219-same-look-v5"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v5"></script>
+<script src="/static/offline-work-v2.js?v=20261219-same-look-v6"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v6"></script>
 </body>
 </html>
