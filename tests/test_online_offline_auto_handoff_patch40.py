@@ -27,14 +27,17 @@ def test_service_worker_caches_only_static_shell_and_v2_navigation():
     assert '"/api/"' not in SW
 
 
-def test_locked_vault_must_be_unlocked_before_online_handoff():
+def test_locked_vault_auto_returns_only_after_real_offline_period():
     start = JS.index("async function recoverWhenOnline()")
     end = JS.index("\nfunction start()", start)
     block = JS[start:end]
     assert 'if (!currentKey || !vaultData)' in block
     assert 'ping.csrf_token' in block
+    # Opened online while locked: stay for PIN unlock/reset/download.
     assert 'Unlock your encrypted offline workspace to sync pending operations' in block
-    assert 'window.location.replace("/")' in block
+    # Was offline, internet back: automatic return, no manual refresh.
+    assert 'scheduleAutoReturnOnline("Back online. Opening online IPS…")' in block
+    assert 'window.location.replace("/")' in JS
 
 
 def test_online_unlock_waits_for_queue_sync_before_recovery_redirect():
@@ -43,6 +46,6 @@ def test_online_unlock_waits_for_queue_sync_before_recovery_redirect():
 
 
 def test_offline_assets_share_one_patch40_version():
-    assert 'offline-work-v2.js?v=20261219-all-phases' in HTML
-    assert 'offline-work-v2-shell.js?v=20261219-all-phases' in HTML
-    assert '20261219-all-phases' in SW
+    assert 'offline-work-v2.js?v=20261219-same-look-v5' in HTML
+    assert 'offline-work-v2-shell.js?v=20261219-same-look-v5' in HTML
+    assert '20261219-same-look-v5' in SW

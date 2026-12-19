@@ -285,7 +285,7 @@ if ("serviceWorker" in navigator) {
 
     # Automatically open the cached, PIN-protected Offline Workspace
     # when an authenticated page loses its network connection.
-    if session.get("user") and request.path not in ("/offline-work", "/offline-work-v2", "/static/offline-work.html", "/static/offline-work-v2.html"):
+    if (session.get("user") or request.path == "/") and request.path not in ("/offline-work", "/offline-work-v2", "/static/offline-work.html", "/static/offline-work-v2.html"):
         dashboard_connection_script = """<script id="ips-dashboard-connection">
 (function () {
   // Phase 1: same ONLINE/OFFLINE status badge as the offline shell.
@@ -321,7 +321,7 @@ if ("serviceWorker" in navigator) {
     if (redirecting || checking) return;
     checking = true;
     var controller = new AbortController();
-    var timeout = setTimeout(function () { controller.abort(); }, 6000);
+    var timeout = setTimeout(function () { controller.abort(); }, 4000);
     try {
       var response = await fetch("/api/offline-ping", {
         method: "GET",
@@ -330,7 +330,7 @@ if ("serviceWorker" in navigator) {
         signal: controller.signal
       });
       if (response.status === 401) {
-        window.location.replace("/");
+        if (window.location.pathname !== "/") window.location.replace("/");
         return;
       }
       if (!response.ok) throw new Error("Server unavailable");
@@ -356,7 +356,12 @@ if ("serviceWorker" in navigator) {
   });
   window.addEventListener("online", checkConnection);
   window.addEventListener("load", checkConnection);
-  setInterval(checkConnection, 15000);
+  window.addEventListener("focus", checkConnection);
+  window.addEventListener("pageshow", checkConnection);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) checkConnection();
+  });
+  setInterval(checkConnection, 5000);
 })();
 </script>"""
         if "</body>" in html and 'id="ips-dashboard-connection"' not in html:

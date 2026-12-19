@@ -38,7 +38,7 @@ def test_lock_hides_workspace_and_returns_to_pin_gate():
 
 
 def test_account_switch_locks_and_reloads_permission_aware_authenticated_route():
-    block = block_between("function lockForAccountSwitch()", "function updateConnection()")
+    block = block_between("function lockForAccountSwitch()", "function updateConnection(")
     assert "clearUnlockedWorkspace(" in block
     assert 'window.location.replace("/offline-work-v2")' in block
     assert "navigator.onLine" in block
@@ -69,12 +69,12 @@ def test_pagehide_locks_unlocked_memory_and_stops_camera_without_deleting_vault(
 
 
 def test_account_lock_preserves_encrypted_queue_and_database_records():
-    block = block_between("function clearUnlockedWorkspace(message)", "function updateConnection()")
+    block = block_between("function clearUnlockedWorkspace(message)", "function updateConnection(")
     assert "vaultData=null" in block
     assert "indexedDB" not in block
     assert "queue" not in block.lower() or "pending queue remain saved" in JS
 
 
 def test_offline_v2_asset_versions_bumped_for_lock_lifecycle_fix():
-    assert 'offline-work-v2.js?v=20261219-all-phases' in HTML
-    assert 'offline-work-v2-shell.js?v=20261219-all-phases' in HTML
+    assert 'offline-work-v2.js?v=20261219-same-look-v5' in HTML
+    assert 'offline-work-v2-shell.js?v=20261219-same-look-v5' in HTML

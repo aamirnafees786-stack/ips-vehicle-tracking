@@ -62,7 +62,7 @@ body {
   line-height: 1.5;
 }
 main:has(#lockSection:not(.hidden)) {
-  max-width: 560px;
+  max-width: 1280px;
   margin: 24px auto;
   padding: 24px;
   border: 1px solid #dce6ee;
@@ -111,8 +111,9 @@ main:has(#lockSection:not(.hidden)) > h2 {
   letter-spacing: .2px;
 }
 #lockSection {
-  margin: 18px 0 14px;
-  padding: 20px;
+  max-width: 460px;
+  margin: 28px auto;
+  padding: 22px;
   border: 1px solid #e0e9f0;
   border-radius: 15px;
   background: linear-gradient(145deg,#f8fbfd,#fff);
@@ -123,7 +124,7 @@ main:has(#lockSection:not(.hidden)) > h2 {
   font-size: 13px;
   font-weight: 700;
 }
-#lockSection input {
+#lockSection input, #lockSection select {
   min-height: 46px;
   border: 1px solid #d5e0e9;
   border-radius: 10px;
@@ -143,6 +144,31 @@ main:has(#lockSection:not(.hidden)) > h2 {
 }
 #lockMessage {
   border-radius: 10px;
+}
+#lockSection input.ips-username-readonly {
+  background: #eef3f8;
+  color: #173e5c;
+  font-weight: 700;
+}
+#lockSection .lock-hint {
+  margin: 6px 2px 12px;
+  color: #526579;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+#lockSection #fingerprintUnlockButton {
+  margin-top: 10px;
+  background: #fff;
+  color: #173e5c;
+  border: 1px solid #c9d8e5;
+  box-shadow: none;
+}
+#lockSection #resetOfflineStorageButton {
+  margin-top: 10px;
+  background: #fff;
+  color: #173e5c;
+  border: 1px solid #c9d8e5;
+  box-shadow: none;
 }
 @media (max-width: 650px) {
   body { padding: 7px; }
@@ -169,8 +195,8 @@ main:has(#lockSection:not(.hidden)) > h2 {
   }
   main:has(#lockSection:not(.hidden)) > h2 { font-size: 19px; }
   #lockSection {
-    margin: 15px 0;
-    padding: 15px;
+    margin: 20px auto;
+    padding: 16px;
   }
 }
 
@@ -263,6 +289,16 @@ main:has(#lockSection.hidden) > h2{display:none}
   border-radius:11px;color:#fff;text-decoration:none;text-align:center;font-size:13px;font-weight:800;
   background:linear-gradient(120deg,#173e5c,#28669b);box-shadow:0 5px 14px rgba(23,62,92,.14)}
 .ips-online-services a[aria-disabled="true"]{opacity:.45;pointer-events:none;filter:saturate(.6)}
+
+/* ===== Same-look fix: offline workspace = online app, only badge changes ===== */
+#connection,#refreshButton,#syncButton,#vehicleCount,#lastUpdate,#offlineScope,
+.ips-pending-card{display:none!important}
+#ipsV2Header,#ipsV2Nav,#ipsV2Status{display:none!important}
+.ips-stat-cards{grid-template-columns:1fr 1fr}
+#offlineSummary{border:0;box-shadow:none;background:transparent;padding:0}
+#offlineSummary .ips-stat-card{padding:16px 10px}
+#message.ips-message-compact{padding:9px 12px;margin:10px 0;font-size:13px}
+#workspace>hr{display:none}
 </style>
 </head>
 <body>
@@ -276,19 +312,27 @@ main:has(#lockSection.hidden) > h2{display:none}
   </div>
 </header>
 
-<h2>IPS Secure Offline Workspace</h2>
 <p><span id="ipsConnectionBadge" class="is-offline" role="status" aria-live="polite">🔴 OFFLINE</span></p>
 
-<p id="connection" class="status">Checking connection...</p>
+<p id="connection" class="status" hidden>Checking connection...</p>
 
 <section id="lockSection">
-<label>IPS Username</label>
-<input id="username" autocomplete="username" placeholder="IPS username">
+<div id="offlineAccountSwitcher" hidden>
+<label class="lock-label" for="offlineAccountSelect">Account on this phone</label>
+<select id="offlineAccountSelect" aria-label="Choose the account saved on this phone"></select>
+<p class="lock-hint">Shared phone: choose your own account, then enter your PIN or use fingerprint.</p>
+</div>
+<label class="lock-label" for="username">Username</label>
+<input id="username" name="ips-username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Username">
+<p id="offlineSetupMessage" class="lock-hint" role="status"></p>
 
-<label>Offline PIN (minimum 6 characters)</label>
-<input id="offlinePin" type="password" autocomplete="off" placeholder="Create or enter PIN">
+<label class="lock-label" for="offlinePin">Offline PIN (minimum 6 characters)</label>
+<input id="offlinePin" name="ips-offline-pin" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" inputmode="text" data-lpignore="true" data-1p-ignore data-form-type="other" placeholder="Offline PIN">
+<p id="offlinePinHint" class="lock-hint">This PIN is only for offline storage on this phone. It is not your IPS password. Your PIN is your offline password: each account creates its own PIN on this phone, and the IPS password is never stored or checked offline.</p>
 
-<button id="unlockButton">Unlock / Create Secure Storage</button>
+<button id="unlockButton">Unlock Offline Workspace</button>
+<button type="button" id="fingerprintUnlockButton" hidden>Use fingerprint</button>
+<button type="button" id="resetOfflineStorageButton">Forgot PIN? Reset offline storage</button>
 </section>
 
 <section id="workspace" class="hidden">
@@ -302,6 +346,7 @@ main:has(#lockSection.hidden) > h2{display:none}
       <hr>
       <button type="button" class="menu-link" id="menuRefreshBtn">Download / Refresh Data</button>
       <button type="button" class="menu-link" id="menuSyncBtn">Sync Pending Operations</button>
+      <button type="button" class="menu-link" id="menuFingerprintBtn" hidden>Enable fingerprint unlock</button>
       <hr>
       <a href="/" id="menuOnlineBtn">Back to Online IPS</a>
       <button type="button" class="menu-link ips-menu-logout" id="menuLockBtn">Lock</button>
@@ -314,8 +359,8 @@ main:has(#lockSection.hidden) > h2{display:none}
         <span class="welcome-red">Welcome, <b class="username-blue" id="account">Locked</b></span>
         <span class="role-green" id="ipsWelcomeRole">ROLE: -</span>
       </div>
-      <p id="vehicleCount" class="account-line">Saved vehicles: 0</p>
-      <p id="lastUpdate" class="account-line">Last update: Not available</p>
+      <p id="vehicleCount" class="account-line" hidden>Saved vehicles: 0</p>
+      <p id="lastUpdate" class="account-line" hidden>Last update: Not available</p>
     </div>
   </div>
 
@@ -330,34 +375,33 @@ main:has(#lockSection.hidden) > h2{display:none}
 </div>
 
 <section id="offlineSummary" class="section" aria-live="polite">
-<h3>Dashboard</h3>
-<p id="offlineScope">Unlock to view your dashboard.</p>
+<p id="offlineScope" hidden>Unlock to view your dashboard.</p>
 <div class="ips-stat-cards">
-  <div class="ips-stat-card"><span>Total Received</span><strong id="offlineTotal">0</strong></div>
+  <div class="ips-stat-card"><span>Total Received Cars</span><strong id="offlineTotal">0</strong></div>
   <div class="ips-stat-card"><span>Currently Parked</span><strong id="offlineParked">0</strong></div>
   <div class="ips-stat-card"><span>Total Delivered</span><strong id="offlineDelivered">0</strong></div>
-  <div class="ips-stat-card"><span>Pending Sync</span><strong id="offlinePending">0</strong></div>
+  <div class="ips-stat-card ips-pending-card" hidden><span>Pending Sync</span><strong id="offlinePending">0</strong></div>
 </div>
 <div id="offlineStaffReport" hidden>
-<h4>Staff-wise Vehicle Report (Saved Snapshot)</h4>
+<h4>Staff-wise Vehicle Report</h4>
 <div id="offlineStaffRows"></div>
 </div>
 <div class="section" id="offlineParkingMonitoring">
-<h3>Parking Monitoring Snapshot</h3>
+<h3>Long Parking Monitoring</h3>
 <p id="offlineParkingSummary">Refresh while online to update long-parking estimates.</p>
 <div id="offlineParkingRows"></div>
 </div>
 </section>
 
-<button id="refreshButton" class="secondary">Download / Refresh Vehicle Data</button>
-<button id="syncButton">Sync Pending Operations</button>
+<button id="refreshButton" class="secondary" hidden>Download / Refresh Vehicle Data</button>
+<button id="syncButton" hidden>Sync Pending Operations</button>
 
-<div id="message" class="status">IPS ready.</div>
+<div id="message" class="status ips-message-compact" hidden>IPS ready.</div>
 
 <hr>
 <h3 id="searchSection">Vehicle Search</h3>
-<p>Search the encrypted vehicle snapshot by the same lookup categories used by the online Vehicle Search page. Results may be out of date until the next successful online refresh.</p>
-<label for="searchMode">Search By</label>
+<p id="searchIntro">Search the encrypted vehicle snapshot by the same lookup categories used by the online Vehicle Search page. Results may be out of date until the next successful online refresh.</p>
+<label for="searchMode" id="searchModeLabel">Search By</label>
 <select id="searchMode">
 <option value="all">All vehicle details</option>
 <option value="plate">Number plate</option>
@@ -365,7 +409,7 @@ main:has(#lockSection.hidden) > h2{display:none}
 <option value="name">Guest name</option>
 <option value="room">Room number</option>
 </select>
-<label for="searchInput">Search Value</label>
+<label for="searchInput" id="searchInputLabel">Search Value</label>
 <input id="searchInput" autocomplete="off" placeholder="Enter plate, ticket, guest name or room">
 <button id="searchButton">Search Vehicles</button>
 <div id="searchResults" aria-live="polite"></div>
@@ -880,7 +924,7 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261219-all-phases"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261219-all-phases"></script>
+<script src="/static/offline-work-v2.js?v=20261219-same-look-v5"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v5"></script>
 </body>
 </html>

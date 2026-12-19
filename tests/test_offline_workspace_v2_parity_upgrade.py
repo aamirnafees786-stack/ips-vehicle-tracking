@@ -22,10 +22,10 @@ def test_v2_menu_uses_scoped_permissions_and_binds_once():
     assert 'extra.join("\\n")' in JS
 
 def test_v2_asset_versions_are_bumped_together():
-    assert "offline-work-v2.js?v=20261219-all-phases" in HTML
-    assert "offline-work-v2-shell.js?v=20261219-all-phases" in HTML
-    assert "ips-offline-v2-shell-20261219-all-phases" in SW
-    assert "v=20261219-all-phases" in SW
+    assert "offline-work-v2.js?v=20261219-same-look-v5" in HTML
+    assert "offline-work-v2-shell.js?v=20261219-same-look-v5" in HTML
+    assert "ips-offline-v2-shell-20261219-same-look-v5" in SW
+    assert "v=20261219-same-look-v5" in SW
 
 def test_legacy_v1_workspace_is_preserved():
     assert V1_HTML

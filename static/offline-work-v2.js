@@ -3,11 +3,11 @@
 function updateDubaiClock() {
   try {
     const now = new Date();
-    const timeFmt = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Dubai", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false
+    const timeFmt = new Intl.DateTimeFormat("en-AE", {
+      timeZone: "Asia/Dubai", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true
     });
-    const dateFmt = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Dubai", weekday: "short", day: "2-digit", month: "short", year: "numeric"
+    const dateFmt = new Intl.DateTimeFormat("en-AE", {
+      timeZone: "Asia/Dubai", weekday: "long", day: "2-digit", month: "long", year: "numeric"
     });
     const t = document.getElementById("ipsDubaiClockTime");
     const d = document.getElementById("ipsDubaiClockDate");
@@ -34,6 +34,7 @@ function buildOfflineCornerMenu(canPermission) {
   add("Payment Status", "paymentUpdateSection", "edit_payments");
   add("Guest Check-Out", "guestCheckoutSection", "guest_checkout");
   add("Short-Time Waiting", "shortWaitingOfflineSection", "operate");
+  add("Parking Monitoring", "parkingManualOfflineSection", "record_parking_observation");
   add("Vehicle Observation", "vehicleObservationOfflineSection", "record_parking_observation");
   add("Barcode / QR Scanner", "phase6ScannerSection", "use_barcode_scanner");
   add("Smart Number Plate Scanner", "phase6PlateSection", "use_photo_plate_scanner");
@@ -122,11 +123,29 @@ let currentSalt = null;
 let vaultData = null;
 let busy = false;
 let recoveryBusy = false;
+let pinResetBusy = false;
+let fingerprintBusy = false;
+// Fingerprint metadata for the currently unlocked vault (credentialId,
+// prfSalt, wrapIv, wrappedKey only — never a PIN or biometric). Kept so
+// encryptAndSave() preserves it on every save.
+let currentFingerprint = null;
+// Username of the confirmed online session, if any. While set, the lock
+// page is locked to that account: another account's vault cannot be
+// unlocked or reset on this device until sign-out / going offline.
+let lockSessionUsername = null;
+let lockStateToken = 0;
 let sessionEventChannel = null;
 let onlineSessionExpired = false;
 // Stop background sync attempts after an authoritative authorization failure.
 // A deliberate user retry clears this in-memory gate.
 let syncAuthorizationBlocked = false;
+// Automatic online/offline switching: only auto-return to the online app
+// when this page actually saw an offline period first. If the user opens
+// the workspace while already online (to unlock, reset PIN or download
+// data), they must not be bounced back to the dashboard.
+let ipsWasOffline = !navigator.onLine;
+let ipsAutoReturnTimer = null;
+let ipsAutoReturning = false;
 
 const $ = id => document.getElementById(id);
 
@@ -142,7 +161,7 @@ function showMessage(message, type = "auto") {
   if (type === "auto") {
     if (/saved|synced successfully|unlocked|refresh(ed)? successfully/i.test(text)) {
       type = "success";
-    } else if (/permission|required|please enter|please select|invalid|wrong|failed|unavailable|HTTPS|not allowed|could not/i.test(text)) {
+    } else if (/permission|required|please enter|please select|invalid|wrong|failed|unavailable|HTTPS|not allowed|could not|incorrect|forgot/i.test(text)) {
       type = "error";
     } else {
       type = "info";
@@ -155,6 +174,8 @@ function showMessage(message, type = "auto") {
     info: "i"
   };
 
+  target.hidden = false;
+  target.classList.remove("hidden");
   target.classList.remove("status-success", "status-error", "status-info");
   target.classList.add("status-" + type);
   target.setAttribute("role", type === "error" ? "alert" : "status");
@@ -162,19 +183,95 @@ function showMessage(message, type = "auto") {
   target.textContent = icons[type] + "  " + text;
 }
 
+const LAST_USERNAME_KEY = "ips_offline_last_username";
+
+function rememberedUsername() {
+  try { return (localStorage.getItem(LAST_USERNAME_KEY) || "").trim(); }
+  catch (_) { return ""; }
+}
+
+function rememberUsername(username) {
+  // Username only, never the PIN, so the offline lock screen can prefill it.
+  try {
+    if (username) localStorage.setItem(LAST_USERNAME_KEY, username);
+  } catch (_) {}
+}
+
+function applyLockUsername(username, readonly) {
+  const field = $("username");
+  if (!field || !username) return;
+  field.value = username;
+  field.readOnly = !!readonly;
+  field.classList.toggle("ips-username-readonly", !!readonly);
+  field.title = readonly
+    ? "This is the IPS account signed in on this phone."
+    : "";
+  const select = $("offlineAccountSelect");
+  if (select && [...select.options].some(option => option.value === username)) {
+    select.value = username;
+  }
+}
+
+async function prefillLockUsername() {
+  // Offline (or before the server answers): prefill the last username used
+  // on this phone so nobody has to guess it, but keep it editable.
+  const remembered = rememberedUsername();
+  if (remembered && !$("username").value.trim()) {
+    applyLockUsername(remembered, false);
+  }
+  if (!navigator.onLine) {
+    // No confirmed session offline: the account switcher lists every
+    // account with a vault on this phone so each person (Admin, Area
+    // Manager, Team Leader, Security, Valet) can pick their own account.
+    lockSessionUsername = null;
+    const field = $("username");
+    if (field && field.value.trim()) applyLockUsername(field.value.trim(), false);
+    refreshLockAccountState();
+    return;
+  }
+  try {
+    const serverConfig = await fetchBootstrap();
+    if (serverConfig && serverConfig.username) {
+      // The vault is keyed by the server username. Lock the field to the
+      // signed-in account so a typed nickname cannot cause a wrong-vault
+      // "Incorrect PIN" failure, and so another account's vault (for
+      // example an old test account) cannot be unlocked or reset while
+      // this account is signed in.
+      lockSessionUsername = serverConfig.username;
+      rememberUsername(serverConfig.username);
+      applyLockUsername(serverConfig.username, true);
+      refreshLockAccountState();
+      return;
+    }
+    lockSessionUsername = null;
+  } catch (_) {
+    // No valid online session: keep the remembered username editable so
+    // the existing offline vault can still be unlocked with its PIN.
+    lockSessionUsername = null;
+    const field = $("username");
+    if (field && field.value.trim()) applyLockUsername(field.value.trim(), false);
+  }
+  refreshLockAccountState();
+}
+
 function clearUnlockedWorkspace(message) {
   stopOfflineBarcodeScanner();
+  const lockedUsername = currentUsername;
   currentKey=null;
   currentSalt=null;
   currentUsername=null;
   vaultData=null;
+  currentFingerprint=null;
 
   const workspace=$("workspace");
   const lockSection=$("lockSection");
   if(workspace) workspace.classList.add("hidden");
   if(lockSection) lockSection.classList.remove("hidden");
   if($("offlinePin")) $("offlinePin").value="";
-  if($("username")) $("username").value="";
+  if($("username")) {
+    const prefill = lockedUsername || rememberedUsername() || $("username").value.trim();
+    if (prefill) applyLockUsername(prefill, $("username").readOnly);
+  }
 
   const lockMessage=$("lockMessage");
   if(lockMessage) {
@@ -184,6 +281,8 @@ function clearUnlockedWorkspace(message) {
     lockMessage.setAttribute("role","status");
   }
   window.dispatchEvent(new CustomEvent("ips-offline-v2-locked"));
+  // Show the device account list / fingerprint button for the locked page.
+  refreshLockAccountState();
 }
 
 window.addEventListener("ips-offline-v2-request-lock", () => {
@@ -196,8 +295,9 @@ function lockForAccountSwitch() {
   if(navigator.onLine) window.location.replace("/offline-work-v2");
 }
 
-function updateConnection() {
-  const online=!!navigator.onLine;
+function updateConnection(forceOnline) {
+  const online=forceOnline===undefined ? !!navigator.onLine : !!forceOnline;
+  if(!online) ipsWasOffline=true;
   const queue=(vaultData && vaultData.queue) || [];
   const hasConflict=queue.some(item=>item.status==="Conflict");
   const hasPending=queue.length>0;
@@ -264,6 +364,31 @@ function putVault(record) {
   });
 }
 
+function deleteVault(username) {
+  // Deletes only this account's encrypted record; other users' vault
+  // records on this phone are untouched.
+  return new Promise((resolve,reject) => {
+    const tx = db.transaction(STORE,"readwrite");
+    tx.objectStore(STORE).delete(username);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+function listVaultUsernames() {
+  // Usernames of every offline vault saved on this device (shared phones
+  // can hold one vault per account). Keys only; no encrypted data is read.
+  return new Promise((resolve,reject) => {
+    const request = db.transaction(STORE,"readonly")
+      .objectStore(STORE).getAllKeys();
+    request.onsuccess = () => resolve(
+      (request.result || []).map(key => String(key)).sort()
+    );
+    request.onerror = () => reject(request.error);
+  });
+}
+
 function toBase64(buffer) {
   const bytes = new Uint8Array(buffer);
   let binary = "";
@@ -284,7 +409,10 @@ async function deriveKey(pin,salt) {
   );
   return crypto.subtle.deriveKey(
     {name:"PBKDF2",salt,iterations:310000,hash:"SHA-256"},
-    material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]
+    // Extractable only so fingerprint unlock can wrap this same vault key
+    // with a PRF-derived key after a PIN unlock; the PIN itself is never
+    // stored. The key already decrypts the vault while unlocked.
+    material,{name:"AES-GCM",length:256},true,["encrypt","decrypt"]
   );
 }
 
@@ -294,20 +422,24 @@ async function encryptAndSave() {
   const ciphertext = await crypto.subtle.encrypt(
     {name:"AES-GCM",iv},currentKey,plaintext
   );
-  await putVault({
+  const record = {
     username:currentUsername,
     salt:toBase64(currentSalt),
     iv:toBase64(iv),
     ciphertext:toBase64(ciphertext),
     updated_at:new Date().toISOString()
-  });
+  };
+  // Preserve fingerprint wrap metadata across saves; old records without
+  // it stay unchanged, and PIN reset deletes the whole record (including
+  // fingerprint metadata) before creating fresh storage.
+  if (currentFingerprint) record.fingerprint = currentFingerprint;
+  await putVault(record);
 }
 
-async function decryptVault(record,pin) {
+async function decryptVaultWithKey(record,key) {
   const salt=fromBase64(record.salt);
   const iv=fromBase64(record.iv);
   const ciphertext=fromBase64(record.ciphertext);
-  const key=await deriveKey(pin,salt);
   const plaintext=await crypto.subtle.decrypt(
     {name:"AES-GCM",iv},key,ciphertext
   );
@@ -315,6 +447,12 @@ async function decryptVault(record,pin) {
     key,salt,
     data:JSON.parse(new TextDecoder().decode(plaintext))
   };
+}
+
+async function decryptVault(record,pin) {
+  const salt=fromBase64(record.salt);
+  const key=await deriveKey(pin,salt);
+  return decryptVaultWithKey(record,key);
 }
 
 async function fetchBootstrap() {
@@ -332,6 +470,235 @@ async function fetchBootstrap() {
   const data=await response.json();
   return data.ok && data.username ? data : null;
 }
+
+// ---------- Multi-account lock page + fingerprint unlock ----------
+// Every IPS account (Admin/GM, IPS Area Manager, Supervisor / Team
+// Leader, Security Staff, Valet Staff) can set up its own offline vault
+// on a device: log in online, open the workspace, create an own PIN the
+// first time, and data downloads automatically. The bootstrap endpoint
+// has no role block, so no role is excluded. Only valet staff mainly
+// need sync, but offline + automatic sync stay available for all.
+
+function fingerprintSupported() {
+  return !!(window.isSecureContext && "PublicKeyCredential" in window &&
+    navigator.credentials &&
+    typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === "function");
+}
+
+async function fingerprintPlatformAvailable() {
+  if (!fingerprintSupported()) return false;
+  try {
+    return !!(await PublicKeyCredential
+      .isUserVerifyingPlatformAuthenticatorAvailable());
+  } catch (_) { return false; }
+}
+
+async function refreshLockAccountState() {
+  // Populate the shared-device account switcher from IndexedDB vault keys,
+  // show first-time vs returning PIN guidance, and show the fingerprint
+  // button only when the selected account's vault has fingerprint
+  // metadata and this device supports WebAuthn PRF. PIN always remains.
+  if (!db) return;
+  const token = ++lockStateToken;
+  let names = [];
+  try { names = await listVaultUsernames(); } catch (_) { names = []; }
+  if (token !== lockStateToken) return;
+  const select = $("offlineAccountSelect");
+  const switcher = $("offlineAccountSwitcher");
+  const field = $("username");
+  if (!select || !field) return;
+  const options = [...names];
+  if (lockSessionUsername && !options.includes(lockSessionUsername)) {
+    options.unshift(lockSessionUsername);
+  }
+  select.innerHTML = "";
+  options.forEach(name => {
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = names.includes(name)
+      ? name
+      : name + " (first time on this phone)";
+    select.append(option);
+  });
+  if (switcher) switcher.hidden = names.length === 0;
+  // Online with a confirmed session, selection is locked to the signed-in
+  // account. Offline, each person selects their own account.
+  select.disabled = !!lockSessionUsername;
+  select.title = lockSessionUsername
+    ? "Signed in as " + lockSessionUsername + ". Sign out online to use another account."
+    : "Choose your account saved on this phone.";
+  let selected = lockSessionUsername || "";
+  if (!selected) {
+    const typed = field.value.trim();
+    const remembered = rememberedUsername();
+    selected = names.includes(typed) ? typed
+      : names.includes(remembered) ? remembered
+      : (names[0] || typed || remembered || "");
+  }
+  if (selected) {
+    if (options.includes(selected)) select.value = selected;
+    applyLockUsername(selected, !!lockSessionUsername);
+  }
+  let record = null;
+  if (selected && names.includes(selected)) {
+    try { record = await getVault(selected); } catch (_) { record = null; }
+    if (token !== lockStateToken) return;
+  }
+  const setup = $("offlineSetupMessage");
+  const unlockButton = $("unlockButton");
+  if (setup) {
+    if (selected && !record && lockSessionUsername === selected) {
+      setup.textContent = "First time on this phone: create your offline PIN for " +
+        selected + ". Your data will download automatically.";
+    } else if (selected && record) {
+      setup.textContent = "Enter your PIN for " + selected + ".";
+    } else if (selected) {
+      setup.textContent = "Log in online first as " + selected +
+        ", then create your offline PIN on this phone.";
+    } else {
+      setup.textContent = "Log in online first, then create your offline PIN on this phone.";
+    }
+  }
+  if (unlockButton) {
+    unlockButton.textContent = (selected && !record && lockSessionUsername === selected)
+      ? "Create PIN & Download Data"
+      : "Unlock Offline Workspace";
+  }
+  const fingerprintButton = $("fingerprintUnlockButton");
+  if (fingerprintButton) {
+    const hasFingerprint = !!(record && record.fingerprint &&
+      record.fingerprint.credentialId && record.fingerprint.wrappedKey);
+    fingerprintButton.hidden = !(hasFingerprint && fingerprintSupported());
+    if (hasFingerprint && fingerprintSupported()) {
+      // Confirm a platform authenticator really exists before offering it.
+      fingerprintPlatformAvailable().then(available => {
+        if (token === lockStateToken && !available) {
+          fingerprintButton.hidden = true;
+        }
+      });
+    }
+  }
+}
+
+async function prfOutputFromAssertion(credentialId, prfSalt) {
+  const assertion = await navigator.credentials.get({
+    publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      allowCredentials: [{type: "public-key", id: credentialId}],
+      userVerification: "required",
+      timeout: 60000,
+      extensions: {prf: {eval: {first: prfSalt}}}
+    }
+  });
+  const results = assertion && assertion.getClientExtensionResults
+    ? assertion.getClientExtensionResults() : null;
+  const first = results && results.prf && results.prf.results
+    ? results.prf.results.first : null;
+  if (!first) {
+    throw new Error("Fingerprint PRF is not supported on this device. Enter your PIN instead.");
+  }
+  return first;
+}
+
+async function prfKek(prfOutput) {
+  const material = await crypto.subtle.importKey(
+    "raw", prfOutput, "HKDF", false, ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    {name: "HKDF", hash: "SHA-256",
+     salt: new TextEncoder().encode("ips-offline-fingerprint-v1"),
+     info: new TextEncoder().encode("wrap-vault-key")},
+    material, {name: "AES-GCM", length: 256}, false, ["encrypt", "decrypt"]
+  );
+}
+
+async function enableFingerprintUnlock() {
+  // Additive only: PIN unlock always remains as fallback. Stores only
+  // credentialId/prfSalt/wrapIv/wrappedKey; never the PIN or biometric.
+  if (fingerprintBusy) return;
+  if (!currentKey || !vaultData || !currentUsername) {
+    showMessage("Unlock with your PIN first, then enable fingerprint unlock.", "error");
+    return;
+  }
+  if (!(await fingerprintPlatformAvailable())) {
+    showMessage("Fingerprint unlock is not supported on this device or browser. Your PIN still works.", "error");
+    return;
+  }
+  fingerprintBusy = true;
+  const previous = currentFingerprint;
+  try {
+    const prfSalt = crypto.getRandomValues(new Uint8Array(32));
+    const credential = await navigator.credentials.create({
+      publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        rp: {name: "IPS Vehicle Tracking System"},
+        user: {
+          id: new TextEncoder().encode(currentUsername).slice(0, 64),
+          name: currentUsername,
+          displayName: currentUsername
+        },
+        pubKeyCredParams: [
+          {type: "public-key", alg: -7},
+          {type: "public-key", alg: -257}
+        ],
+        authenticatorSelection: {
+          authenticatorAttachment: "platform",
+          residentKey: "preferred",
+          userVerification: "required"
+        },
+        timeout: 60000,
+        attestation: "none",
+        extensions: {prf: {eval: {first: prfSalt}}}
+      }
+    });
+    if (!credential || !credential.rawId) {
+      throw new Error("Fingerprint setup was cancelled. Your PIN still works.");
+    }
+    const ext = credential.getClientExtensionResults
+      ? credential.getClientExtensionResults() : null;
+    let prfOutput = ext && ext.prf && ext.prf.results
+      ? ext.prf.results.first : null;
+    if (!prfOutput) {
+      // Some platforms only return PRF output on an assertion.
+      prfOutput = await prfOutputFromAssertion(credential.rawId, prfSalt);
+    }
+    const kek = await prfKek(prfOutput);
+    const rawVaultKey = await crypto.subtle.exportKey("raw", currentKey);
+    const wrapIv = crypto.getRandomValues(new Uint8Array(12));
+    const wrappedKey = await crypto.subtle.encrypt(
+      {name: "AES-GCM", iv: wrapIv}, kek, rawVaultKey
+    );
+    currentFingerprint = {
+      credentialId: toBase64(credential.rawId),
+      prfSalt: toBase64(prfSalt),
+      wrapIv: toBase64(wrapIv),
+      wrappedKey: toBase64(wrappedKey),
+      created_at: new Date().toISOString()
+    };
+    await encryptAndSave();
+    updateFingerprintMenuButton();
+    showMessage("Fingerprint unlock enabled for " + currentUsername +
+      ". Your PIN still works as a backup.", "success");
+  } catch (error) {
+    currentFingerprint = previous;
+    showMessage((error && error.message) ||
+      "Fingerprint unlock could not be enabled. Your PIN still works.", "error");
+  } finally {
+    fingerprintBusy = false;
+  }
+}
+
+async function updateFingerprintMenuButton() {
+  const button = $("menuFingerprintBtn");
+  if (!button) return;
+  const available = !!(currentKey && vaultData) &&
+    await fingerprintPlatformAvailable();
+  button.hidden = !available;
+  button.textContent = currentFingerprint
+    ? "Replace fingerprint unlock"
+    : "Enable fingerprint unlock";
+}
+
 
 async function downloadAllVehicles() {
   const all=[];
@@ -2636,12 +3003,18 @@ async function unlockOrCreate() {
     currentUsername=serverConfig ? serverConfig.username : enteredUsername;
     if(!currentUsername) throw new Error("Please enter your IPS username.");
 
-    if(serverConfig) $("username").value=currentUsername;
+    if(serverConfig) {
+      lockSessionUsername = currentUsername;
+      rememberUsername(currentUsername);
+      applyLockUsername(currentUsername, true);
+    }
 
     const record=await getVault(currentUsername);
+    let createdOfflineStorage = false;
 
     if(record) {
       const unlocked=await decryptVault(record,pin);
+      currentFingerprint=record.fingerprint || null;
       currentKey=unlocked.key;
       currentSalt=unlocked.salt;
       vaultData=unlocked.data;
@@ -2654,6 +3027,8 @@ async function unlockOrCreate() {
       if(!serverConfig) {
         throw new Error("Please log in online first, then create secure storage.");
       }
+      createdOfflineStorage = true;
+      currentFingerprint=null;
       currentSalt=crypto.getRandomValues(new Uint8Array(16));
       currentKey=await deriveKey(pin,currentSalt);
       vaultData={
@@ -2666,54 +3041,19 @@ async function unlockOrCreate() {
       await encryptAndSave();
     }
 
-    if(!vaultData.idMap) vaultData.idMap={};
-    $("workspace").classList.remove("hidden");
-    $("lockSection").classList.add("hidden");
-    $("offlinePin").value="";
-    setupOptions();
-    showVaultStatus();
-    showQueue();
-    renderFeatureSnapshot();
-    $("shortWaitingOfflineSection").hidden=!(featurePermission("operate") || featurePermission("view_all_vehicles"));
-    $("shortWaitingForm").hidden=!featurePermission("operate");
-    $("vehicleObservationOfflineSection").hidden=!(featurePermission("record_parking_observation") || featurePermission("view_wrong_parking") || featurePermission("view_all_vehicles"));
-    $("vehicleObservationForm").hidden=!featurePermission("record_parking_observation");
-    $("parkingManualOfflineSection").hidden=!(featurePermission("record_parking_observation") || featurePermission("view_wrong_parking") || featurePermission("view_without_ticket"));
-    $("parkingManualForm").hidden=!featurePermission("record_parking_observation");
-    $("phase5NotificationsSection").hidden=false;
-    $("phase5ApprovalsSection").hidden=!(featurePermission("is_gm") || featurePermission("approve_second_vehicle") || featurePermission("revoke_second_vehicle"));
-    $("phase5StaffManagementSection").hidden=!featurePermission("manage_staff");
-    $("phase5ManagerManagementSection").hidden=!featurePermission("manage_managers");
-    $("phase6ScannerSection").hidden=!(featurePermission("use_barcode_scanner") && featurePermission("use_qr_scanner"));
-    $("phase6PlateSection").hidden=!featurePermission("use_photo_plate_scanner");
-    $("phase6ReportsSection").hidden=!featurePermission("view_reports");
-    $("offlineReportDate").value=localDateTime().slice(0,10);
-    $("offlineReportMonth").value=localDateTime().slice(0,7);
-    renderPhase6Reports();
-    renderPhase5Snapshot();
-    searchVehicles();
-    window.dispatchEvent(new CustomEvent("ips-offline-v2-unlocked"));
-    showMessage("Secure offline storage unlocked successfully.");
-    announceVaultOpen();
-
-    if(serverConfig && navigator.onLine) {
-      await refreshOfflineData(true);
-      if(vaultData.queue.length) {
-        const synced = await syncQueue();
-        if (synced && !(vaultData.queue || []).length) await recoverWhenOnline();
-      } else {
-        await recoverWhenOnline();
-      }
-    }
-
+    await finishUnlock(serverConfig, createdOfflineStorage);
   } catch(error) {
     currentKey=null;
     currentSalt=null;
     vaultData=null;
+    currentFingerprint=null;
     $("refreshButton").disabled=true;
     showMessage(
       error.name==="OperationError"
-        ? "Incorrect PIN or unable to read the encrypted data."
+        ? ("Incorrect PIN for " + (currentUsername || "this account") +
+           ". Use the PIN created for this account on this phone " +
+           "(it is not your IPS password), or tap Forgot PIN? Reset " +
+           "offline storage while online to create a new PIN.")
         : (error.message || "Secure storage could not be unlocked.")
     );
   } finally {
@@ -2721,22 +3061,226 @@ async function unlockOrCreate() {
   }
 }
 
+async function finishUnlock(serverConfig, createdOfflineStorage) {
+  rememberUsername(currentUsername);
+  if(!vaultData.idMap) vaultData.idMap={};
+  $("workspace").classList.remove("hidden");
+  $("lockSection").classList.add("hidden");
+  $("offlinePin").value="";
+  setupOptions();
+  showVaultStatus();
+  showQueue();
+  renderFeatureSnapshot();
+  $("shortWaitingOfflineSection").hidden=!(featurePermission("operate") || featurePermission("view_all_vehicles"));
+  $("shortWaitingForm").hidden=!featurePermission("operate");
+  $("vehicleObservationOfflineSection").hidden=!(featurePermission("record_parking_observation") || featurePermission("view_wrong_parking") || featurePermission("view_all_vehicles"));
+  $("vehicleObservationForm").hidden=!featurePermission("record_parking_observation");
+  $("parkingManualOfflineSection").hidden=!(featurePermission("record_parking_observation") || featurePermission("view_wrong_parking") || featurePermission("view_without_ticket"));
+  $("parkingManualForm").hidden=!featurePermission("record_parking_observation");
+  $("phase5NotificationsSection").hidden=false;
+  $("phase5ApprovalsSection").hidden=!(featurePermission("is_gm") || featurePermission("approve_second_vehicle") || featurePermission("revoke_second_vehicle"));
+  $("phase5StaffManagementSection").hidden=!featurePermission("manage_staff");
+  $("phase5ManagerManagementSection").hidden=!featurePermission("manage_managers");
+  $("phase6ScannerSection").hidden=!(featurePermission("use_barcode_scanner") && featurePermission("use_qr_scanner"));
+  $("phase6PlateSection").hidden=!featurePermission("use_photo_plate_scanner");
+  $("phase6ReportsSection").hidden=!featurePermission("view_reports");
+  $("offlineReportDate").value=localDateTime().slice(0,10);
+  $("offlineReportMonth").value=localDateTime().slice(0,7);
+  renderPhase6Reports();
+  renderPhase5Snapshot();
+  searchVehicles();
+  window.dispatchEvent(new CustomEvent("ips-offline-v2-unlocked"));
+  if (createdOfflineStorage) {
+    showMessage("First time setup complete for " + currentUsername + ". Data downloads automatically.");
+  } else {
+    showMessage("Secure offline storage unlocked successfully.");
+  }
+  announceVaultOpen();
+  updateFingerprintMenuButton();
+
+  if(serverConfig && navigator.onLine) {
+    await refreshOfflineData(true);
+    if(vaultData.queue.length) {
+      const synced = await syncQueue();
+      if (synced && !(vaultData.queue || []).length) await recoverWhenOnline();
+    } else {
+      await recoverWhenOnline();
+    }
+  }
+}
+
+async function unlockWithFingerprint() {
+  // Same post-unlock path as PIN. Any failure leaves PIN unlock available.
+  if (fingerprintBusy) return;
+  if (!crypto.subtle || !window.isSecureContext) {
+    showMessage("HTTPS is required for fingerprint unlock. Enter your PIN instead.", "error");
+    return;
+  }
+  fingerprintBusy = true;
+  const button = $("fingerprintUnlockButton");
+  if (button) button.disabled = true;
+  try {
+    let serverConfig = null;
+    if (navigator.onLine) {
+      try { serverConfig = await fetchBootstrap(); } catch (_) {}
+    }
+    const selected = serverConfig ? serverConfig.username
+      : $("username").value.trim();
+    if (!selected) throw new Error("Choose your account first, then use fingerprint or enter your PIN.");
+    if (serverConfig) {
+      // Online, only the signed-in account can be unlocked on this device.
+      lockSessionUsername = serverConfig.username;
+      rememberUsername(serverConfig.username);
+      applyLockUsername(serverConfig.username, true);
+    }
+    const record = await getVault(selected);
+    if (!record || !record.fingerprint) {
+      throw new Error("Fingerprint unlock is not set up for " + selected +
+        ". Enter your PIN, then enable fingerprint unlock from the menu.");
+    }
+    if (!(await fingerprintPlatformAvailable())) {
+      throw new Error("Fingerprint unlock is not supported on this device or browser. Enter your PIN instead.");
+    }
+    const meta = record.fingerprint;
+    const prfOutput = await prfOutputFromAssertion(
+      fromBase64(meta.credentialId), fromBase64(meta.prfSalt)
+    );
+    const kek = await prfKek(prfOutput);
+    const rawVaultKey = await crypto.subtle.decrypt(
+      {name: "AES-GCM", iv: fromBase64(meta.wrapIv)}, kek,
+      fromBase64(meta.wrappedKey)
+    );
+    const key = await crypto.subtle.importKey(
+      "raw", rawVaultKey, {name: "AES-GCM", length: 256}, true,
+      ["encrypt", "decrypt"]
+    );
+    const unlocked = await decryptVaultWithKey(record, key);
+    currentUsername = selected;
+    currentFingerprint = meta;
+    currentKey = unlocked.key;
+    currentSalt = unlocked.salt;
+    vaultData = unlocked.data;
+    if (serverConfig) vaultData.config = serverConfig;
+    vaultData.queue = vaultData.queue || [];
+    vaultData.vehicles = vaultData.vehicles || [];
+    const recoveredQueueItems = recoverInterruptedQueue();
+    if (recoveredQueueItems) await encryptAndSave();
+    await finishUnlock(serverConfig, false);
+  } catch (error) {
+    currentKey = null;
+    currentSalt = null;
+    vaultData = null;
+    currentFingerprint = null;
+    showMessage((error && error.message) ||
+      "Fingerprint unlock failed or was cancelled. Enter your PIN instead.", "error");
+  } finally {
+    fingerprintBusy = false;
+    if (button) button.disabled = false;
+  }
+}
+
+async function resetOfflineStorage() {
+  if (pinResetBusy) return;
+  const pin = $("offlinePin").value;
+  if (pin.length < 6) {
+    showMessage("Enter a new PIN of at least 6 characters first, then tap Forgot PIN? Reset offline storage.");
+    return;
+  }
+  if (!crypto.subtle || !window.isSecureContext) {
+    showMessage("HTTPS is required for secure encryption.");
+    return;
+  }
+  if (!navigator.onLine) {
+    showMessage("Forgot PIN reset needs internet. Log in online first, then reset offline storage.");
+    return;
+  }
+  pinResetBusy = true;
+  $("unlockButton").disabled = true;
+  const resetButton = $("resetOfflineStorageButton");
+  if (resetButton) resetButton.disabled = true;
+  try {
+    let serverConfig = null;
+    try { serverConfig = await fetchBootstrap(); } catch (_) {}
+    if (!serverConfig || !serverConfig.username) {
+      showMessage("Please log in online first, then tap Forgot PIN? Reset offline storage. If you forgot your IPS password, use Forgot Password on the online login page first, then reset your PIN here.");
+      return;
+    }
+    const username = serverConfig.username;
+    rememberUsername(username);
+    applyLockUsername(username, true);
+    const confirmed = window.confirm(
+      "Reset offline storage for " + username + " on this phone?\n\n" +
+      "This deletes the encrypted offline data and any pending " +
+      "unsynced operations saved on this phone. They cannot be recovered.\n\n" +
+      "Fingerprint unlock for this account will also be removed.\n\n" +
+      "Fresh offline storage will be created with the PIN you just " +
+      "entered, and the latest data will be downloaded."
+    );
+    if (!confirmed) return;
+    // Deletes only this account's vault, including its fingerprint
+    // metadata; other accounts on this phone are untouched.
+    currentFingerprint = null;
+    await deleteVault(username);
+    // Record is now absent, so unlockOrCreate creates fresh storage with
+    // the entered PIN and downloads fresh data while online.
+    await unlockOrCreate();
+  } catch (error) {
+    showMessage(error.message || "Offline storage could not be reset.");
+  } finally {
+    pinResetBusy = false;
+    $("unlockButton").disabled = false;
+    if (resetButton) resetButton.disabled = false;
+  }
+}
+
+function scheduleAutoReturnOnline(message) {
+  if(ipsAutoReturning || ipsAutoReturnTimer) return;
+  updateConnection(true);
+  showMessage(message || "Back online — synced. Opening online IPS…", "success");
+  ipsAutoReturnTimer=setTimeout(()=>{
+    ipsAutoReturnTimer=null;
+    if(!navigator.onLine) { ipsWasOffline=true; updateConnection(); return; }
+    ipsAutoReturning=true;
+    window.location.replace("/");
+  }, 800);
+}
+
 async function recoverWhenOnline() {
-  if (recoveryBusy) return;
+  if (recoveryBusy || ipsAutoReturning) return;
+  // Already online, unlocked and nothing pending: stay in the workspace.
+  if (!ipsWasOffline && (!currentKey || !vaultData)) {
+    // Opened while online and still locked: stay on the PIN page so the
+    // user can unlock / reset PIN / download data. No auto-bounce.
+    updateConnection();
+    return;
+  }
+  if (!ipsWasOffline && currentKey && vaultData && !(vaultData.queue || []).length) {
+    updateConnection();
+    return;
+  }
   recoveryBusy = true;
+  const controller = ("AbortController" in window) ? new AbortController() : null;
+  const pingTimeout = controller ? setTimeout(()=>controller.abort(), 4000) : null;
   try {
     const pingResponse = await fetch("/api/offline-ping", {
       credentials: "same-origin",
-      cache: "no-store"
+      cache: "no-store",
+      signal: controller ? controller.signal : undefined
     });
     if (pingResponse.status === 401) {
+      if (ipsWasOffline) {
+        // Internet is back but the online session expired: go to the
+        // online login page automatically, no manual refresh.
+        scheduleAutoReturnOnline("Back online. Opening online IPS login…");
+        return;
+      }
       if (!onlineSessionExpired) {
         showMessage("Your online IPS session has expired. Offline PIN access remains available; log in online again before syncing pending operations.", "error");
         onlineSessionExpired = true;
       }
       return;
     }
-    if (!pingResponse.ok) return;
+    if (!pingResponse.ok) { ipsWasOffline=true; updateConnection(false); return; }
     onlineSessionExpired = false;
     const ping = await pingResponse.json();
     if (ping.csrf_token) {
@@ -2753,7 +3297,11 @@ async function recoverWhenOnline() {
     // vault is locked: the user must unlock it so pending work can be inspected
     // and synchronized before leaving the offline workspace.
     if (!currentKey || !vaultData) {
-      showMessage("Internet restored. Unlock your encrypted offline workspace to sync pending operations before returning online.");
+      if (ipsWasOffline) {
+        scheduleAutoReturnOnline("Back online. Opening online IPS…");
+      } else {
+        showMessage("Internet restored. Unlock your encrypted offline workspace to sync pending operations before returning online.");
+      }
       return;
     }
 
@@ -2772,22 +3320,35 @@ async function recoverWhenOnline() {
         }
         vaultData.config = serverConfig;
         const synced = await syncQueue();
-        if (!synced || (vaultData.queue || []).length) return;
-      } else {
+        if (!synced || (vaultData.queue || []).length) {
+          updateConnection(true);
+          showMessage("Back online, but pending work could not sync yet. It stays saved on this phone and will retry automatically.", "error");
+          return;
+        }
+      } else if (ipsWasOffline) {
         await refreshOfflineData(true);
       }
     }
-    window.location.replace("/");
+    updateConnection(true);
+    if (ipsWasOffline) {
+      ipsWasOffline=false;
+      scheduleAutoReturnOnline("Back online — synced. Opening online IPS…");
+    }
   } catch (error) {
     if (error && (error.status===401 || error.status===403)) syncAuthorizationBlocked = true;
+    ipsWasOffline=true;
+    updateConnection(false);
     // Keep the offline workspace open while the server is unreachable.
+    // The 5-second ping retries automatically when internet returns.
   } finally {
+    if (pingTimeout) clearTimeout(pingTimeout);
     recoveryBusy = false;
   }
 }
 
 function start() {
   updateConnection();
+  prefillLockUsername();
 
   // A logout in another same-origin IPS tab must immediately hide decrypted
   // workspace data. This deliberately keeps the encrypted IndexedDB vault and
@@ -2829,6 +3390,8 @@ function start() {
   });
   window.addEventListener("pageshow", () => {
     openSessionEventChannel();
+    updateConnection();
+    recoverWhenOnline();
   });
   window.addEventListener("storage", event => {
     if (event.key !== "ips_session_event_v1" || !event.newValue) return;
@@ -2837,10 +3400,28 @@ function start() {
 
   window.addEventListener("online",()=>{
     updateConnection();
+    if (!$("workspace") || $("workspace").classList.contains("hidden")) {
+      prefillLockUsername();
+    }
     recoverWhenOnline();
   });
-  window.setInterval(recoverWhenOnline, 15000);
-  window.addEventListener("offline",updateConnection);
+  window.setInterval(recoverWhenOnline, 5000);
+  window.addEventListener("offline",()=>{
+    ipsWasOffline=true;
+    if(ipsAutoReturnTimer){ clearTimeout(ipsAutoReturnTimer); ipsAutoReturnTimer=null; }
+    updateConnection();
+    if (!$("workspace") || $("workspace").classList.contains("hidden")) {
+      // Net is gone: no confirmed session, so each person can select
+      // their own account saved on this phone and enter their PIN.
+      lockSessionUsername = null;
+      const field = $("username");
+      if (field && field.value.trim()) applyLockUsername(field.value.trim(), false);
+      refreshLockAccountState();
+    }
+  });
+  document.addEventListener("visibilitychange",()=>{
+    if(!document.hidden){ updateConnection(); recoverWhenOnline(); }
+  });
   window.addEventListener("pagehide",()=>{
     stopOfflineBarcodeScanner();
     if(currentKey && vaultData) {
@@ -2848,7 +3429,8 @@ function start() {
     }
   });
   window.addEventListener("focus",()=>{
-    if(navigator.onLine && currentKey && vaultData) syncQueue();
+    updateConnection();
+    recoverWhenOnline();
   });
 
   if(!("indexedDB" in window) || !crypto.subtle || !window.isSecureContext) {
@@ -2859,6 +3441,37 @@ function start() {
   openDatabase().then(database=>{
     db=database;
     $("unlockButton").addEventListener("click",unlockOrCreate);
+    $("resetOfflineStorageButton")?.addEventListener("click",resetOfflineStorage);
+    $("fingerprintUnlockButton")?.addEventListener("click",unlockWithFingerprint);
+    // Delegated: buildOfflineCornerMenu rewrites the menu panel HTML on
+    // first unlock, which would drop a directly bound listener.
+    document.addEventListener("click",event=>{
+      if (!event.target.closest || !event.target.closest("#menuFingerprintBtn")) return;
+      const menu = $("offlineCornerMenu");
+      if (menu) menu.open = false;
+      enableFingerprintUnlock();
+    });
+    $("offlineAccountSelect")?.addEventListener("change",event=>{
+      if (lockSessionUsername) {
+        // Online, selection stays locked to the signed-in account.
+        event.target.value = lockSessionUsername;
+        return;
+      }
+      const chosen = event.target.value;
+      if (chosen) {
+        applyLockUsername(chosen, false);
+        rememberUsername(chosen);
+      }
+      if ($("offlinePin")) $("offlinePin").value = "";
+      refreshLockAccountState();
+    });
+    $("username")?.addEventListener("change",()=>{
+      if (!lockSessionUsername) refreshLockAccountState();
+    });
+    // Database is ready: list device accounts, first-time guidance and
+    // fingerprint availability, then confirm the online session account.
+    refreshLockAccountState();
+    prefillLockUsername();
     $("refreshButton").addEventListener("click",()=>refreshOfflineData());
     $("syncButton").addEventListener("click",()=>syncQueue(true));
     $("syncButtonBottom").addEventListener("click",()=>syncQueue(true));
