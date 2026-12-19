@@ -21,16 +21,16 @@ def test_vehicle_records_section_at_dashboard_bottom():
     assert 'id="offlineVehicleRecords"' in HTML
     assert '<h3 id="ips-vehicle-records">Vehicle Records</h3>' in HTML
     assert 'id="offlineVehicleRecordRows"' in HTML
-    # Online order: staff report, then vehicle search, then records last.
+    # v8: staff report before search markup; records last on dashboard.
     assert HTML.index('id="offlineStaffReport"') < HTML.index('id="searchSection"')
     assert HTML.index('id="searchResults"') < HTML.index('id="offlineVehicleRecords"')
     assert HTML.index('id="offlineVehicleRecords"') < HTML.index('id="phase6ScannerSection"')
     # Shell moves it onto the dashboard after the search block and the
     # sweep never relocates it to another page.
     assert 'move($("offlineVehicleRecords"),"dashboard")' in SHELL
-    assert SHELL.index("pages.dashboard.append(searchBlock)") < \
+    assert SHELL.index("pages.vehicles.append(searchBlock)") < \
         SHELL.index('move($("offlineVehicleRecords"),"dashboard")')
-    assert 'section.id==="offlineVehicleRecords") return' in SHELL
+    assert 'section.id==="offlineVehicleRecords"' in SHELL
 
 
 def test_vehicle_records_same_columns_fields_and_pills_as_online():
@@ -98,7 +98,7 @@ def test_vehicle_records_actions_offline_safe():
     assert 'onlineOnlyButton("Archive Vehicle")' in block
     assert 'onlineOnlyButton("Archive Payment")' in block
     assert "button.disabled = true" in block
-    assert '" Online only"' in block
+    assert '" online"' in block
     assert 'permission("archive_vehicle_records") && role !== "Valet Staff"' in block
 
 
@@ -131,8 +131,8 @@ def test_offline_snapshot_carries_vehicle_record_fields_masked():
 
 
 def test_v7_version_kept_and_safeguards_preserved():
-    assert "20261219-same-look-v7" in HTML and "20261219-same-look-v7" in SW
-    assert "same-look-v8" not in HTML and "same-look-v8" not in SW
+    assert "20261219-same-look-v8" in HTML and "20261219-same-look-v8" in SW
+    assert "same-look-v7" not in HTML and "same-look-v7" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "resetOfflineStorage" in JS  # PIN reset
     assert "enableFingerprintUnlock" in JS  # fingerprint

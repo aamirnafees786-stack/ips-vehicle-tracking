@@ -19,5 +19,5 @@ def test_cached_ticket_print_escapes_untrusted_vehicle_fields():
     assert '&#39;' in JS
 
 def test_vehicle_search_exposes_print_only_with_existing_records_permission():
-    assert 'printButton.textContent="Print Cached Ticket"' in JS
+    assert 'printButton.textContent="Print Ticket"' in JS
     assert 'printButton.addEventListener("click",()=>printCachedVehicleTicket(vehicle))' in JS

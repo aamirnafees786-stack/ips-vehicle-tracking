@@ -105,9 +105,9 @@ def test_page_isolation_one_feature_at_a_time():
     assert ".ips-v2-page[data-focus]>*:not(.ips-focus-target){display:none!important}" in HTML
     assert "function focusSection(page,target)" in SHELL
     assert "activate(page.id.replace(\"ipsV2Page-\",\"\"),target)" in SHELL
-    # Dashboard = cards/staff + vehicle search; search moved off vehicles page.
+    # v8: search on dashboard only for online-search roles, else own page.
     assert 'searchBlock.id="vehicleSearchBlock"' in SHELL
-    assert "pages.dashboard.append(searchBlock)" in SHELL
+    assert "pages.vehicles.append(searchBlock)" in SHELL
     # No section left stacked outside a shell page.
     assert 'workspace.querySelectorAll(":scope > section.section")' in SHELL
     assert 'guestCheckoutSection:"operations"' in SHELL
@@ -115,7 +115,7 @@ def test_page_isolation_one_feature_at_a_time():
 
 
 def test_v7_version_consistent_and_safeguards_preserved():
-    assert "20261219-same-look-v7" in HTML and "20261219-same-look-v7" in SW
+    assert "20261219-same-look-v8" in HTML and "20261219-same-look-v8" in SW
     assert "same-look-v6" not in HTML and "same-look-v6" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "resetOfflineStorage" in JS  # PIN reset

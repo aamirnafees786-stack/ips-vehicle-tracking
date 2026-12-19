@@ -37,7 +37,7 @@ def test_offline_ticket_print_button_is_hidden_without_vehicle_view_permission()
     end = JS.index("function ", start + 10)
     block = JS[start:end]
     assert 'if (permission("view_vehicle_records"))' in block
-    assert 'printButton.textContent="Print Cached Ticket"' in block
+    assert 'printButton.textContent="Print Ticket"' in block
 
 
 def test_barcode_scanner_page_and_lookup_require_both_scanner_permissions():

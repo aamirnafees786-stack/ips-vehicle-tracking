@@ -32,25 +32,37 @@ function setupShell() {
   if(top){ top.after(host); if(message) top.after(message); }
   else { if(message) workspace.prepend(message); workspace.append(host); }
   function move(node,page){ if(node && pages[page]) pages[page].append(node); }
-  move($("offlineSummary"),"dashboard"); // account/Welcome/clock stay in workspace-top, like online
+  const role=(window.IPSOfflineV2 && window.IPSOfflineV2.role()) || "";
+  // Dashboard order mirrors the online dashboard per role:
+  // stat cards (+ Recently Parked for Valet, inside offlineSummary),
+  // Vehicle Receiving (Valet only, like online), Staff-wise report,
+  // Vehicle Search (only the roles that have it on the online
+  // dashboard), Vehicle Records last. Quick-action buttons sit in
+  // workspace-top under the clock, like online. Account/Welcome/clock
+  // stay in workspace-top.
+  move($("offlineSummary"),"dashboard");
   ["phase6ScannerSection","phase6PlateSection","phase6ReportsSection"].forEach(id=>move($(id),"vehicles"));
-  // Vehicle Search belongs on the dashboard, like the online app:
-  // dashboard = stat cards + staff report + vehicle search + vehicle records.
+  const receiveSectionEl=$("receiveSection")?.closest("section");
+  if(receiveSectionEl) move(receiveSectionEl, role==="Valet Staff" ? "dashboard" : "operations");
+  move($("offlineStaffReport"),"dashboard");
   const searchBlock=document.createElement("div"); searchBlock.id="vehicleSearchBlock";
   const searchHeading=$("searchSection");
   if(searchHeading) searchBlock.append(searchHeading);
   ["searchIntro","searchModeLabel","searchMode","searchInputLabel","searchInput","searchButton","searchResults"].forEach(id=>{
     const n=$(id); if(n) searchBlock.append(n);
   });
-  pages.dashboard.append(searchBlock);
-  // Vehicle Records last on the dashboard, like online: cards + staff
-  // report + vehicle search + vehicle records at the bottom.
+  // Online dashboard search section exists only for these roles; for
+  // Valet/Admin it is not on the dashboard — the menu opens its own page.
+  const dashboardSearchRoles=["IPS Area Manager","Security Staff","Supervisor / Team Leader"];
+  if(dashboardSearchRoles.includes(role)) pages.dashboard.append(searchBlock);
+  else pages.vehicles.append(searchBlock);
+  // Vehicle Records last on the dashboard, like online.
   move($("offlineVehicleRecords"),"dashboard");
   // Preserve the existing form nodes and IDs; only relocate their containers.
   const sections=[...workspace.querySelectorAll(":scope > section")];
   sections.forEach(section=>{
     const h=(section.querySelector("h3")?.textContent||"").trim();
-    if(h==="Receive Vehicle" || h==="Deliver Vehicle" || h==="Payment Status" || h==="Guest Check-Out" || h==="Short-Time Waiting" || h==="Parking Monitoring" || h==="Vehicle Observation") move(section,"operations");
+    if(h==="Vehicle Receiving" || h==="Deliver Vehicle" || h==="Payment Status" || h==="Guest Check-Out" || h==="Short-Time Waiting" || h==="Parking Monitoring" || h==="Vehicle Observation") move(section,"operations");
     else if(h==="Notifications" || h==="Approvals" || h==="Staff Management" || h==="Manager Management") move(section,"management");
     else if(h==="Pending Sync") move(section,"sync");
   });
@@ -73,7 +85,7 @@ function setupShell() {
   Object.entries(pageBySectionId).forEach(([id,page])=>move($(id),page));
   // Sweep: no feature section may be left stacked outside a shell page.
   [...workspace.querySelectorAll(":scope > section.section")].forEach(section=>{
-    if(section.id==="offlineSummary" || section.id==="offlineVehicleRecords") return;
+    if(section.id==="offlineSummary" || section.id==="offlineVehicleRecords" || section.id==="offlineStaffReport") return;
     const h=(section.querySelector("h3")?.textContent||"").trim();
     if(h==="Pending Sync") move(section,"sync");
     else if(/Receive|Deliver|Payment|Guest|Waiting|Parking|Observation/.test(h)) move(section,"operations");
@@ -83,7 +95,7 @@ function setupShell() {
   // These are UI gates only; every online sync endpoint rechecks permissions.
   const operationSections=[...pages.operations.querySelectorAll(".section")];
   const sectionRules=[
-    [/^Receive Vehicle$/, ["operate","receive_vehicle"]],
+    [/^Vehicle Receiving$/, ["operate","receive_vehicle"]],
     [/^Deliver Vehicle$/, ["operate","deliver_vehicle"]],
     [/^Payment Status$/, ["edit_payments"]],
     [/^Guest Check-Out$/, ["guest_checkout"]],
@@ -130,7 +142,7 @@ function setupShell() {
   if(vehicleCount) vehicleCount.hidden=!(has("view_vehicle_records")||has("view_all_vehicles"));
   // Page isolation: like the online app, each feature is its own page.
   // Non-dashboard pages focus exactly one section; dashboard shows
-  // cards + staff report + vehicle search + vehicle records together.
+  // cards + recently parked + receiving + staff report + records together.
   function focusSection(page,target){
     [...page.children].forEach(child=>child.classList.remove("ips-focus-target"));
     if(page===pages.dashboard){ page.removeAttribute("data-focus"); return; }
@@ -146,6 +158,9 @@ function setupShell() {
       page.classList.toggle("active",key===id);
       if(key===id) focusSection(page,target);
     });
+    // Valet quick-action buttons belong to the dashboard only, like online.
+    const quick=$("offlineQuickActions");
+    if(quick) quick.style.display = id==="dashboard" ? "" : "none";
     try{sessionStorage.setItem("ips_offline_v2_page",id)}catch(_){}
     window.scrollTo(0,0);
   }

@@ -361,7 +361,7 @@ if ("serviceWorker" in navigator) {
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden) checkConnection();
   });
-  setInterval(checkConnection, 3000);
+  setInterval(checkConnection, 2000);
 })();
 </script>"""
         if "</body>" in html and 'id="ips-dashboard-connection"' not in html:

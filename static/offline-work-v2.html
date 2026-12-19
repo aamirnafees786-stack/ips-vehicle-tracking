@@ -426,6 +426,67 @@ body.ips-menu-open{overflow:hidden}
  #offlineVehicleRecords{padding:11px;border-radius:14px}
  .ips-vehicle-records-table table{min-width:1050px}
 }
+
+/* ===== V8 dashboard parity (valet video): online order/sections ===== */
+/* .status{display:block} was overriding the hidden attribute, so the
+   success message never actually hid on the phone. */
+[hidden]{display:none!important}
+/* Header subtitle on one line, like online. */
+#ipsOfflineBrand .brand-subtitle{white-space:nowrap}
+@media(max-width:650px){#ipsOfflineBrand .brand-subtitle{font-size:7px;letter-spacing:.6px}}
+/* ROLE pill: light-green pill background, exactly like online .role-green. */
+.user-welcome .role-green{display:inline-block;color:#328342;font-weight:bold;
+  background:#e4f1e7;border:1px solid #c7e2ce;border-radius:20px;
+  padding:6px 12px;font-size:12px}
+/* Menu button: white rounded square box with navy ☰, like online video. */
+.ips-corner-menu>summary{background:#fff;color:#173e5c;
+  border:1px solid #dce6ee;box-shadow:0 5px 14px rgba(16,43,70,.18)}
+/* Notification bell with red unread count, same as online injected bell. */
+#ipsOfflineBellRoot{position:fixed;z-index:99990;left:16px;top:12px}
+#ipsOfflineBell{position:relative;width:auto;margin:0;border:0;border-radius:22px;
+  background:#102b46;color:#fff;padding:10px 13px;font-size:19px;
+  box-shadow:0 2px 8px rgba(0,0,0,.2);cursor:pointer}
+#ipsOfflineBellCount{position:absolute;right:-5px;top:-6px;background:#d62828;
+  color:#fff;border-radius:12px;min-width:18px;padding:2px 4px;
+  font-size:11px;font-weight:bold;text-align:center}
+@media(max-width:600px){#ipsOfflineBellRoot{left:10px;top:8px}}
+/* Valet quick-action buttons: four big full-width buttons like online,
+   scanner green, the rest navy gradient. */
+#offlineQuickActions{margin:4px 0 8px}
+#offlineQuickActions button{display:block;width:100%;min-height:48px;
+  margin:8px 0;padding:13px 12px;border:0;border-radius:10px;color:#fff;
+  font-size:15px;font-weight:bold;letter-spacing:.2px;cursor:pointer;
+  background:linear-gradient(120deg,#173e5c,#28669b);
+  box-shadow:0 5px 13px rgba(23,62,92,.15)}
+#offlineQuickActions button.ips-quick-scanner{background:#328342}
+/* Recently Parked Cars card + section, online valet dashboard order. */
+#offlineRecentlyParked{margin:6px 0 18px}
+#offlineRecentlyParked .ips-stat-cards{margin:22px 0}
+#offlineRecentlyParked h3{margin:24px 0 12px;padding:12px 14px;
+  border:1px solid #e1eaf1;border-left:5px solid #328342;border-radius:9px;
+  color:#173e5c;background:linear-gradient(100deg,#f0f6fa,#fff);
+  box-shadow:0 3px 10px rgba(16,43,70,.035);font-size:17px}
+.ips-recently-parked-table{overflow-x:auto;border:1px solid #dce6ee;
+  border-radius:12px;background:#fff;-webkit-overflow-scrolling:touch}
+.ips-recently-parked-table table{width:100%;min-width:560px;
+  border-collapse:separate;border-spacing:0}
+.ips-recently-parked-table th{padding:12px;color:#fff;text-align:left;
+  white-space:nowrap;background:linear-gradient(110deg,#102b46,#28669b)}
+.ips-recently-parked-table td{padding:12px;border-bottom:1px solid #e8eef3;
+  color:#29465d;vertical-align:top}
+.ips-recently-parked-table tbody tr:nth-child(even){background:#f6f9fc}
+.ips-recently-parked-empty{color:#52677d;font-size:13px;font-weight:600}
+/* Staff report now sits on the dashboard after Vehicle Receiving,
+   like online (moved out of the summary block by the shell). */
+#ipsV2Page-dashboard>#offlineStaffReport{margin:24px 0}
+/* Subtle online-only tag in the menu: small grey right-aligned label,
+   not a red badge (online menu has no such tags). */
+#workspace .ips-corner-menu-panel .ips-menu-online-only{float:right;
+  font-size:10px;font-weight:600;color:#8aa0b4;letter-spacing:.2px;
+  text-transform:none;margin-left:10px}
+.ips-record-online-only-tag{color:#8aa0b4;font-weight:600}
+/* Search-result actions blue like online, not grey secondary. */
+#searchResults .vehicle button{background:linear-gradient(120deg,#173e5c,#28669b)}
 </style>
 </head>
 <body>
@@ -440,6 +501,10 @@ body.ips-menu-open{overflow:hidden}
 </header>
 
 <p><span id="ipsConnectionBadge" class="is-offline" role="status" aria-live="polite">🔴 OFFLINE</span></p>
+
+<div id="ipsOfflineBellRoot" hidden>
+<button id="ipsOfflineBell" type="button" aria-label="Notifications">🔔<span id="ipsOfflineBellCount" hidden>0</span></button>
+</div>
 
 <p id="connection" class="status" hidden>Checking connection...</p>
 
@@ -501,6 +566,9 @@ body.ips-menu-open{overflow:hidden}
     </div>
     <div class="ips-dubai-clock-zone">UAE · UTC+4 · Asia/Dubai</div>
   </div>
+
+  <!-- Valet quick actions, same four big buttons/order as online. -->
+  <div id="offlineQuickActions" hidden></div>
 </div>
 
 <section id="offlineSummary" class="section" aria-live="polite">
@@ -510,6 +578,15 @@ body.ips-menu-open{overflow:hidden}
   <div class="ips-stat-card"><span>Currently Parked</span><strong id="offlineParked">0</strong></div>
   <div class="ips-stat-card"><span>Total Delivered</span><strong id="offlineDelivered">0</strong></div>
   <div class="ips-stat-card ips-pending-card" hidden><span>Pending Sync</span><strong id="offlinePending">0</strong></div>
+</div>
+<!-- Valet only, like online: Recently Parked Cars card + section,
+     between the stat cards and Vehicle Receiving. -->
+<div id="offlineRecentlyParked" hidden>
+<div class="ips-stat-cards">
+  <div class="ips-stat-card"><span>Recently Parked Cars</span><strong id="offlineRecentlyParkedCount">0</strong></div>
+</div>
+<h3>Recently Parked Cars</h3>
+<div id="offlineRecentlyParkedRows" class="ips-recently-parked-table" aria-live="polite"></div>
 </div>
 <div id="offlineStaffReport" hidden>
 <h4>Staff-wise Vehicle Report</h4>
@@ -529,7 +606,7 @@ body.ips-menu-open{overflow:hidden}
 
 <hr>
 <h3 id="searchSection">VEHICLE SEARCH</h3>
-<p id="searchIntro">Search the encrypted vehicle snapshot by the same lookup categories used by the online Vehicle Search page. Results may be out of date until the next successful online refresh.</p>
+<p id="searchIntro">Find vehicles quickly using ticket number, plate number, plate code or emirate. <small>Saved records on this phone; refresh online for the latest.</small></p>
 <label for="searchMode" id="searchModeLabel">Search By</label>
 <select id="searchMode">
 <option value="all">All vehicle details</option>
@@ -588,7 +665,7 @@ body.ips-menu-open{overflow:hidden}
 
 <hr>
 <section class="section">
-<h3 id="receiveSection">Receive Vehicle</h3>
+<h3 id="ips-vehicle-receiving"><span id="receiveSection">Vehicle Receiving</span></h3>
 
 <label>Ticket Type</label>
 <select id="received_ticket_type">
@@ -1060,7 +1137,7 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261219-same-look-v7"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v7"></script>
+<script src="/static/offline-work-v2.js?v=20261219-same-look-v8"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v8"></script>
 </body>
 </html>

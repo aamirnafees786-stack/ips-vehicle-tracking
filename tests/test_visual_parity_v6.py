@@ -21,7 +21,7 @@ def test_menu_white_readable_online_names_order():
                   "ENABLE FINGERPRINT UNLOCK","BACK TO ONLINE IPS","⏻ LOCK"]:
         assert extra in JS
     assert "ips-menu-logout" in HTML and "#fff0f0" in HTML
-    assert "Online only" in JS and "disabled aria-disabled" in JS
+    assert "ips-menu-online-only" in JS and "disabled aria-disabled" in JS
 
 def test_no_role_overlap_menu_in_header():
     assert ".workspace-top{position:static" in HTML
@@ -56,8 +56,8 @@ def test_pin_page_no_duplicate_username_short_hint():
     assert 'id="resetOfflineStorageButton"' in HTML
 
 def test_faster_auto_switch_and_v7():
-    assert "setInterval(checkConnection, 3000)" in APP
+    assert "setInterval(checkConnection, 2000)" in APP
     assert "failures >= 1 && !navigator.onLine" in APP
-    assert "20261219-same-look-v7" in HTML and "20261219-same-look-v7" in SW
+    assert "20261219-same-look-v8" in HTML and "20261219-same-look-v8" in SW
     assert "same-look-v6" not in HTML and "same-look-v6" not in SW
     assert '"manage_ticket_settings": has_permission("manage_ticket_settings")' in APP

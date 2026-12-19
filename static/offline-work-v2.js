@@ -39,7 +39,7 @@ function buildOfflineCornerMenu(canPermission, cfg) {
     if (show) items.push(`<button type="button" class="menu-link" data-jump="${jumpId}">${label}</button>`);
   };
   const onlineOnly = (label, show) => {
-    if (show) items.push(`<button type="button" class="menu-link" disabled aria-disabled="true">${label} <span class="ips-menu-online-only">Online only</span></button>`);
+    if (show) items.push(`<button type="button" class="menu-link" disabled aria-disabled="true">${label} <span class="ips-menu-online-only">online</span></button>`);
   };
   // Same names and order as the online dashboard corner menu.
   jump("ACCOUNT APPROVALS", "phase5ApprovalsSection", isGm);
@@ -211,6 +211,11 @@ function showMessage(message, type = "auto") {
   // Do not re-show the identical message on refresh/sync retries: keep
   // the original auto-hide timer so it cannot stay on screen forever.
   if (!target.hidden && target.textContent === rendered && target._ipsAutoHide) return;
+  // A different success/info message must not replace (and re-time) one
+  // already showing: refresh/sync chatter after unlock otherwise kept
+  // the banner alive well past 4 seconds on the phone.
+  if ((type === "success" || type === "info") && !target.hidden &&
+      target._ipsAutoHide) return;
   target.hidden = false;
   target.classList.remove("hidden");
   target.classList.remove("status-success", "status-error", "status-info");
@@ -226,6 +231,17 @@ function showMessage(message, type = "auto") {
       target._ipsAutoHide = null;
     }, 4000);
   }
+}
+
+// Hide the workspace banner immediately (badge flips online / auto-return
+// starts, or locking) instead of leaving a stale success message behind.
+let ipsUnlockMessageShown = false;
+function hideWorkspaceMessage() {
+  const target = $("message");
+  if (!target) return;
+  if (target._ipsAutoHide) clearTimeout(target._ipsAutoHide);
+  target._ipsAutoHide = null;
+  target.hidden = true;
 }
 
 const LAST_USERNAME_KEY = "ips_offline_last_username";
@@ -301,6 +317,9 @@ async function prefillLockUsername() {
 
 function clearUnlockedWorkspace(message) {
   stopOfflineBarcodeScanner();
+  ipsUnlockMessageShown = false;
+  hideWorkspaceMessage();
+  if ($("ipsOfflineBellRoot")) $("ipsOfflineBellRoot").hidden = true;
   const lockedUsername = currentUsername;
   currentKey=null;
   currentSalt=null;
@@ -899,10 +918,118 @@ function renderParkingMonitoringSnapshot() {
   active.forEach(v=>{const card=document.createElement("div");card.className="vehicle";const p=document.createElement("p");const age=aged.find(x=>String(x.id)===String(v.id));p.textContent=["Ticket: "+(v.ticket_number||"-"),"Plate: "+(v.plate_number||"-"),v.guest_name,v.room_number,v.parking_location,age?"Parked "+age.ageDays+" days":"",v.received_ticket_type==="without_ticket"?"WITHOUT TICKET":""].filter(Boolean).join(" — ");card.append(p);host.append(card);});
 }
 
+// Valet quick actions: same four big buttons, order and permission
+// gates as the online dashboard, linking to the existing offline pages
+// (conditions opens Vehicle Records, exactly like the online anchor).
+function renderOfflineQuickActions() {
+  const host = $("offlineQuickActions");
+  if (!host) return;
+  const role = config().role || "";
+  const actions = [];
+  if (role === "Valet Staff" && permission("use_barcode_scanner") && permission("use_qr_scanner")) {
+    actions.push(["CENTRAL BARCODE SCANNER", "phase6ScannerSection", "ips-quick-scanner"]);
+  }
+  if (role === "Valet Staff" && permission("use_photo_plate_scanner")) {
+    actions.push(["SMART NUMBER PLATE SCANNER", "phase6PlateSection", ""]);
+  }
+  if (role === "Valet Staff" && permission("edit_payments")) {
+    actions.push(["PAYMENT STATUS", "paymentUpdateSection", ""]);
+  }
+  if (role === "Valet Staff" && permission("view_condition_reports")) {
+    actions.push(["VEHICLE CONDITIONS", "offlineVehicleRecords", ""]);
+  }
+  host.replaceChildren();
+  host.hidden = !actions.length;
+  actions.forEach(([label, targetId, className]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    if (className) button.className = className;
+    button.textContent = label;
+    button.setAttribute("data-jump", targetId);
+    button.addEventListener("click", () => {
+      const target = $(targetId);
+      if (!target) return;
+      if (window.IPSOfflineShell && window.IPSOfflineShell.activateFor) {
+        window.IPSOfflineShell.activateFor(target);
+      }
+      target.scrollIntoView({behavior: "smooth", block: "start"});
+    });
+    host.append(button);
+  });
+}
+
+// Recently Parked Cars (Valet only, like online): latest 5 still-parked
+// vehicles from the cached snapshot, newest first.
+function renderOfflineRecentlyParked() {
+  const section = $("offlineRecentlyParked");
+  const host = $("offlineRecentlyParkedRows");
+  if (!section || !host || !vaultData) return;
+  const isValet = (config().role || "") === "Valet Staff";
+  section.hidden = !isValet;
+  if (!isValet) { host.replaceChildren(); return; }
+  const recent = (vaultData.vehicles || [])
+    .filter(v => !v.delivery_time || v.offline_delivery_pending)
+    .slice()
+    .sort((a, b) => String(b.received_time || "").localeCompare(String(a.received_time || "")) ||
+      (Number(b.id) || 0) - (Number(a.id) || 0))
+    .slice(0, 5);
+  if ($("offlineRecentlyParkedCount")) {
+    $("offlineRecentlyParkedCount").textContent = String(recent.length);
+  }
+  host.replaceChildren();
+  if (!recent.length) {
+    const empty = document.createElement("p");
+    empty.className = "ips-recently-parked-empty";
+    empty.textContent = "No recently parked vehicles.";
+    host.append(empty);
+    return;
+  }
+  const table = document.createElement("table");
+  const thead = document.createElement("thead");
+  const head = document.createElement("tr");
+  ["Ticket", "Plate", "Emirate", "Vehicle", "Received Time"].forEach(label => {
+    const th = document.createElement("th"); th.textContent = label; head.append(th);
+  });
+  thead.append(head); table.append(thead);
+  const tbody = document.createElement("tbody");
+  recent.forEach(v => {
+    const tr = document.createElement("tr");
+    [v.ticket_number || "-",
+     [v.plate_code, v.plate_number].filter(Boolean).join(" ") || "-",
+     v.emirate || "-",
+     v.vehicle_model || v.car_type || "-",
+     v.received_time ? String(v.received_time).replace("T", " ").slice(0, 16) : "-"
+    ].forEach(value => {
+      const td = document.createElement("td"); td.textContent = String(value); tr.append(td);
+    });
+    tbody.append(tr);
+  });
+  table.append(tbody);
+  host.append(table);
+}
+
+// Notification bell with red unread count from the cached snapshot,
+// same look/place as the online injected bell.
+function updateOfflineBell() {
+  const root = $("ipsOfflineBellRoot");
+  const count = $("ipsOfflineBellCount");
+  if (!root || !count) return;
+  const unlocked = !!vaultData && !$("workspace").classList.contains("hidden");
+  root.hidden = !unlocked;
+  if (!unlocked) return;
+  const notifications = (vaultData.feature_snapshot || {}).notifications || [];
+  const unread = notifications.filter(row => !row.is_read).length;
+  count.textContent = String(unread);
+  count.hidden = unread <= 0;
+}
+
 function renderOfflineDashboard() {
   try { updateDubaiClock(); buildOfflineCornerMenu(permission, config()); } catch(e) {}
 
   if (!vaultData) return;
+  renderOfflineQuickActions();
+  renderOfflineRecentlyParked();
+  updateOfflineBell();
   renderParkingMonitoringSnapshot();
   const vehicles = vaultData.vehicles || [];
   const total = vehicles.length;
@@ -983,7 +1110,7 @@ function renderOfflineVehicleRecords(filtered) {
   if (note) {
     note.hidden = all.length <= CAP;
     note.textContent = all.length > CAP
-      ? "Showing latest " + CAP + " of " + all.length + " saved vehicle records. Use Vehicle Search above to narrow the list."
+      ? "Showing latest " + CAP + " of " + all.length + " saved vehicle records. Use Vehicle Search from the menu to narrow the list."
       : "";
   }
   host.replaceChildren();
@@ -1111,7 +1238,7 @@ function renderOfflineVehicleRecords(filtered) {
       button.setAttribute("aria-disabled", "true");
       button.title = "Available when online";
       const tag = document.createElement("span");
-      tag.className = "ips-record-online-only-tag"; tag.textContent = " Online only";
+      tag.className = "ips-record-online-only-tag"; tag.textContent = " online";
       button.append(tag);
     };
     const showDetail = renderer => {
@@ -1326,8 +1453,8 @@ function renderVehicles(list) {
     div.appendChild(operational);
     if (permission("view_vehicle_records")) {
       const printButton=document.createElement("button");
-      printButton.type="button"; printButton.className="secondary";
-      printButton.textContent="Print Cached Ticket";
+      printButton.type="button";
+      printButton.textContent="Print Ticket";
       printButton.addEventListener("click",()=>printCachedVehicleTicket(vehicle));
       div.appendChild(printButton);
     }
@@ -1336,12 +1463,16 @@ function renderVehicles(list) {
       button.addEventListener("click",()=>{
         $("delivery_vehicle_id").value=vehicle.id; loadGuestValuablesDelivery(vehicle.id);
         $("selectedVehicle").textContent="Selected: "+(vehicle.ticket_number || "-")+" / "+(vehicle.plate_number || "-");
-        $("delivery_vehicle_id").scrollIntoView({behavior:"smooth"});
+        const deliveryTarget=$("deliverySection");
+        if(window.IPSOfflineShell && window.IPSOfflineShell.activateFor && deliveryTarget) {
+          window.IPSOfflineShell.activateFor(deliveryTarget);
+        }
+        if(deliveryTarget) deliveryTarget.scrollIntoView({behavior:"smooth",block:"start"});
       }); div.appendChild(button);
     }
     if (permission("view_condition_reports") || permission("guest_valuables")) {
       const toggle=document.createElement("button"); toggle.type="button"; toggle.className="secondary";
-      toggle.textContent="View Cached Condition & Valuables";
+      toggle.textContent="View Condition & Valuables";
       const panel=document.createElement("div"); panel.hidden=true;
       toggle.addEventListener("click",()=>{
         panel.hidden=!panel.hidden;
@@ -1384,7 +1515,7 @@ function renderVehicles(list) {
       const historyButton=document.createElement("button");
       historyButton.type="button";
       historyButton.className="secondary";
-      historyButton.textContent="View Cached Vehicle History";
+      historyButton.textContent="View Vehicle History";
       const historyPanel=document.createElement("div");
       historyPanel.hidden=true;
       historyButton.addEventListener("click",()=>{
@@ -2499,6 +2630,7 @@ async function queuePhase5Operation(operationType, data) {
 
 function renderPhase5Snapshot() {
   if (!vaultData) return;
+  updateOfflineBell();
   const snapshot = vaultData.feature_snapshot || {};
   const permissions = config().permissions || {};
   const canManage = !!permissions.manage_staff;
@@ -3378,10 +3510,15 @@ async function finishUnlock(serverConfig, createdOfflineStorage) {
   renderPhase5Snapshot();
   searchVehicles();
   window.dispatchEvent(new CustomEvent("ips-offline-v2-unlocked"));
-  if (createdOfflineStorage) {
-    showMessage("First time setup complete for " + currentUsername + ". Data downloads automatically.");
-  } else {
-    showMessage("Secure offline storage unlocked successfully.");
+  // Show the unlock banner once per unlock only; refresh/sync/render
+  // cycles after it must never bring it back.
+  if (!ipsUnlockMessageShown) {
+    ipsUnlockMessageShown = true;
+    if (createdOfflineStorage) {
+      showMessage("First time setup complete for " + currentUsername + ". Data downloads automatically.");
+    } else {
+      showMessage("Secure offline storage unlocked successfully.");
+    }
   }
   announceVaultOpen();
   updateFingerprintMenuButton();
@@ -3529,6 +3666,7 @@ async function resetOfflineStorage() {
 
 function scheduleAutoReturnOnline(message) {
   if(ipsAutoReturning || ipsAutoReturnTimer) return;
+  hideWorkspaceMessage();
   updateConnection(true);
   showMessage(message || "Back online — synced. Opening online IPS…", "success");
   ipsAutoReturnTimer=setTimeout(()=>{
@@ -3556,7 +3694,7 @@ async function recoverWhenOnline() {
   }
   recoveryBusy = true;
   const controller = ("AbortController" in window) ? new AbortController() : null;
-  const pingTimeout = controller ? setTimeout(()=>controller.abort(), 4000) : null;
+  const pingTimeout = controller ? setTimeout(()=>controller.abort(), 2500) : null;
   try {
     const pingResponse = await fetch("/api/offline-ping", {
       credentials: "same-origin",
@@ -3642,7 +3780,7 @@ async function recoverWhenOnline() {
       updateConnection(false);
     }
     // Keep the offline workspace open while the server is unreachable.
-    // The 5-second ping retries automatically when internet returns.
+    // The 2-second ping retries automatically when internet returns.
   } finally {
     if (pingTimeout) clearTimeout(pingTimeout);
     recoveryBusy = false;
@@ -3702,13 +3840,14 @@ function start() {
   });
 
   window.addEventListener("online",()=>{
+    hideWorkspaceMessage();
     updateConnection();
     if (!$("workspace") || $("workspace").classList.contains("hidden")) {
       prefillLockUsername();
     }
     recoverWhenOnline();
   });
-  window.setInterval(recoverWhenOnline, 5000);
+  window.setInterval(recoverWhenOnline, 2000);
   window.addEventListener("offline",()=>{
     ipsWasOffline=true;
     ipsRememberOfflinePeriod();
@@ -3756,6 +3895,14 @@ function start() {
       }
     });
     $("unlockButton").addEventListener("click",unlockOrCreate);
+    $("ipsOfflineBell")?.addEventListener("click",()=>{
+      const target=$("phase5NotificationsSection");
+      if(!target) return;
+      if(window.IPSOfflineShell && window.IPSOfflineShell.activateFor) {
+        window.IPSOfflineShell.activateFor(target);
+      }
+      target.scrollIntoView({behavior:"smooth",block:"start"});
+    });
     $("resetOfflineStorageButton")?.addEventListener("click",resetOfflineStorage);
     $("fingerprintUnlockButton")?.addEventListener("click",unlockWithFingerprint);
     // Delegated: buildOfflineCornerMenu rewrites the menu panel HTML on

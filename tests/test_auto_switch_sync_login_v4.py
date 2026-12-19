@@ -8,7 +8,7 @@ HTML = (ROOT / "static" / "offline-work-v2.html").read_text()
 
 
 def test_online_pages_switch_offline_automatically_fast():
-    assert "setInterval(checkConnection, 3000)" in APP
+    assert "setInterval(checkConnection, 2000)" in APP
     assert 'window.addEventListener("offline"' in APP
     assert 'window.location.replace("/offline-work-v2")' in APP
     assert 'window.addEventListener("focus", checkConnection)' in APP
@@ -22,7 +22,7 @@ def test_offline_shell_auto_returns_online_after_ping_and_sync():
     assert "let ipsWasOffline = !navigator.onLine || ipsHadOfflinePeriod();" in JS
     assert "function scheduleAutoReturnOnline(message)" in JS
     assert "}, 800);" in JS  # badge/message visible briefly
-    assert "window.setInterval(recoverWhenOnline, 5000);" in JS
+    assert "window.setInterval(recoverWhenOnline, 2000);" in JS
     block = JS[JS.index("async function recoverWhenOnline()"):JS.index("\nfunction start()")]
     assert 'fetch("/api/offline-ping"' in block  # ping-confirmed, not just navigator.onLine
     assert "const synced = await syncQueue();" in block  # auto-sync before return
@@ -68,7 +68,7 @@ def test_amir_fake_account_does_not_interfere_and_v5():
     # fake 'Amir' vault is a separate record and is never auto-used.
     assert "prefillLockUsername" in JS
     assert "ips-username-readonly" in JS or "ips-username-readonly" in HTML
-    assert "20261219-same-look-v7" in HTML
-    assert "20261219-same-look-v7" in SW
+    assert "20261219-same-look-v8" in HTML
+    assert "20261219-same-look-v8" in SW
     assert "same-look-v6" not in HTML and "same-look-v6" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41 preserved
