@@ -33,16 +33,19 @@ function setupShell() {
   else { if(message) workspace.prepend(message); workspace.append(host); }
   function move(node,page){ if(node && pages[page]) pages[page].append(node); }
   move($("offlineSummary"),"dashboard"); // account/Welcome/clock stay in workspace-top, like online
-  ["searchButton","searchResults","phase6ScannerSection","phase6PlateSection","phase6ReportsSection"].forEach(id=>move($(id),"vehicles"));
-  // Search controls are preceded by a heading and input in the original markup.
-  ["searchIntro","searchModeLabel","searchMode","searchInputLabel","searchInput"].forEach(id=>move($(id),"vehicles"));
-  const searchHeading=[...workspace.querySelectorAll("h3")].find(n=>n.textContent.trim()==="Vehicle Search");
-  if(searchHeading && pages.vehicles.firstChild) pages.vehicles.insertBefore(searchHeading,pages.vehicles.firstChild);
-  else if(searchHeading) move(searchHeading,"vehicles");
-  // Keep Vehicle Search in the online order: heading, intro, fields, button, results.
+  ["phase6ScannerSection","phase6PlateSection","phase6ReportsSection"].forEach(id=>move($(id),"vehicles"));
+  // Vehicle Search belongs on the dashboard, like the online app:
+  // dashboard = stat cards + staff report + vehicle search + vehicle records.
+  const searchBlock=document.createElement("div"); searchBlock.id="vehicleSearchBlock";
+  const searchHeading=$("searchSection");
+  if(searchHeading) searchBlock.append(searchHeading);
   ["searchIntro","searchModeLabel","searchMode","searchInputLabel","searchInput","searchButton","searchResults"].forEach(id=>{
-    const n=$(id); if(n&&pages.vehicles.contains(n)) pages.vehicles.append(n);
+    const n=$(id); if(n) searchBlock.append(n);
   });
+  pages.dashboard.append(searchBlock);
+  // Vehicle Records last on the dashboard, like online: cards + staff
+  // report + vehicle search + vehicle records at the bottom.
+  move($("offlineVehicleRecords"),"dashboard");
   // Preserve the existing form nodes and IDs; only relocate their containers.
   const sections=[...workspace.querySelectorAll(":scope > section")];
   sections.forEach(section=>{
@@ -58,7 +61,7 @@ function setupShell() {
     phase15PlateScannerSection:"vehicles",phase13VehicleTimelineSection:"vehicles",
     phase12FineCheckSection:"vehicles",phase12MulkiyaSection:"vehicles",
     phase19MulkiyaExpirySection:"vehicles",phase9ArchiveSection:"vehicles",
-    offlineParkingMonitoring:"operations",
+    offlineParkingMonitoring:"operations",guestCheckoutSection:"operations",
     paymentUpdateSection:"operations",shortWaitingOfflineSection:"operations",
     parkingManualOfflineSection:"operations",vehicleObservationOfflineSection:"operations",
     phase14GuestCheckoutHistorySection:"operations",
@@ -68,6 +71,14 @@ function setupShell() {
     phase5ManagerManagementSection:"management",onlineOnlyBoundariesSection:"management"
   };
   Object.entries(pageBySectionId).forEach(([id,page])=>move($(id),page));
+  // Sweep: no feature section may be left stacked outside a shell page.
+  [...workspace.querySelectorAll(":scope > section.section")].forEach(section=>{
+    if(section.id==="offlineSummary" || section.id==="offlineVehicleRecords") return;
+    const h=(section.querySelector("h3")?.textContent||"").trim();
+    if(h==="Pending Sync") move(section,"sync");
+    else if(/Receive|Deliver|Payment|Guest|Waiting|Parking|Observation/.test(h)) move(section,"operations");
+    else move(section,"management");
+  });
   // Permission-based visibility mirrors the complete server permission catalog.
   // These are UI gates only; every online sync endpoint rechecks permissions.
   const operationSections=[...pages.operations.querySelectorAll(".section")];
@@ -88,6 +99,10 @@ function setupShell() {
   });
   const setHidden=(id,allowed)=>{const node=$(id);if(node)node.hidden=!allowed;};
   setHidden("offlineStaffReport",has("view_staff_reports"));
+  // Vehicle Records: same role gate as the online dashboard section.
+  setHidden("offlineVehicleRecords",
+    ["admin","GM","IPS Area Manager","Security Staff","Valet Staff"]
+      .includes((window.IPSOfflineV2 && window.IPSOfflineV2.role()) || ""));
   setHidden("phase6ScannerSection",has("use_barcode_scanner")||has("use_qr_scanner"));
   setHidden("phase6PlateSection",has("use_photo_plate_scanner"));
   setHidden("phase6ReportsSection",has("view_reports"));
@@ -113,12 +128,29 @@ function setupShell() {
   setHidden("searchResults",has("search_vehicles")||has("view_all_vehicles"));
   const vehicleCount=$("vehicleCount");
   if(vehicleCount) vehicleCount.hidden=!(has("view_vehicle_records")||has("view_all_vehicles"));
-  function activate(id){
-    Object.entries(pages).forEach(([key,page])=>page.classList.toggle("active",key===id));
+  // Page isolation: like the online app, each feature is its own page.
+  // Non-dashboard pages focus exactly one section; dashboard shows
+  // cards + staff report + vehicle search + vehicle records together.
+  function focusSection(page,target){
+    [...page.children].forEach(child=>child.classList.remove("ips-focus-target"));
+    if(page===pages.dashboard){ page.removeAttribute("data-focus"); return; }
+    let child=target;
+    while(child && child.parentElement!==page) child=child.parentElement;
+    if(!child || child.parentElement!==page){
+      child=[...page.children].find(node=>!node.hidden) || page.firstElementChild;
+    }
+    if(child){ child.classList.add("ips-focus-target"); page.setAttribute("data-focus",child.id||"section"); }
+  }
+  function activate(id,target){
+    Object.entries(pages).forEach(([key,page])=>{
+      page.classList.toggle("active",key===id);
+      if(key===id) focusSection(page,target);
+    });
     try{sessionStorage.setItem("ips_offline_v2_page",id)}catch(_){}
+    window.scrollTo(0,0);
   }
   // Single ONLINE/OFFLINE badge is updated by offline-work-v2.js.
-  function activateFor(target){const page=target&&target.closest?target.closest(".ips-v2-page"):null;if(page)activate(page.id.replace("ipsV2Page-",""));}
+  function activateFor(target){const page=target&&target.closest?target.closest(".ips-v2-page"):null;if(page)activate(page.id.replace("ipsV2Page-",""),target);}
   window.IPSOfflineShell={activate,activateFor};
   // Corner-menu jumps must first open the page that contains the target,
   // otherwise the section stays hidden inside an inactive page.
@@ -126,8 +158,27 @@ function setupShell() {
     const btn=event.target.closest?.("[data-jump]"); if(!btn) return;
     const target=$(btn.getAttribute("data-jump")); if(!target) return;
     const page=target.closest(".ips-v2-page");
-    if(page) activate(page.id.replace("ipsV2Page-",""));
+    if(page) activate(page.id.replace("ipsV2Page-",""),target);
   },true);
+  // Menu panel scrolls internally; backdrop blocks taps/scroll reaching
+  // form controls behind it, and an outside tap closes the menu.
+  const menu=$("offlineCornerMenu");
+  if(menu && !menu.dataset.ipsMenuGuard){
+    menu.dataset.ipsMenuGuard="1";
+    const backdrop=document.createElement("div");
+    backdrop.className="ips-menu-backdrop"; backdrop.hidden=true;
+    document.body.append(backdrop);
+    const syncMenu=()=>{
+      backdrop.hidden=!menu.open;
+      document.body.classList.toggle("ips-menu-open",menu.open);
+    };
+    menu.addEventListener("toggle",syncMenu);
+    backdrop.addEventListener("click",()=>{ menu.open=false; syncMenu(); });
+    document.addEventListener("click",event=>{
+      if(menu.open && !menu.contains(event.target)){ menu.open=false; syncMenu(); }
+    });
+    syncMenu();
+  }
   // Genuinely online-only services: visible in the same shell, clearly
   // marked and disabled offline instead of failing silently.
   const updateOnlineOnly=()=>{

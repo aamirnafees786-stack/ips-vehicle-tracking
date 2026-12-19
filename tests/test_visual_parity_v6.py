@@ -30,14 +30,15 @@ def test_no_role_overlap_menu_in_header():
     assert ".user-welcome .role-green{white-space:nowrap" in HTML
 
 def test_stat_cards_online_size_one_line():
-    assert "grid-template-columns:repeat(3,minmax(0,1fr));gap:16px" in HTML
+    assert "grid-template-columns:repeat(3,minmax(0,1fr))" in HTML
     assert "min-height:112px" in HTML
-    assert "white-space:nowrap;font-size:clamp(10px,2.9vw,13px)" in HTML
+    # v7: labels wrap fully instead of truncating (Total Receivec bug)
+    assert "white-space:normal;overflow:visible;text-overflow:clip" in HTML
     assert "Total Received Cars" in HTML
 
 def test_staff_table_blue_header_all_staff():
     assert "linear-gradient(110deg,#102b46,#28669b)" in HTML
-    assert '"Staff Name", "Focal ID", "Received", "Delivered", "Pending"' in JS
+    assert '"Staff Name", "Focal ID", "Rec.", "Del.", "Pend."' in JS
     assert "(config().staff || []).forEach" in JS
     assert "ips-staff-report-table" in HTML
 
@@ -54,9 +55,9 @@ def test_pin_page_no_duplicate_username_short_hint():
     assert "never stored or checked offline" not in HTML
     assert 'id="resetOfflineStorageButton"' in HTML
 
-def test_faster_auto_switch_and_v6():
+def test_faster_auto_switch_and_v7():
     assert "setInterval(checkConnection, 3000)" in APP
     assert "failures >= 1 && !navigator.onLine" in APP
-    assert "20261219-same-look-v6" in HTML and "20261219-same-look-v6" in SW
-    assert "same-look-v5" not in HTML and "same-look-v5" not in SW
+    assert "20261219-same-look-v7" in HTML and "20261219-same-look-v7" in SW
+    assert "same-look-v6" not in HTML and "same-look-v6" not in SW
     assert '"manage_ticket_settings": has_permission("manage_ticket_settings")' in APP

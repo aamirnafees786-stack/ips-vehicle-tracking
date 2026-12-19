@@ -16,6 +16,14 @@ function updateDubaiClock() {
   } catch (e) {}
 }
 
+// Display-only role label, same mapping as the online Welcome bar
+// (app_postgres.py: 'Admin' if role in ['admin', 'GM']). The internal
+// role/permissions in config() are unchanged.
+function displayRole(role) {
+  if (role === "admin" || role === "GM") return "Admin";
+  return role || "Authorized user";
+}
+
 function buildOfflineCornerMenu(canPermission, cfg) {
   const panel = document.getElementById("offlineMenuPanel");
   if (!panel) return;
@@ -55,8 +63,8 @@ function buildOfflineCornerMenu(canPermission, cfg) {
   jump("EXPORT EXCEL", "phase6ReportsSection", staffReport);
   jump("EXPORT PDF", "phase6ReportsSection", staffReport);
   jump("VEHICLE SEARCH", "searchSection", can("search_vehicles"));
-  jump("VEHICLE RECORDS", "searchSection",
-    ["admin", "GM", "IPS Area Manager", "Security Staff", "Valet Staff"].includes(role) || can("view_vehicle_records"));
+  jump("VEHICLE RECORDS", "offlineVehicleRecords",
+    ["admin", "GM", "IPS Area Manager", "Security Staff", "Valet Staff"].includes(role));
   jump("IPS WORKSPACE", "offlineSummary", true);
   items.push("<hr>");
   // Offline extras, same white menu style.
@@ -153,7 +161,22 @@ let syncAuthorizationBlocked = false;
 // when this page actually saw an offline period first. If the user opens
 // the workspace while already online (to unlock, reset PIN or download
 // data), they must not be bounced back to the dashboard.
-let ipsWasOffline = !navigator.onLine;
+const IPS_OFFLINE_PERIOD_KEY = "ips_offline_period_v1";
+function ipsRememberOfflinePeriod() {
+  try { sessionStorage.setItem(IPS_OFFLINE_PERIOD_KEY, "1"); } catch (_) {}
+}
+function ipsForgetOfflinePeriod() {
+  try { sessionStorage.removeItem(IPS_OFFLINE_PERIOD_KEY); } catch (_) {}
+}
+function ipsHadOfflinePeriod() {
+  try { return sessionStorage.getItem(IPS_OFFLINE_PERIOD_KEY) === "1"; }
+  catch (_) { return false; }
+}
+// Survives reload / pagehide-lock: if this tab saw an offline period and
+// the page reloads while back online, auto-return must still happen
+// instead of demanding the PIN again. A fresh online open has no flag.
+let ipsWasOffline = !navigator.onLine || ipsHadOfflinePeriod();
+if (!navigator.onLine) ipsRememberOfflinePeriod();
 let ipsAutoReturnTimer = null;
 let ipsAutoReturning = false;
 
@@ -184,16 +207,24 @@ function showMessage(message, type = "auto") {
     info: "i"
   };
 
+  const rendered = icons[type] + "  " + text;
+  // Do not re-show the identical message on refresh/sync retries: keep
+  // the original auto-hide timer so it cannot stay on screen forever.
+  if (!target.hidden && target.textContent === rendered && target._ipsAutoHide) return;
   target.hidden = false;
   target.classList.remove("hidden");
   target.classList.remove("status-success", "status-error", "status-info");
   target.classList.add("status-" + type);
   target.setAttribute("role", type === "error" ? "alert" : "status");
   target.setAttribute("aria-live", "polite");
-  target.textContent = icons[type] + "  " + text;
+  target.textContent = rendered;
   if (target._ipsAutoHide) clearTimeout(target._ipsAutoHide);
-  if (type === "success") {
-    target._ipsAutoHide = setTimeout(() => { target.hidden = true; }, 4000);
+  target._ipsAutoHide = null;
+  if (type === "success" || type === "info") {
+    target._ipsAutoHide = setTimeout(() => {
+      target.hidden = true;
+      target._ipsAutoHide = null;
+    }, 4000);
   }
 }
 
@@ -289,6 +320,9 @@ function clearUnlockedWorkspace(message) {
 
   const lockMessage=$("lockMessage");
   if(lockMessage) {
+    if (lockMessage._ipsAutoHide) clearTimeout(lockMessage._ipsAutoHide);
+    lockMessage._ipsAutoHide = null;
+    lockMessage.hidden = false;
     lockMessage.textContent=String(message || "Offline workspace locked. Enter your IPS username and PIN to unlock.");
     lockMessage.classList.remove("status-success","status-error");
     lockMessage.classList.add("status-info");
@@ -311,7 +345,7 @@ function lockForAccountSwitch() {
 
 function updateConnection(forceOnline) {
   const online=forceOnline===undefined ? !!navigator.onLine : !!forceOnline;
-  if(!online) ipsWasOffline=true;
+  if(!online) { ipsWasOffline=true; ipsRememberOfflinePeriod(); }
   const queue=(vaultData && vaultData.queue) || [];
   const hasConflict=queue.some(item=>item.status==="Conflict");
   const hasPending=queue.length>0;
@@ -882,6 +916,7 @@ function renderOfflineDashboard() {
   $("offlineScope").textContent = canReport
     ? "Saved, permission-filtered snapshot. Last downloaded: " + (vaultData.last_vehicle_update || "Not downloaded")
     : "Saved vehicle snapshot only. Staff-wise report is restricted by your account permissions.";
+  renderOfflineVehicleRecords();
   const panel = $("offlineStaffReport");
   panel.hidden = !canReport;
   const rows = $("offlineStaffRows");
@@ -912,7 +947,7 @@ function renderOfflineDashboard() {
   const table = document.createElement("table");
   const thead = document.createElement("thead");
   const head = document.createElement("tr");
-  ["Staff Name", "Focal ID", "Received", "Delivered", "Pending"].forEach(label => {
+  ["Staff Name", "Focal ID", "Rec.", "Del.", "Pend."].forEach(label => {
     const th = document.createElement("th"); th.textContent = label; head.appendChild(th);
   });
   thead.appendChild(head); table.appendChild(thead);
@@ -928,13 +963,243 @@ function renderOfflineDashboard() {
   rows.appendChild(table);
 }
 
+
+// Vehicle Records at the dashboard bottom, same columns/fields/status
+// pills as the online dashboard table, from the cached snapshot.
+// Online-only actions (edit/archive) are disabled and marked, never faked.
+const IPS_VEHICLE_RECORD_ROLES = ["admin", "GM", "IPS Area Manager", "Security Staff", "Valet Staff"];
+function renderOfflineVehicleRecords(filtered) {
+  const section = $("offlineVehicleRecords");
+  const host = $("offlineVehicleRecordRows");
+  if (!section || !host || !vaultData) return;
+  const role = config().role || "";
+  const allowed = IPS_VEHICLE_RECORD_ROLES.includes(role);
+  section.hidden = !allowed;
+  if (!allowed) { host.replaceChildren(); return; }
+  const all = Array.isArray(filtered) ? filtered : (vaultData.vehicles || []);
+  const note = $("offlineVehicleRecordsNote");
+  const CAP = 100;
+  const list = all.slice(0, CAP);
+  if (note) {
+    note.hidden = all.length <= CAP;
+    note.textContent = all.length > CAP
+      ? "Showing latest " + CAP + " of " + all.length + " saved vehicle records. Use Vehicle Search above to narrow the list."
+      : "";
+  }
+  host.replaceChildren();
+  if (!list.length) {
+    const empty = document.createElement("p");
+    empty.className = "ips-vehicle-records-empty";
+    empty.textContent = Array.isArray(filtered)
+      ? "No matching vehicle records in the saved offline snapshot."
+      : "No vehicle records saved on this device yet. Download / Refresh Data while online.";
+    host.append(empty);
+    return;
+  }
+  const showPayment = role === "Valet Staff" && permission("edit_payments");
+  const headers = ["Ticket", "Vehicle", "Received", "Received By", "Delivery",
+    "Vehicle Collected By", "Actual Delivered By", "Status"];
+  if (showPayment) headers.push("Payment Status");
+  headers.push("Action");
+  const table = document.createElement("table");
+  const thead = document.createElement("thead");
+  const head = document.createElement("tr");
+  headers.forEach(label => {
+    const th = document.createElement("th"); th.textContent = label; head.append(th);
+  });
+  thead.append(head); table.append(thead);
+  const tbody = document.createElement("tbody");
+  const dash = value => (value === null || value === undefined || value === "") ? "-" : String(value);
+  const time16 = value => value ? String(value).replace("T", " ").slice(0, 16) : null;
+  const lines = (td, values) => values.forEach((value, index) => {
+    if (index) td.append(document.createElement("br"));
+    td.append(document.createTextNode(value));
+  });
+  const boldLine = (td, label, value) => {
+    td.append(document.createElement("br"));
+    const b = document.createElement("b"); b.textContent = label; td.append(b);
+    td.append(document.createTextNode(" " + value));
+  };
+  list.forEach(v => {
+    const tr = document.createElement("tr");
+    const delivered = !!v.delivery_time && !v.offline_delivery_pending;
+    // Ticket
+    let td = document.createElement("td");
+    td.textContent = v.received_ticket_type === "without_ticket"
+      ? "WITHOUT TICKET" : dash(v.ticket_number);
+    tr.append(td);
+    // Vehicle (same lines as online)
+    td = document.createElement("td");
+    const contact = v.guest_contact_number
+      ? String(v.guest_contact_country_code || "") + String(v.guest_contact_number) : "-";
+    lines(td, [
+      [v.plate_number, v.plate_code].filter(Boolean).join(" ") || "-",
+      dash(v.emirate),
+      ((v.car_type || "") + " " + (v.vehicle_model || "")).trim() + " / " + dash(v.color),
+      "Guest: " + dash(v.guest_name),
+      "Room: " + dash(v.room_number),
+      "Contact: " + dash(v.guest_contact_country) + " " + contact,
+      "Key: " + dash(v.key_status) + " · Issue: " + (v.vehicle_issue || "None"),
+      "Mulkiya: " + dash(v.mulkiya_number) + " · Expiry: " + dash(v.mulkiya_expiry_date),
+      "Parking: " + dash(v.parking_location)
+    ]);
+    if (v.delivery_reason && v.delivery_reason !== "normal_ticket") {
+      const identityLabels = {emirates_id: "Emirates ID", passport: "Passport",
+        driving_licence: "Driving Licence", mobile: "Mobile Number"};
+      boldLine(td, "Delivery Type:",
+        v.delivery_reason === "missing_ticket" ? "Missing / Forgot Ticket" : "Without Ticket");
+      boldLine(td, "Verification:", identityLabels[v.delivery_identity_type] || "-");
+      boldLine(td, "Number:", v.delivery_identity_masked || "-");
+      boldLine(td, "Remarks:", dash(v.delivery_remarks));
+    }
+    tr.append(td);
+    // Received / Received By / Delivery / Collected By / Actual Delivered By
+    td = document.createElement("td"); td.textContent = time16(v.received_time) || "-"; tr.append(td);
+    td = document.createElement("td");
+    lines(td, [dash(v.received_staff_name), dash(v.received_focal_id)]); tr.append(td);
+    td = document.createElement("td");
+    td.textContent = v.offline_delivery_pending
+      ? (time16(v.offline_delivery_time) || "Pending sync")
+      : (time16(v.delivery_time) || "Pending");
+    tr.append(td);
+    td = document.createElement("td"); td.textContent = dash(v.delivery_staff_name); tr.append(td);
+    td = document.createElement("td"); td.textContent = dash(v.delivery_operator_staff_name); tr.append(td);
+    // Status pill + warnings, like online
+    td = document.createElement("td");
+    const pill = document.createElement("span");
+    pill.className = "ips-status " + (delivered ? "ips-status-delivered" : "ips-status-pending");
+    pill.textContent = delivered ? "Delivered" : "Pending";
+    td.append(pill);
+    if (v.offline_delivery_pending) {
+      td.append(document.createElement("br"));
+      const pending = document.createElement("b");
+      pending.textContent = "DELIVERY PENDING SYNC"; td.append(pending);
+    }
+    if (v.guest_checkout_id && !delivered) {
+      td.append(document.createElement("br"));
+      const warning = document.createElement("b");
+      warning.style.color = "#b45309";
+      warning.textContent = "VEHICLE PENDING - GUEST CHECKED OUT"; td.append(warning);
+    }
+    if (role === "admin" || role === "GM") {
+      td.append(document.createElement("br"));
+      td.append(document.createTextNode("Guest: " + dash(v.guest_status)));
+    }
+    tr.append(td);
+    // Payment Status (valet + edit_payments, like online)
+    if (showPayment) {
+      td = document.createElement("td");
+      const strong = document.createElement("strong");
+      strong.textContent = String(v.payment_status || "unpaid")
+        .replace(/_/g, " ").replace(/\b\w/g, ch => ch.toUpperCase());
+      td.append(strong); tr.append(td);
+    }
+    // Action
+    td = document.createElement("td");
+    const actionButton = (label, handler) => {
+      const button = document.createElement("button");
+      button.type = "button"; button.className = "ips-record-action";
+      button.textContent = label;
+      button.addEventListener("click", handler);
+      td.append(button);
+      return button;
+    };
+    const onlineOnlyButton = label => {
+      const button = actionButton(label, () => {});
+      button.disabled = true;
+      button.classList.add("ips-record-online-only");
+      button.setAttribute("aria-disabled", "true");
+      button.title = "Available when online";
+      const tag = document.createElement("span");
+      tag.className = "ips-record-online-only-tag"; tag.textContent = " Online only";
+      button.append(tag);
+    };
+    const showDetail = renderer => {
+      const detail = $("offlineVehicleRecordDetail");
+      if (!detail) return;
+      renderer(detail);
+      detail.scrollIntoView({behavior: "smooth", block: "start"});
+    };
+    if (permission("view_all_vehicles")) {
+      actionButton("Vehicle History", () =>
+        showDetail(hostEl => renderCachedVehicleHistory(v, hostEl)));
+    }
+    if (permission("view_condition_reports")) {
+      actionButton("Vehicle Conditions / Damage Reports", () =>
+        showDetail(hostEl => renderCachedVehicleCondition(v, hostEl)));
+    }
+    if (!delivered && !v.offline_delivery_pending && permission("operate")) {
+      const deliver = actionButton("Deliver Vehicle", () => {
+        $("delivery_vehicle_id").value = v.id;
+        loadGuestValuablesDelivery(v.id);
+        $("selectedVehicle").textContent =
+          "Selected: " + (v.ticket_number || "-") + " / " + (v.plate_number || "-");
+        const target = $("deliverySection");
+        if (window.IPSOfflineShell && window.IPSOfflineShell.activateFor && target) {
+          window.IPSOfflineShell.activateFor(target);
+        }
+        if (target) target.scrollIntoView({behavior: "smooth", block: "start"});
+      });
+      deliver.className = "ips-deliver-action";
+    } else if (delivered) {
+      const start = Date.parse(v.received_time || "");
+      const end = Date.parse(v.delivery_time || "");
+      const hours = (Number.isFinite(start) && Number.isFinite(end))
+        ? Math.round(((end - start) / 3600000) * 100) / 100 : "N/A";
+      const span = document.createElement("span");
+      span.textContent = hours + " hours"; td.append(span);
+    }
+    if (permission("edit_vehicle_records") ||
+        permission("edit_other_staff_guest_payment_details")) {
+      onlineOnlyButton("Edit / Payment");
+    }
+    if (permission("archive_vehicle_records") && role !== "Valet Staff") {
+      onlineOnlyButton("Archive Vehicle");
+    }
+    if (permission("archive_payments") && role !== "Valet Staff" &&
+        !v.payment_archived &&
+        (v.payment_amount !== null && v.payment_amount !== undefined ||
+         v.payment_method || v.payment_reference)) {
+      onlineOnlyButton("Archive Payment");
+    }
+    tr.append(td);
+    tbody.append(tr);
+  });
+  table.append(tbody);
+  host.append(table);
+}
+
+function renderCachedVehicleCondition(vehicle, host) {
+  host.replaceChildren();
+  const heading = document.createElement("strong");
+  heading.textContent = "Vehicle Condition / Damage Reports — " +
+    (vehicle.ticket_number || "WITHOUT TICKET");
+  host.append(heading);
+  const reports = (vehicle.offline_details || {}).condition_reports || [];
+  if (!reports.length) {
+    const empty = document.createElement("p");
+    empty.textContent = "No cached condition reports.";
+    host.append(empty);
+    return;
+  }
+  reports.forEach(report => {
+    const row = document.createElement("p");
+    row.textContent = [report.report_stage, report.condition_label, report.remarks,
+      report.created_by, report.created_at].filter(Boolean).join(" — ");
+    host.append(row);
+    if (Array.isArray(report.damage_marks) && report.damage_marks.length) {
+      renderConditionDamageDiagram(report, host);
+    }
+  });
+}
+
 function showVaultStatus() {
   if ($("paymentUpdateSection")) {
     $("paymentUpdateSection").hidden = !permission("edit_payments");
     if (vaultData && permission("edit_payments")) renderPaymentChoices();
   }
   $("account").textContent=currentUsername;
-  if ($("ipsWelcomeRole")) $("ipsWelcomeRole").textContent="ROLE: "+(config().role || "Authorized user");
+  if ($("ipsWelcomeRole")) $("ipsWelcomeRole").textContent="ROLE: "+displayRole(config().role);
   $("vehicleCount").textContent=
     "Saved vehicles: "+(vaultData.vehicles || []).length;
   $("lastUpdate").textContent=
@@ -1156,6 +1421,7 @@ function searchVehicles() {
   });
   const visible = rawQuery ? matches : matches.slice(0, 30);
   renderVehicles(visible);
+  renderOfflineVehicleRecords(rawQuery ? matches : null);
   if (rawQuery && !matches.length) {
     showMessage("No matching vehicle in the saved offline snapshot. Refresh vehicle data while online.");
   } else if (rawQuery) {
@@ -3121,12 +3387,18 @@ async function finishUnlock(serverConfig, createdOfflineStorage) {
   updateFingerprintMenuButton();
 
   if(serverConfig && navigator.onLine) {
-    await refreshOfflineData(true);
-    if(vaultData.queue.length) {
-      const synced = await syncQueue();
-      if (synced && !(vaultData.queue || []).length) await recoverWhenOnline();
-    } else {
-      await recoverWhenOnline();
+    // A refresh/sync failure here must never fail the unlock itself or
+    // leave a half-locked workspace; recovery retries automatically.
+    try {
+      await refreshOfflineData(true);
+      if(vaultData.queue.length) {
+        const synced = await syncQueue();
+        if (synced && !(vaultData.queue || []).length) await recoverWhenOnline();
+      } else {
+        await recoverWhenOnline();
+      }
+    } catch (_) {
+      recoverWhenOnline();
     }
   }
 }
@@ -3261,8 +3533,10 @@ function scheduleAutoReturnOnline(message) {
   showMessage(message || "Back online — synced. Opening online IPS…", "success");
   ipsAutoReturnTimer=setTimeout(()=>{
     ipsAutoReturnTimer=null;
-    if(!navigator.onLine) { ipsWasOffline=true; updateConnection(); return; }
+    if(!navigator.onLine) { ipsWasOffline=true; ipsRememberOfflinePeriod(); updateConnection(); return; }
     ipsAutoReturning=true;
+    ipsWasOffline=false;
+    ipsForgetOfflinePeriod();
     window.location.replace("/");
   }, 800);
 }
@@ -3302,7 +3576,7 @@ async function recoverWhenOnline() {
       }
       return;
     }
-    if (!pingResponse.ok) { ipsWasOffline=true; updateConnection(false); return; }
+    if (!pingResponse.ok) { ipsWasOffline=true; ipsRememberOfflinePeriod(); updateConnection(false); return; }
     onlineSessionExpired = false;
     const ping = await pingResponse.json();
     if (ping.csrf_token) {
@@ -3348,18 +3622,25 @@ async function recoverWhenOnline() {
           return;
         }
       } else if (ipsWasOffline) {
-        await refreshOfflineData(true);
+        // Ping already confirmed online and the queue is empty: a data
+        // refresh failure must not block the automatic return.
+        try { await refreshOfflineData(true); } catch (_) {}
       }
     }
     updateConnection(true);
     if (ipsWasOffline) {
-      ipsWasOffline=false;
       scheduleAutoReturnOnline("Back online — synced. Opening online IPS…");
     }
   } catch (error) {
     if (error && (error.status===401 || error.status===403)) syncAuthorizationBlocked = true;
-    ipsWasOffline=true;
-    updateConnection(false);
+    // Only a genuinely unreachable server counts as still-offline; do
+    // not flip the badge OFFLINE for other recovery errors.
+    if (!navigator.onLine || (error && error.name === "AbortError") ||
+        (error && error instanceof TypeError)) {
+      ipsWasOffline=true;
+      ipsRememberOfflinePeriod();
+      updateConnection(false);
+    }
     // Keep the offline workspace open while the server is unreachable.
     // The 5-second ping retries automatically when internet returns.
   } finally {
@@ -3430,6 +3711,7 @@ function start() {
   window.setInterval(recoverWhenOnline, 5000);
   window.addEventListener("offline",()=>{
     ipsWasOffline=true;
+    ipsRememberOfflinePeriod();
     if(ipsAutoReturnTimer){ clearTimeout(ipsAutoReturnTimer); ipsAutoReturnTimer=null; }
     updateConnection();
     if (!$("workspace") || $("workspace").classList.contains("hidden")) {
@@ -3446,6 +3728,11 @@ function start() {
   });
   window.addEventListener("pagehide",()=>{
     stopOfflineBarcodeScanner();
+    // Leaving for the online dashboard (auto-return) is not a lock
+    // event, and a reload after an offline period keeps the persisted
+    // offline-period flag so recovery still returns online instead of
+    // demanding the PIN again while ONLINE.
+    if (ipsAutoReturning || ipsAutoReturnTimer) return;
     if(currentKey && vaultData) {
       clearUnlockedWorkspace("Offline workspace locked after leaving this page. Enter your IPS username and PIN to unlock again.");
     }
@@ -3462,6 +3749,12 @@ function start() {
 
   openDatabase().then(database=>{
     db=database;
+    document.addEventListener("click",event=>{
+      if (event.target.closest && event.target.closest("#menuOnlineBtn")) {
+        ipsWasOffline=false;
+        ipsForgetOfflinePeriod();
+      }
+    });
     $("unlockButton").addEventListener("click",unlockOrCreate);
     $("resetOfflineStorageButton")?.addEventListener("click",resetOfflineStorage);
     $("fingerprintUnlockButton")?.addEventListener("click",unlockWithFingerprint);

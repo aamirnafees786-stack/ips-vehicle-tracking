@@ -348,6 +348,84 @@ main:has(#lockSection.hidden) > small{display:none!important}
 #usernameFieldWrap[hidden]{display:none!important}
 @media(max-width:650px){.ips-corner-menu{top:12px;right:12px}#ipsOfflineBrand{padding-right:64px}
  #offlineStaffReport{padding:11px}.ips-staff-report-table table{min-width:560px}}
+
+/* ===== V7 fixes: labels, staff table fit, menu scroll, page isolation ===== */
+/* Stat cards mirror online .stats/.stat exactly (desktop values here,
+   phone 2-column layout in the max-width:650px block below, same
+   breakpoint as online). */
+.ips-stat-cards{gap:16px}
+#offlineSummary .ips-stat-card{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px 12px;overflow:visible}
+#offlineSummary .ips-stat-card span{white-space:normal;overflow:visible;text-overflow:clip;
+  font-size:13px;letter-spacing:normal;line-height:1.3;text-align:center;overflow-wrap:break-word}
+.ips-staff-report-table{overflow-x:hidden}
+.ips-staff-report-table table{min-width:0;width:100%;table-layout:fixed}
+.ips-staff-report-table th,.ips-staff-report-table td{padding:9px 4px;font-size:11px;
+  white-space:normal;overflow-wrap:break-word;vertical-align:top}
+.ips-staff-report-table th:nth-child(1),.ips-staff-report-table td:nth-child(1){width:30%}
+.ips-staff-report-table th:nth-child(2),.ips-staff-report-table td:nth-child(2){width:22%}
+.ips-staff-report-table th:nth-child(3),.ips-staff-report-table td:nth-child(3){width:16%}
+.ips-staff-report-table th:nth-child(4),.ips-staff-report-table td:nth-child(4){width:17%}
+.ips-staff-report-table th:nth-child(5),.ips-staff-report-table td:nth-child(5){width:15%}
+.ips-corner-menu{z-index:2000}
+.ips-corner-menu-panel{max-height:min(72vh,calc(100dvh - 96px));overflow-y:auto;
+  overscroll-behavior:contain;-webkit-overflow-scrolling:touch;z-index:2000}
+.ips-menu-backdrop{position:fixed;inset:0;z-index:1900;background:rgba(16,43,70,.28)}
+body.ips-menu-open{overflow:hidden}
+.ips-v2-page[data-focus]>*:not(.ips-focus-target){display:none!important}
+@media(max-width:650px){.ips-staff-report-table table{min-width:0}
+ #offlineStaffReport{padding:10px 6px}}
+/* V7 amendment: phone stat cards = online phone layout (2 columns,
+   Total Received Cars + Currently Parked, Total Delivered below left;
+   same gap/padding/label/number sizes as online @media(max-width:650px)). */
+@media(max-width:650px){
+ .ips-stat-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+ #offlineSummary .ips-stat-card{min-height:96px;padding:15px 7px;border-radius:12px}
+ #offlineSummary .ips-stat-card span{font-size:12px}
+ #offlineSummary .ips-stat-card strong{font-size:26px}
+}
+
+/* V7 amendment: Vehicle Records at dashboard bottom, same table look
+   as online .ips-vehicle-records (blue header, status pills, wide
+   table scrolls sideways on phone like online). */
+#offlineVehicleRecords{margin:24px 0;padding:18px;border:1px solid #dce6ee;
+  border-radius:18px;background:linear-gradient(145deg,#f4f8fb,#fff);
+  box-shadow:0 10px 26px rgba(16,43,70,.065)}
+#offlineVehicleRecords h3{margin:0 0 15px;padding:13px 15px;
+  border-left:5px solid #328342;border-radius:9px;color:#173e5c;
+  background:linear-gradient(110deg,#eaf2f8,#fff)}
+.ips-vehicle-records-table{overflow-x:auto;border:1px solid #dce6ee;
+  border-radius:12px;background:#fff;-webkit-overflow-scrolling:touch}
+.ips-vehicle-records-table table{width:100%;min-width:1120px;
+  border-collapse:separate;border-spacing:0}
+.ips-vehicle-records-table th{padding:13px 12px;color:#fff;text-align:left;
+  white-space:nowrap;background:linear-gradient(110deg,#102b46,#28669b)}
+.ips-vehicle-records-table td{padding:13px 12px;border-bottom:1px solid #e8eef3;
+  color:#29465d;vertical-align:top;line-height:1.65}
+.ips-vehicle-records-table tbody tr:nth-child(even){background:#f6f9fc}
+.ips-vehicle-records-table td b{color:#173e5c}
+.ips-status{display:inline-block;padding:5px 11px;border-radius:20px;
+  font-size:12px;font-weight:700;white-space:nowrap}
+.ips-status-delivered{color:#246b37;border:1px solid #c9e2d0;background:#eaf6ed}
+.ips-status-pending{color:#986515;border:1px solid #f0dfb9;background:#fff6df}
+#workspace .ips-record-action{display:block;width:auto;text-align:left;
+  padding:2px 0;margin:2px 0;border:0;background:transparent;background-image:none;
+  box-shadow:none;color:#28669b;font-size:13px;font-weight:600;cursor:pointer;
+  white-space:nowrap}
+#workspace .ips-record-action:hover{text-decoration:underline}
+#workspace .ips-deliver-action{display:inline-block;padding:9px 13px;border-radius:8px;
+  color:#fff;font-size:13px;font-weight:700;white-space:nowrap;border:0;cursor:pointer;
+  background:linear-gradient(120deg,#246b37,#328342);
+  box-shadow:0 4px 10px rgba(50,131,66,.15)}
+#workspace .ips-record-online-only{color:#8aa0b4;cursor:not-allowed}
+#workspace .ips-record-online-only:hover{text-decoration:none}
+.ips-record-online-only-tag{font-size:10px;font-weight:800;color:#b32626;letter-spacing:.4px}
+.ips-vehicle-records-empty{padding:16px;color:#52677d;font-weight:600}
+.ips-vehicle-records-note{margin:10px 2px 0;color:#52677d;font-size:12px}
+#offlineVehicleRecordDetail{margin-top:14px}
+@media(max-width:650px){
+ #offlineVehicleRecords{padding:11px;border-radius:14px}
+ .ips-vehicle-records-table table{min-width:1050px}
+}
 </style>
 </head>
 <body>
@@ -464,6 +542,13 @@ main:has(#lockSection.hidden) > small{display:none!important}
 <input id="searchInput" autocomplete="off" placeholder="Enter plate, ticket, guest name or room">
 <button id="searchButton">Search Vehicles</button>
 <div id="searchResults" aria-live="polite"></div>
+
+<section class="section ips-vehicle-records" id="offlineVehicleRecords" hidden>
+<h3 id="ips-vehicle-records">Vehicle Records</h3>
+<div id="offlineVehicleRecordRows" class="tablewrap ips-vehicle-records-table" aria-live="polite"></div>
+<p id="offlineVehicleRecordsNote" class="ips-vehicle-records-note" hidden></p>
+<div id="offlineVehicleRecordDetail" aria-live="polite"></div>
+</section>
 
 <section class="section" id="phase6ScannerSection" hidden>
 <h3>Barcode / QR Scanner</h3>
@@ -975,7 +1060,7 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261219-same-look-v6"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v6"></script>
+<script src="/static/offline-work-v2.js?v=20261219-same-look-v7"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v7"></script>
 </body>
 </html>

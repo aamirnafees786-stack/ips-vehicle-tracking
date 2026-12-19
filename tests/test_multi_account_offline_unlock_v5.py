@@ -162,9 +162,9 @@ def test_auto_sync_and_pending_badge_stay_for_all_accounts():
 
 
 def test_v5_version_and_patch41_preserved():
-    assert "ips-offline-v2-shell-20261219-same-look-v6" in SW
-    assert "offline-work-v2.js?v=20261219-same-look-v6" in HTML
-    assert "offline-work-v2-shell.js?v=20261219-same-look-v6" in HTML
+    assert "ips-offline-v2-shell-20261219-same-look-v7" in SW
+    assert "offline-work-v2.js?v=20261219-same-look-v7" in HTML
+    assert "offline-work-v2-shell.js?v=20261219-same-look-v7" in HTML
     assert "same-look-v4" not in HTML and "same-look-v4" not in SW
     assert 'window.dispatchEvent(new CustomEvent("ips-offline-v2-request-lock"))' in JS
     assert 'window.addEventListener("ips-offline-v2-request-lock"' in JS

@@ -13943,7 +13943,19 @@ def offline_vehicle_cache_api():
                 delivery_receiver_type,
                 delivery_reason,
                 delivery_remarks,
-                guest_checkout_id
+                guest_checkout_id,
+                vehicle_model,
+                guest_contact_country,
+                guest_contact_country_code,
+                guest_contact_number,
+                key_status,
+                vehicle_issue,
+                mulkiya_number,
+                CAST(mulkiya_expiry_date AS TEXT) AS mulkiya_expiry_date,
+                received_focal_id,
+                delivery_identity_type,
+                delivery_identity_number,
+                guest_status
             FROM vehicles
             WHERE COALESCE(archived,0)=0
         """ + scope_sql + """
@@ -13953,6 +13965,12 @@ def offline_vehicle_cache_api():
 
         vehicles = [dict(row) for row in rows]
         for vehicle in vehicles:
+            # Online Vehicle Records only ever shows the masked delivery
+            # identity (****last4); never cache the full number offline.
+            identity_number = str(vehicle.pop("delivery_identity_number", "") or "")
+            vehicle["delivery_identity_masked"] = (
+                "****" + identity_number[-4:] if identity_number else "-"
+            )
             if not has_permission("edit_payments") or vehicle.get("payment_archived"):
                 for field in ("payment_amount", "payment_method", "payment_reference", "payment_status"):
                     vehicle[field] = None
