@@ -43,5 +43,5 @@ def test_detail_endpoint_uses_json_authorization_statuses():
 
 
 def test_vehicle_asset_versions_bumped_for_patch36():
-    assert 'offline-work-v2.js?v=20261217-v2-15' in HTML
-    assert 'offline-work-v2-shell.js?v=20261217-v2-15' in HTML
+    assert 'offline-work-v2.js?v=20261219-all-phases' in HTML
+    assert 'offline-work-v2-shell.js?v=20261219-all-phases' in HTML

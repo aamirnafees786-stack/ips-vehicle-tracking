@@ -9,7 +9,7 @@ HTML = (ROOT / "static" / "offline-work-v2.html").read_text()
 
 def test_authenticated_dashboard_redirects_to_v2_not_legacy_workspace():
     assert 'window.location.replace("/offline-work-v2")' in APP
-    assert '<a href="/offline-work-v2">OFFLINE WORKSPACE</a>' in APP
+    assert '<a href="/offline-work-v2">IPS WORKSPACE</a>' in APP
     handoff = APP.split("# Automatically open the cached", 1)[1].split("csrf_token =", 1)[0]
     assert 'window.location.replace("/offline-work-v2")' in handoff
     assert 'request.path not in ("/offline-work", "/offline-work-v2"' in APP
@@ -43,6 +43,6 @@ def test_online_unlock_waits_for_queue_sync_before_recovery_redirect():
 
 
 def test_offline_assets_share_one_patch40_version():
-    assert 'offline-work-v2.js?v=20261217-v2-15' in HTML
-    assert 'offline-work-v2-shell.js?v=20261217-v2-15' in HTML
-    assert '20261217-v2-15' in SW
+    assert 'offline-work-v2.js?v=20261219-all-phases' in HTML
+    assert 'offline-work-v2-shell.js?v=20261219-all-phases' in HTML
+    assert '20261219-all-phases' in SW

@@ -31,10 +31,19 @@ function buildOfflineCornerMenu(canPermission) {
 
   add("Receive Vehicle", "receiveSection", "operate");
   add("Deliver Vehicle", "deliverySection", "operate");
+  add("Payment Status", "paymentUpdateSection", "edit_payments");
+  add("Guest Check-Out", "guestCheckoutSection", "guest_checkout");
+  add("Short-Time Waiting", "shortWaitingOfflineSection", "operate");
+  add("Vehicle Observation", "vehicleObservationOfflineSection", "record_parking_observation");
   add("Barcode / QR Scanner", "phase6ScannerSection", "use_barcode_scanner");
-  add("Number Plate Search", "phase6PlateSection", "use_photo_plate_scanner");
-  add("Reports Snapshot", "phase6ReportsSection", "view_reports");
-  add("Pending Sync Queue", "queueSection", null);
+  add("Smart Number Plate Scanner", "phase6PlateSection", "use_photo_plate_scanner");
+  add("Reports", "phase6ReportsSection", "view_reports");
+  add("Notifications", "phase5NotificationsSection", "view_notifications");
+  add("Approvals", "phase5ApprovalsSection", "approve_second_vehicle");
+  add("Staff Management", "phase5StaffManagementSection", "manage_staff");
+  add("Manager Management", "phase5ManagerManagementSection", "manage_managers");
+  add("Account & Online Services", "onlineOnlyBoundariesSection", null);
+  add("Pending Sync", "queueSection", null);
 
   // Insert extras after the first Dashboard button if present
   const existing = panel.innerHTML;
@@ -198,6 +207,15 @@ function updateConnection() {
     ? ("Internet: Online | " + syncState)
     : ("OFFLINE MODE — Internet disconnected | " + syncState);
   $("connection").className = online ? "status status-success" : "status status-error";
+  // Phase 1: one prominent status badge, same place online and offline.
+  // Only this badge changes when the internet goes on or off.
+  const badge = $("ipsConnectionBadge");
+  if (badge) {
+    badge.textContent = online
+      ? ("🟢 ONLINE" + (hasPending ? " — Pending sync: " + queue.length : ""))
+      : ("🔴 OFFLINE" + (hasPending ? " — Pending sync: " + queue.length : ""));
+    badge.className = online ? "is-online" : "is-offline";
+  }
 }
 
 function uid() {
@@ -526,7 +544,8 @@ function showVaultStatus() {
     $("paymentUpdateSection").hidden = !permission("edit_payments");
     if (vaultData && permission("edit_payments")) renderPaymentChoices();
   }
-  $("account").textContent="Account: "+currentUsername;
+  $("account").textContent=currentUsername;
+  if ($("ipsWelcomeRole")) $("ipsWelcomeRole").textContent="ROLE: "+(config().role || "Authorized user");
   $("vehicleCount").textContent=
     "Saved vehicles: "+(vaultData.vehicles || []).length;
   $("lastUpdate").textContent=
@@ -1678,7 +1697,7 @@ function renderFeatureSnapshot() {
       card.append(p);
       if (featurePermission("operate")) {
         const button = document.createElement("button"); button.type = "button";
-        button.textContent = "Mark Departed (Queue Offline)";
+        button.textContent = "Mark Departed";
         button.addEventListener("click", async () => {
           if ((vaultData.queue || []).some(q => q.operation_type === "short_time_waiting_depart" && String(q.data.waiting_id) === String(row.id))) {
             showMessage("This departure is already waiting to sync."); return;
@@ -1706,7 +1725,7 @@ function renderFeatureSnapshot() {
     const manual=((vaultData.feature_snapshot && vaultData.feature_snapshot.manual_parking_observations) || []).filter(row=>!['resolved','resolved_pending_sync'].includes(row.status));
     if(!manual.length) manualHost.textContent="No cached active manual observations.";
     manual.forEach(row=>{const card=document.createElement("div");card.className="vehicle";const p=document.createElement("p");p.textContent=[row.observation_type,row.plate_number,row.plate_code,row.emirate,row.vehicle_description,row.guest_name,row.room_number,row.parking_location,row.notes,row.created_by].filter(Boolean).join(" — ");card.append(p);
-      if(featurePermission("resolve_parking_observation") && !String(row.id).startsWith("local-")) {const wrap=document.createElement("div");const input=document.createElement("input");input.placeholder="Resolution note (min 3 characters)";const button=document.createElement("button");button.type="button";button.textContent="Resolve (Queue Offline)";button.addEventListener("click",async()=>{const note=input.value.trim();if(note.length<3){showMessage("Enter a resolution note of at least 3 characters.");return;}if((vaultData.queue||[]).some(q=>q.operation_type==="parking_observation_resolve" && String(q.data.observation_id)===String(row.id))){showMessage("This resolution is already waiting to sync.");return;}addQueue("parking_observation_resolve",{observation_id:row.id,resolution_note:note});row.status="resolved_pending_sync";await encryptAndSave();showQueue();renderFeatureSnapshot();showMessage("Resolution saved securely. Server update is pending sync.");});wrap.append(input,button);card.append(wrap);}
+      if(featurePermission("resolve_parking_observation") && !String(row.id).startsWith("local-")) {const wrap=document.createElement("div");const input=document.createElement("input");input.placeholder="Resolution note (min 3 characters)";const button=document.createElement("button");button.type="button";button.textContent="Resolve";button.addEventListener("click",async()=>{const note=input.value.trim();if(note.length<3){showMessage("Enter a resolution note of at least 3 characters.");return;}if((vaultData.queue||[]).some(q=>q.operation_type==="parking_observation_resolve" && String(q.data.observation_id)===String(row.id))){showMessage("This resolution is already waiting to sync.");return;}addQueue("parking_observation_resolve",{observation_id:row.id,resolution_note:note});row.status="resolved_pending_sync";await encryptAndSave();showQueue();renderFeatureSnapshot();showMessage("Resolution saved securely. Server update is pending sync.");});wrap.append(input,button);card.append(wrap);}
       manualHost.append(card);
     });
   }
@@ -2081,7 +2100,7 @@ function renderPhase5Snapshot() {
       card.append(title, message, meta);
       if (!row.is_read) {
         const button = document.createElement("button"); button.type = "button";
-        button.textContent = "Mark Read (Queue Offline)";
+        button.textContent = "Mark Read";
         button.addEventListener("click", async () => {
           await queuePhase5Operation("notification_read", {notification_id: row.id});
           row.is_read = true; renderPhase5Snapshot();

@@ -23,15 +23,43 @@ const OFFLINE_ASSETS = [
   "/static/icons/ips-512.png"
 ];
 
-const V2_CACHE_NAME = "ips-offline-v2-shell-20261217-v15";
+const V2_CACHE_NAME = "ips-offline-v2-shell-20261219-all-phases";
 const V2_SHELL_URLS = [
-  "/static/offline-work-v2.js?v=20261217-v2-15",
-  "/static/offline-work-v2-shell.js?v=20261217-v2-15"
+  "/static/offline-work-v2.js?v=20261219-all-phases",
+  "/static/offline-work-v2-shell.js?v=20261219-all-phases"
 ];
 
 async function cacheLegacyOfflineAssets() {
   const cache = await caches.open(CACHE_NAME);
-  await cache.addAll(OFFLINE_ASSETS);
+  // Cache one by one: with cache.addAll(), a single missing/slow file
+  // makes the whole install fail, so Offline Workspace v2 never caches.
+  await Promise.all(OFFLINE_ASSETS.map(async url => {
+    try { await cache.add(url); } catch (_) {}
+  }));
+}
+
+async function cacheV2Shell(cache) {
+  // Cache only a sanitized static shell at the offline route. The live route
+  // and its session-specific CSRF token are never stored in Cache Storage.
+  try {
+    const response = await fetch("/static/offline-work-v2.html", {
+      credentials: "same-origin",
+      cache: "reload"
+    });
+    if (response.ok && response.headers.get("content-type")?.includes("text/html")) {
+      const source = await response.text();
+      const safeShell = source
+        .replace(/<meta\s+name=["']csrf-token["'][^>]*>/ig, "")
+        .replace(/<input\b(?=[^>]*\bname=["']_csrf_token["'])[^>]*>/ig, "");
+      await cache.put("/offline-work-v2", new Response(safeShell, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store"
+        }
+      }));
+    }
+  } catch (_) {}
 }
 
 async function cacheV2StaticAssets(cache) {
@@ -52,6 +80,10 @@ self.addEventListener("install", event => {
   event.waitUntil((async () => {
     await cacheLegacyOfflineAssets();
     const v2Cache = await caches.open(V2_CACHE_NAME);
+    // Cache the v2 page itself during install, not only later via a
+    // postMessage from the online page (which can be missed if the tab
+    // is closed quickly, leaving "not cached on this device yet").
+    await cacheV2Shell(v2Cache);
     await cacheV2StaticAssets(v2Cache);
     await self.skipWaiting();
   })());
@@ -72,27 +104,7 @@ self.addEventListener("message", event => {
   if (!event.data || event.data.type !== "CACHE_IPS_OFFLINE_V2") return;
   event.waitUntil((async () => {
     const cache = await caches.open(V2_CACHE_NAME);
-    // Cache only a sanitized static shell at the offline route. The live route
-    // and its session-specific CSRF token are never stored in Cache Storage.
-    try {
-      const response = await fetch("/static/offline-work-v2.html", {
-        credentials: "same-origin",
-        cache: "reload"
-      });
-      if (response.ok && response.headers.get("content-type")?.includes("text/html")) {
-        const source = await response.text();
-        const safeShell = source
-          .replace(/<meta\s+name=["']csrf-token["'][^>]*>/ig, "")
-          .replace(/<input\b(?=[^>]*\bname=["']_csrf_token["'])[^>]*>/ig, "");
-        await cache.put("/offline-work-v2", new Response(safeShell, {
-          status: 200,
-          headers: {
-            "Content-Type": "text/html; charset=utf-8",
-            "Cache-Control": "no-store"
-          }
-        }));
-      }
-    } catch (_) {}
+    await cacheV2Shell(cache);
     await cacheV2StaticAssets(cache);
   })());
 });
@@ -123,8 +135,13 @@ self.addEventListener("fetch", event => {
       return;
     }
 
-    // Preserve the existing legacy offline fallback for all other navigations.
+    // Phase 1: any IPS page opened offline lands in the same-look shell
+    // (sanitized, PIN-protected), not the old different-looking legacy
+    // page. Legacy assets stay cached only as a last-resort fallback.
     event.respondWith(fetch(req).catch(async () => {
+      const v2Cache = await caches.open(V2_CACHE_NAME);
+      const shell = await v2Cache.match("/offline-work-v2");
+      if (shell) return shell;
       const cached = await caches.match(OFFLINE_PAGE, { ignoreSearch: true });
       if (cached) return cached;
       return caches.match("/static/offline.html", { ignoreSearch: true });

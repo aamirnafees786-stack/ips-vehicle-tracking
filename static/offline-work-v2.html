@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#123b63">
-<title>IPS Offline Workspace v2</title>
+<title>IPS Vehicle Tracking System</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;padding:14px;background:#f2f5f9;color:#172334;font-family:Arial,sans-serif}
@@ -227,6 +227,42 @@ main:has(#lockSection.hidden) > h2 {
 .ips-stat-card span{font-size:12px;color:#5a6b7d;font-weight:700;letter-spacing:.3px}
 #workspace .account-line{font-size:14px;color:#334155;margin:6px 0}
 
+
+/* ===== IPS Phase 1: one same-look application, only status changes ===== */
+#ipsConnectionBadge{display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:999px;
+  font-size:13px;font-weight:800;letter-spacing:.8px;color:#fff;margin:0 0 14px;
+  box-shadow:0 4px 12px rgba(16,43,70,.18)}
+#ipsConnectionBadge.is-online{background:linear-gradient(120deg,#246b37,#328342)}
+#ipsConnectionBadge.is-offline{background:linear-gradient(120deg,#8f1d1d,#b32626)}
+.user-welcome{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
+  background:linear-gradient(115deg,#eaf4fb 0%,#f8fbfd 62%,#edf7f0 100%);
+  border:1px solid #dce6ee;border-left:4px solid #328342;border-radius:11px;
+  padding:13px 15px;margin:12px 0;color:#173e5c;font-size:14px}
+.user-welcome .welcome-red{color:#b32626;font-weight:700}
+.user-welcome .username-blue{color:#28669b}
+.user-welcome .role-green{color:#246b37;font-weight:800}
+.ips-stat-card{position:relative;overflow:hidden}
+.ips-stat-card:before{content:"";position:absolute;left:0;right:0;top:0;height:5px;
+  background:linear-gradient(90deg,#28669b,#8fc4e5,#328342)}
+#workspace button{background:linear-gradient(120deg,#173e5c,#28669b)}
+#workspace button.secondary{background:linear-gradient(120deg,#526579,#6b7f93)}
+/* Keep the same brand header after unlock, like the online application. */
+main:has(#lockSection.hidden) #ipsOfflineBrand{display:flex;margin:-20px -20px 18px;border-radius:18px 18px 0 0}
+main:has(#lockSection.hidden) > h2{display:none}
+@media(max-width:650px){main:has(#lockSection.hidden) #ipsOfflineBrand{margin:-12px -12px 14px}}
+
+/* ===== IPS All Phases: same look for every feature, only status changes ===== */
+#workspace .section{background:#fff;border:1px solid #dce6ee;border-top:4px solid #28669b;border-radius:14px;
+  box-shadow:0 7px 18px rgba(16,43,70,.06);padding:16px}
+#workspace .section>h3{margin:2px 0 10px;color:#173e5c;font-size:18px}
+.ips-online-only-note{display:inline-flex;align-items:center;gap:8px;padding:7px 13px;border-radius:999px;
+  font-size:12px;font-weight:800;letter-spacing:.4px;color:#fff;background:linear-gradient(120deg,#8f1d1d,#b32626)}
+.ips-online-only-note.is-online{background:linear-gradient(120deg,#246b37,#328342)}
+.ips-online-services{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:12px 0}
+.ips-online-services a{display:flex;align-items:center;justify-content:center;min-height:50px;padding:12px;
+  border-radius:11px;color:#fff;text-decoration:none;text-align:center;font-size:13px;font-weight:800;
+  background:linear-gradient(120deg,#173e5c,#28669b);box-shadow:0 5px 14px rgba(23,62,92,.14)}
+.ips-online-services a[aria-disabled="true"]{opacity:.45;pointer-events:none;filter:saturate(.6)}
 </style>
 </head>
 <body>
@@ -241,6 +277,7 @@ main:has(#lockSection.hidden) > h2 {
 </header>
 
 <h2>IPS Secure Offline Workspace</h2>
+<p><span id="ipsConnectionBadge" class="is-offline" role="status" aria-live="polite">🔴 OFFLINE</span></p>
 
 <p id="connection" class="status">Checking connection...</p>
 
@@ -260,20 +297,23 @@ main:has(#lockSection.hidden) > h2 {
     <summary aria-label="Open offline menu" title="Menu"><span aria-hidden="true">☰</span></summary>
     <div class="ips-corner-menu-panel" id="offlineMenuPanel">
       <!-- populated by JS based on permissions -->
-      <button type="button" class="menu-link" data-jump="offlineSummary">Dashboard Snapshot</button>
+      <button type="button" class="menu-link" data-jump="offlineSummary">Dashboard</button>
       <button type="button" class="menu-link" data-jump="searchSection">Vehicle Search</button>
       <hr>
       <button type="button" class="menu-link" id="menuRefreshBtn">Download / Refresh Data</button>
       <button type="button" class="menu-link" id="menuSyncBtn">Sync Pending Operations</button>
       <hr>
-      <button type="button" class="menu-link ips-menu-logout" id="menuLockBtn">Lock Offline Workspace</button>
+      <a href="/" id="menuOnlineBtn">Back to Online IPS</a>
+      <button type="button" class="menu-link ips-menu-logout" id="menuLockBtn">Lock</button>
     </div>
   </details>
 
   <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">
-    <div>
-      <span class="ips-offline-badge">OFFLINE MODE</span>
-      <p id="account" class="account-line" style="margin:8px 0 0">Account: Locked</p>
+    <div style="flex:1 1 auto">
+      <div class="user-welcome">
+        <span class="welcome-red">Welcome, <b class="username-blue" id="account">Locked</b></span>
+        <span class="role-green" id="ipsWelcomeRole">ROLE: -</span>
+      </div>
       <p id="vehicleCount" class="account-line">Saved vehicles: 0</p>
       <p id="lastUpdate" class="account-line">Last update: Not available</p>
     </div>
@@ -285,13 +325,13 @@ main:has(#lockSection.hidden) > h2 {
       <div class="ips-dubai-clock-time" id="ipsDubaiClockTime">--:--:--</div>
       <div class="ips-dubai-clock-date" id="ipsDubaiClockDate">Loading date…</div>
     </div>
-    <div class="ips-dubai-clock-zone">UAE · UTC+4 · Asia/Dubai · OFFLINE</div>
+    <div class="ips-dubai-clock-zone">UAE · UTC+4 · Asia/Dubai</div>
   </div>
 </div>
 
 <section id="offlineSummary" class="section" aria-live="polite">
-<h3>Offline Dashboard Snapshot</h3>
-<p id="offlineScope">Unlock to view saved summary.</p>
+<h3>Dashboard</h3>
+<p id="offlineScope">Unlock to view your dashboard.</p>
 <div class="ips-stat-cards">
   <div class="ips-stat-card"><span>Total Received</span><strong id="offlineTotal">0</strong></div>
   <div class="ips-stat-card"><span>Currently Parked</span><strong id="offlineParked">0</strong></div>
@@ -312,7 +352,7 @@ main:has(#lockSection.hidden) > h2 {
 <button id="refreshButton" class="secondary">Download / Refresh Vehicle Data</button>
 <button id="syncButton">Sync Pending Operations</button>
 
-<div id="message" class="status">Offline workspace ready.</div>
+<div id="message" class="status">IPS ready.</div>
 
 <hr>
 <h3 id="searchSection">Vehicle Search</h3>
@@ -327,11 +367,11 @@ main:has(#lockSection.hidden) > h2 {
 </select>
 <label for="searchInput">Search Value</label>
 <input id="searchInput" autocomplete="off" placeholder="Enter plate, ticket, guest name or room">
-<button id="searchButton">Search Saved Vehicles</button>
+<button id="searchButton">Search Vehicles</button>
 <div id="searchResults" aria-live="polite"></div>
 
 <section class="section" id="phase6ScannerSection" hidden>
-<h3>5. Barcode / QR Scanner — Offline</h3>
+<h3>Barcode / QR Scanner</h3>
 <p>Use the phone camera where the browser supports Barcode Detection, or connect a USB / Bluetooth scanner. Scanned ticket or plate values are searched only in the saved vehicle snapshot.</p>
 <video id="offlineBarcodeVideo" playsinline muted style="display:none;width:100%;max-height:320px;background:#07111c;border-radius:10px"></video>
 <div class="grid">
@@ -340,35 +380,35 @@ main:has(#lockSection.hidden) > h2 {
 </div>
 <label>Scanned / USB Scanner Value</label>
 <input id="offlineBarcodeValue" autocomplete="off" placeholder="Scan barcode / QR or enter ticket">
-<button type="button" id="searchOfflineBarcodeButton">Search Saved Vehicles</button>
+<button type="button" id="searchOfflineBarcodeButton">Search Vehicles</button>
 <p id="offlineBarcodeStatus" class="status">Camera scanning requires a supported browser and camera permission. Manual scanner input remains available.</p>
 </section>
 
 <section class="section" id="phase6PlateSection" hidden>
-<h3>6. Smart Number Plate Search — Offline</h3>
+<h3>Smart Number Plate Scanner</h3>
 <p>Enter or verify the plate number and code to search saved records on this device. Automatic photo OCR requires the online Smart Number Plate Scanner; offline mode does not guess plate text.</p>
 <label>Plate Number</label>
 <input id="offlinePlateNumber" inputmode="text" autocomplete="off" placeholder="Enter plate number">
 <label>Plate Code (optional)</label>
 <input id="offlinePlateCode" inputmode="text" autocomplete="off" placeholder="Enter plate code">
-<button type="button" id="searchOfflinePlateButton">Search Saved Plate Records</button>
+<button type="button" id="searchOfflinePlateButton">Search Plate Records</button>
 </section>
 
 <section class="section" id="phase6ReportsSection" hidden>
-<h3>7. Offline Reports</h3>
+<h3>Reports</h3>
 <p>Reports are calculated from the latest permission-filtered vehicle snapshot downloaded while online. They are not live server totals.</p>
 <label>Daily Report Date</label>
 <input type="date" id="offlineReportDate">
 <label>Monthly Report</label>
 <input type="month" id="offlineReportMonth">
-<button type="button" id="runOfflineReportButton">Generate Offline Report</button>
+<button type="button" id="runOfflineReportButton">Generate Report</button>
 <div id="offlineReportResults" class="vehicle">Generate a report to view cached totals.</div>
 <div class="grid"><button type="button" class="secondary" id="exportOfflineReportButton">Export Daily Vehicle Report CSV</button><button type="button" class="secondary" id="exportOfflineMonthlyReportButton">Export Monthly Vehicle Report CSV</button><button type="button" class="secondary" id="printOfflineReportButton">Print / Save Report as PDF</button></div>
 </section>
 
 <hr>
 <section class="section">
-<h3 id="receiveSection">1. Receive Vehicle</h3>
+<h3 id="receiveSection">Receive Vehicle</h3>
 
 <label>Ticket Type</label>
 <select id="received_ticket_type">
@@ -483,11 +523,11 @@ main:has(#lockSection.hidden) > h2 {
 <label>Remarks</label>
 <textarea id="remarks" rows="2"></textarea>
 
-<button id="receiveButton">Save Vehicle Locally</button>
+<button id="receiveButton">Save Vehicle</button>
 </section>
 
 <section class="section">
-<h3 id="deliverySection">2. Deliver Vehicle</h3>
+<h3 id="deliverySection">Deliver Vehicle</h3>
 <p id="selectedVehicle">Select a pending vehicle from Search Results.</p>
 <input id="delivery_vehicle_id" type="hidden">
 
@@ -577,11 +617,11 @@ main:has(#lockSection.hidden) > h2 {
 <label>Transaction / Bill Reference</label><input id="delivery_payment_reference" placeholder="Leave blank to keep current">
 <label>Payment Status</label><select id="delivery_payment_status"><option value="">Keep current</option><option value="unpaid">Unpaid</option><option value="paid">Paid</option><option value="partial">Partial</option><option value="refunded">Refunded</option></select>
 
-<button id="deliveryButton">Save Delivery Locally</button>
+<button id="deliveryButton">Save Delivery</button>
 </section>
 
 <section class="section" id="paymentUpdateSection" hidden>
-<h3>3. Update Existing Vehicle Payment</h3>
+<h3>Payment Status</h3>
 <p>Payment updates are encrypted on this device and synced after reconnecting.</p>
 <label>Search by ticket, plate, guest or room</label>
 <input id="payment_vehicle_search" placeholder="Enter ticket / plate / guest / room">
@@ -591,11 +631,11 @@ main:has(#lockSection.hidden) > h2 {
 <label>Transaction / Bill Reference</label><input id="offline_payment_reference" maxlength="180">
 <label>Payment Status</label><select id="offline_payment_status"><option value="unpaid">Unpaid</option><option value="paid">Paid</option><option value="partial">Partial</option><option value="refunded">Refunded</option></select>
 <label>Reason for payment correction</label><input id="offline_payment_reason" maxlength="300" placeholder="Required correction reason">
-<button type="button" id="savePaymentUpdateButton">Save Payment Update Locally</button>
+<button type="button" id="savePaymentUpdateButton">Save Payment</button>
 </section>
 
-<section class="section">
-<h3>4. Hotel Guest Check-Out</h3>
+<section class="section" id="guestCheckoutSection">
+<h3>Guest Check-Out</h3>
 
 <label>Guest Name</label>
 <input id="checkout_guest_name" placeholder="Guest name">
@@ -617,46 +657,46 @@ main:has(#lockSection.hidden) > h2 {
 <label>Remarks</label>
 <textarea id="checkout_remarks" rows="2"></textarea>
 
-<button id="checkoutButton">Save Guest Check-Out Locally</button>
+<button id="checkoutButton">Save Guest Check-Out</button>
 </section>
 
 <section class="section" id="shortWaitingOfflineSection" hidden>
-<h3>6. Short-Time Waiting — Offline</h3>
+<h3>Short-Time Waiting</h3>
 <p>Entries are saved securely on this device and added to the shared register after sync.</p>
 <div id="shortWaitingForm"><div class="grid"><input id="sw_plate_number" maxlength="40" placeholder="Plate number"><input id="sw_plate_code" maxlength="20" placeholder="Plate code"><input id="sw_emirate" maxlength="40" placeholder="Emirate"><input id="sw_vehicle_description" maxlength="120" placeholder="Vehicle make / model / colour"><input id="sw_guest_name" maxlength="120" placeholder="Guest name"><input id="sw_room_number" maxlength="40" placeholder="Room number"><input id="sw_contact_number" maxlength="40" placeholder="Contact number"><input id="sw_parking_location" maxlength="120" placeholder="Parking location"></div>
 <label>Waiting duration</label><select id="sw_wait_minutes"><option value="">Select duration</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="20">20 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option></select>
-<textarea id="sw_notes" maxlength="1000" placeholder="Notes"></textarea><button type="button" id="saveShortWaitingButton">Save Waiting Entry Locally</button></div>
-<h4>Cached Active Waiting List</h4><div id="shortWaitingList"></div><h4>Cached Waiting History</h4><div id="shortWaitingHistory"></div>
+<textarea id="sw_notes" maxlength="1000" placeholder="Notes"></textarea><button type="button" id="saveShortWaitingButton">Save Waiting Entry</button></div>
+<h4>Active Waiting List</h4><div id="shortWaitingList"></div><h4>Waiting History</h4><div id="shortWaitingHistory"></div>
 </section>
 
 <section class="section" id="parkingManualOfflineSection" hidden>
-<h3>Parking Monitoring — Manual Observation</h3>
+<h3>Parking Monitoring</h3>
 <p>Manual observations are separate from verified hotel vehicle receiving records.</p>
 <div id="parkingManualForm"><label>Observation Type</label><select id="pm_observation_type"><option value="">Select type</option><option value="without_ticket">Without Ticket</option><option value="wrong_parking">Wrong Parking</option></select>
 <div class="grid"><input id="pm_plate_number" maxlength="40" placeholder="Plate number"><input id="pm_plate_code" maxlength="20" placeholder="Plate code"><input id="pm_emirate" maxlength="40" placeholder="Emirate"><input id="pm_vehicle_description" maxlength="120" placeholder="Vehicle make / colour"><input id="pm_room_number" maxlength="40" placeholder="Room number"><input id="pm_guest_name" maxlength="120" placeholder="Guest name"><input id="pm_contact_number" maxlength="40" placeholder="Contact number"><input id="pm_parking_location" maxlength="120" placeholder="Parking location"></div>
-<textarea id="pm_notes" maxlength="1000" placeholder="Observation details / remarks"></textarea><button type="button" id="saveManualParkingObservationButton">Save Manual Observation Locally</button></div>
-<h4>Cached Active Manual Observations</h4><div id="manualParkingObservationList"></div>
+<textarea id="pm_notes" maxlength="1000" placeholder="Observation details / remarks"></textarea><button type="button" id="saveManualParkingObservationButton">Save Observation</button></div>
+<h4>Active Parking Observations</h4><div id="manualParkingObservationList"></div>
 </section>
 
 <section class="section" id="vehicleObservationOfflineSection" hidden>
-<h3>7. Vehicle Observation — Offline</h3>
+<h3>Vehicle Observation</h3>
 <p>Complete the Dubai Police report separately when connected. This form saves the IPS record locally; it does not submit a report to Dubai Police.</p>
 <div id="vehicleObservationForm"><div class="grid"><input id="vo_plate_number" maxlength="40" placeholder="Vehicle plate number"><input id="vo_plate_code" maxlength="20" placeholder="Plate code"><input id="vo_emirate" maxlength="40" placeholder="Emirate"><input id="vo_ticket_number" maxlength="80" placeholder="IPS ticket number (optional)"><input id="vo_vehicle_description" maxlength="120" placeholder="Vehicle make / colour"><input id="vo_room_number" maxlength="40" placeholder="Room number"><input id="vo_guest_name" maxlength="120" placeholder="Guest name"><input id="vo_contact_number" maxlength="40" placeholder="Contact number"><input id="vo_parking_location" maxlength="120" placeholder="Observation location"><input id="vo_police_reference" maxlength="120" placeholder="Dubai Police reference number"></div>
 <label>Observation / police report notes</label><textarea id="vo_notes" maxlength="1000"></textarea>
 <label>Photo evidence (optional, JPG / PNG / WebP, max 5 MB)</label><input id="vo_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
-<button type="button" id="saveVehicleObservationButton">Save Observation Locally</button></div>
-<h4>Cached Police Vehicle Observations</h4><div id="vehicleObservationList"></div>
+<button type="button" id="saveVehicleObservationButton">Save Vehicle Observation</button></div>
+<h4>Vehicle Observations</h4><div id="vehicleObservationList"></div>
 </section>
 
 <section class="section" id="phase5NotificationsSection" hidden>
-<h3>9. Notifications — Offline</h3>
+<h3>Notifications</h3>
 <p>Latest role-authorized notifications are cached securely. Read-state changes sync when online.</p>
 <div id="offlineNotificationsList"></div>
-<button type="button" id="markAllNotificationsReadButton" class="secondary">Mark All Read (Queue Offline)</button>
+<button type="button" id="markAllNotificationsReadButton" class="secondary">Mark All Read</button>
 </section>
 
 <section class="section" id="phase5ApprovalsSection" hidden>
-<h3>10. Approvals — Offline</h3>
+<h3>Approvals</h3>
 <p>Approval decisions are queued locally and revalidated by the server during sync. Account approvals remain GM-only.</p>
 <div id="offlineAccountApprovals"></div>
 <div id="secondVehicleApprovalPanel" hidden>
@@ -665,13 +705,13 @@ main:has(#lockSection.hidden) > h2 {
 <input id="offlineApprovalRoom" maxlength="40" placeholder="Room number">
 <textarea id="offlineApprovalReason" maxlength="500" placeholder="Reason (minimum 3 characters)"></textarea>
 </div>
-<button type="button" id="queueSecondVehicleApprovalButton">Queue Second Vehicle Approval</button>
+<button type="button" id="queueSecondVehicleApprovalButton">Save Second Vehicle Approval</button>
 <div id="offlineSecondVehicleApprovals"></div>
 </div>
 </section>
 
 <section class="section" id="phase5StaffManagementSection" hidden>
-<h3>11. Staff Management — Offline</h3>
+<h3>Staff Management</h3>
 <p>Cached staff details are permission-filtered. Changes are queued and revalidated on the server. Manager password and any new staff password are requested only during online sync and are never saved in the offline vault.</p>
 <div id="offlineStaffRoster"></div>
 <div class="grid">
@@ -694,11 +734,11 @@ main:has(#lockSection.hidden) > h2 {
 </select>
 <input id="offlineStaffUsername" maxlength="50" placeholder="Staff username">
 </div>
-<button type="button" id="queueStaffActionButton">Save Staff Change Locally</button>
+<button type="button" id="queueStaffActionButton">Save Staff Change</button>
 </section>
 
 <section class="section" id="phase7StaffDocumentsSection" hidden>
-<h3>Staff Document Expiry — Offline Snapshot</h3>
+<h3>Staff Documents</h3>
 <p>Read-only cached Emirates ID and driving licence expiry information. Changes must be made through the authorized online staff monitoring page. Sensitive document numbers are shown only when your account has permission.</p>
 <div id="offlineStaffDocumentAlerts"></div>
 <div id="offlineStaffDocumentRows"></div>
@@ -706,25 +746,25 @@ main:has(#lockSection.hidden) > h2 {
 
 
 <section class="section" id="phase10StaffActivitySection" hidden>
-<h3>Staff Login / Logout Activity — Offline Snapshot</h3>
+<h3>Staff Activity</h3>
 <p>Read-only cached staff activity from the last successful online refresh. Access follows the existing staff activity permission; Supervisor / Team Leader scope is limited to Valet Staff.</p>
 <div id="offlineStaffActivityRows"></div>
 </section>
 
 <section class="section" id="phase11AuditHistorySection" hidden>
-<h3>Audit History — Offline Snapshot</h3>
+<h3>Audit History</h3>
 <p>Read-only latest 200 audit events from the last successful online refresh. Access is limited to GM and IPS Area Manager, matching the existing online audit history page.</p>
 <div id="offlineAuditHistoryRows"></div>
 </section>
 
 <section class="section" id="phase14GuestCheckoutHistorySection" hidden>
-<h3>Offline Guest Check-Out History</h3>
+<h3>Guest Check-Out History</h3>
 <p>Read-only records from the latest successful online snapshot. Staff accounts see only their own records, matching the online history page.</p>
 <div id="offlineGuestCheckoutHistoryRows"></div>
 </section>
 
 <section class="section" id="phase15PlateScannerSection" hidden>
-<h3>Smart Number Plate Search — Offline Snapshot</h3>
+<h3>Vehicle Search by Plate</h3>
 <p>Searches the latest 500 vehicle records saved during the last successful online refresh. Camera-based plate recognition and live server search require an online connection.</p>
 <label for="offlinePlateSearchInput">Number plate, code or ticket</label>
 <input id="offlinePlateSearchInput" type="search" autocomplete="off" placeholder="Enter plate number, code or ticket">
@@ -732,31 +772,31 @@ main:has(#lockSection.hidden) > h2 {
 </section>
 
 <section class="section" id="phase13VehicleTimelineSection" hidden>
-<h3>Vehicle History Timeline — Offline Snapshot</h3>
+<h3>Vehicle History</h3>
 <p>Read-only latest vehicle events from the last successful online refresh. Access follows the existing online vehicle history permission. Observation photos and raw event details are not stored in this snapshot.</p>
 <div id="offlineVehicleTimelineRows"></div>
 </section>
 
 <section class="section" id="phase12FineCheckSection" hidden>
-<h3>Vehicle Fine Check History — Offline Snapshot</h3>
+<h3>Vehicle Fine Check</h3>
 <p>Read-only cached manual fine-check records from the last successful online refresh. IPS does not retrieve live Dubai Police fine data while offline.</p>
 <div id="offlineFineCheckRows"></div>
 </section>
 
 <section class="section" id="phase12MulkiyaSection" hidden>
-<h3>Mulkiya Documents — Offline Metadata</h3>
+<h3>Mulkiya Documents</h3>
 <p>Read-only document metadata from the last successful online refresh. Document files are not copied into the offline vault; online access remains subject to the existing document permission.</p>
 <div id="offlineMulkiyaRows"></div>
 </section>
 
 <section class="section" id="phase19MulkiyaExpirySection" hidden>
-<h3>Mulkiya Expiry Monitor — Offline Snapshot</h3>
+<h3>Mulkiya Expiry Monitor</h3>
 <p>Read-only expiry dates from the last successful online refresh. Status is calculated on this device; cached records may be stale. Updating registration details requires an online connection.</p>
 <div id="offlineMulkiyaExpiryRows"></div>
 </section>
 
 <section class="section" id="phase9ArchiveSection" hidden>
-<h3>Archived Vehicle & Payment Records — Offline Snapshot</h3>
+<h3>Archived Vehicles &amp; Payments</h3>
 <p>Read-only copy of records archived on the server at the last refresh. Restore actions require an online connection and are not available offline.</p>
 <div class="grid">
 <div><h4>Archived Vehicles</h4><div id="offlineArchivedVehicles"></div></div>
@@ -765,20 +805,32 @@ main:has(#lockSection.hidden) > h2 {
 </section>
 
 <section class="section" id="onlineOnlyBoundariesSection">
-<h3>Online-Only Operations</h3>
-<p>These operations are intentionally not available in the offline queue. Reconnect and use the authenticated online application so the server can re-check permissions, lock current records, validate changes and write audit history.</p>
+<h3>Account &amp; Online Services</h3>
+<p><span id="onlineOnlyState" class="ips-online-only-note" role="status">Available when online</span></p>
+<p>These services stay in the same IPS application. They need the server to confirm who you are and check current records, so they open only when internet is on. Everything else on this screen keeps working offline and syncs later.</p>
+<div class="ips-online-services">
+<a data-online-only href="/security/passkeys">Passkeys / Device Security</a>
+<a data-online-only href="/account_approvals">Account Approvals</a>
+<a data-online-only href="/admin_accounts">Admin Accounts</a>
+<a data-online-only href="/archived_vehicles">Restore Archived Vehicles</a>
+<a data-online-only href="/archived_payments">Restore Archived Payments</a>
+<a data-online-only href="/plate_scanner">Smart Number Plate Scanner (Camera OCR)</a>
+</div>
 <ul>
-<li>Vehicle record corrections and payment-detail corrections.</li>
-<li>Restore archived vehicle and payment records.</li>
-<li>Update staff Emirates ID, driving licence, mobile and joining-date details.</li>
-<li>Change the next ticket number and other ticket settings.</li>
+<li>First login and passkey / fingerprint setup or removal: available when online.</li>
+<li>Account approvals and staff / admin / manager account changes are confirmed by the server when online; saved requests show in Pending Sync until then.</li>
+<li>Live vehicle fine checks from outside systems: available when online. Saved fine-check history above stays visible offline.</li>
+<li>Vehicle record corrections and payment-detail corrections: available when online.</li>
+<li>Restore archived vehicle and payment records: available when online.</li>
+<li>Update staff Emirates ID, driving licence, mobile and joining-date details: available when online.</li>
+<li>Change the next ticket number and other ticket settings: available when online.</li>
 <li>Register, authenticate with or revoke passkeys. Passkeys are not an offline authentication method.</li>
+<li>Saved archive and document panels are read-only offline.</li>
 </ul>
-<p>Cached archive and document-expiry panels are read-only. Do not treat a locally visible record as permission to modify it.</p>
 </section>
 
 <section class="section" id="phase5ManagerManagementSection" hidden>
-<h3>12. Manager Management — Offline</h3>
+<h3>Manager Management</h3>
 <p>Only GM and IPS Area Manager accounts can queue these changes. Existing role limits and permission rules are rechecked on the server. Account passwords are requested only during online sync and are never stored in the offline vault.</p>
 <div id="offlineManagerRoster"></div>
 <div class="grid">
@@ -805,11 +857,11 @@ main:has(#lockSection.hidden) > h2 {
 <option value="manage_staff">Manage Staff</option>
 </select>
 </div>
-<button type="button" id="queueManagerActionButton">Save Manager Change Locally</button>
+<button type="button" id="queueManagerActionButton">Save Manager Change</button>
 </section>
 
 <section class="section">
-<h3 id="queueSection">13. Pending Sync Operations</h3>
+<h3 id="queueSection">Pending Sync</h3>
 <p id="queueCount">Pending operations: 0</p>
 <div id="queueList"></div>
 <button id="syncButtonBottom" class="secondary">Sync Now</button>
@@ -828,7 +880,7 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261217-v2-15"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261217-v2-15"></script>
+<script src="/static/offline-work-v2.js?v=20261219-all-phases"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261219-all-phases"></script>
 </body>
 </html>

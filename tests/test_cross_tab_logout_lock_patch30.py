@@ -59,5 +59,5 @@ def test_logout_signal_contains_no_username_or_session_identifier():
 
 
 def test_patch30_asset_versions_are_bumped():
-    assert 'offline-work-v2.js?v=20261217-v2-15' in HTML
-    assert 'offline-work-v2-shell.js?v=20261217-v2-15' in HTML
+    assert 'offline-work-v2.js?v=20261219-all-phases' in HTML
+    assert 'offline-work-v2-shell.js?v=20261219-all-phases' in HTML

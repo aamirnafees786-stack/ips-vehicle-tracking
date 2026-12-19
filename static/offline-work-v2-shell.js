@@ -8,7 +8,7 @@ function setupShell() {
   if(!workspace || workspace.dataset.v2Ready==="1") return;
   workspace.dataset.v2Ready="1";
   const header=document.createElement("div"); header.id="ipsV2Header";
-  header.innerHTML='<div><h2>IPS Offline Workspace</h2><div id="ipsV2Role"></div></div><div><strong id="ipsV2Connection">Offline-ready</strong></div>';
+  header.innerHTML='<div><h2>Vehicle Tracking System</h2><div id="ipsV2Role"></div></div><div><strong id="ipsV2Connection">🔴 OFFLINE</strong></div>';
   const nav=document.createElement("nav"); nav.id="ipsV2Nav"; nav.setAttribute("aria-label","Offline workspace navigation");
   const host=document.createElement("div"); host.id="ipsV2Pages";
   const specs=[
@@ -16,7 +16,7 @@ function setupShell() {
     {id:"vehicles",label:"Vehicles",permission:"search_vehicles",ids:["searchButton","searchResults","phase6ScannerSection","phase6PlateSection","phase6ReportsSection"]},
     {id:"operations",label:"Operations",permission:"operate",ids:["paymentUpdateSection","shortWaitingOfflineSection","parkingManualOfflineSection","vehicleObservationOfflineSection"]},
     {id:"management",label:"Management",permission:"view_notifications",ids:["phase5NotificationsSection","phase5ApprovalsSection","phase5StaffManagementSection","phase5ManagerManagementSection"]},
-    {id:"sync",label:"Sync & Queue",permission:null,ids:[]}
+    {id:"sync",label:"Sync",permission:null,ids:[]}
   ];
   const pages={};
   specs.forEach(spec=>{
@@ -30,7 +30,7 @@ function setupShell() {
   ["connection","refreshButton","syncButton","message"].forEach(id=>{const n=$(id);if(n)shared.append(n)});
   workspace.prepend(host); workspace.prepend(nav); workspace.prepend(header); workspace.insertBefore(shared,nav);
   function move(node,page){ if(node && pages[page]) pages[page].append(node); }
-  ["account","vehicleCount","lastUpdate","offlineSummary"].forEach(id=>move($(id),"dashboard"));
+  ["vehicleCount","lastUpdate","offlineSummary"].forEach(id=>move($(id),"dashboard")); // account stays in the welcome bar, like online
   ["searchButton","searchResults","phase6ScannerSection","phase6PlateSection","phase6ReportsSection"].forEach(id=>move($(id),"vehicles"));
   // Search controls are preceded by a heading and input in the original markup.
   const searchInput=$("searchInput"); if(searchInput) move(searchInput,"vehicles");
@@ -39,21 +39,37 @@ function setupShell() {
   const sections=[...workspace.querySelectorAll(":scope > section")];
   sections.forEach(section=>{
     const h=(section.querySelector("h3")?.textContent||"").trim();
-    if(h.includes("1. Receive Vehicle") || h.includes("2. Deliver Vehicle") || h.includes("3. Update Existing Vehicle Payment") || h.includes("4. Hotel Guest Check-Out") || h.includes("6. Short-Time Waiting") || h.includes("Parking Monitoring — Manual") || h.includes("7. Vehicle Observation")) move(section,"operations");
-    else if(h.includes("9. Notifications") || h.includes("10. Approvals") || h.includes("11. Staff Management") || h.includes("12. Manager Management")) move(section,"management");
-    else if(h.includes("13. Pending Sync Operations")) move(section,"sync");
+    if(h==="Receive Vehicle" || h==="Deliver Vehicle" || h==="Payment Status" || h==="Guest Check-Out" || h==="Short-Time Waiting" || h==="Parking Monitoring" || h==="Vehicle Observation") move(section,"operations");
+    else if(h==="Notifications" || h==="Approvals" || h==="Staff Management" || h==="Manager Management") move(section,"management");
+    else if(h==="Pending Sync") move(section,"sync");
   });
+  // All phases: every feature section lives inside a shell page, so the
+  // same look is kept and nothing shows on every page at once.
+  const pageBySectionId={
+    phase6ScannerSection:"vehicles",phase6PlateSection:"vehicles",phase6ReportsSection:"vehicles",
+    phase15PlateScannerSection:"vehicles",phase13VehicleTimelineSection:"vehicles",
+    phase12FineCheckSection:"vehicles",phase12MulkiyaSection:"vehicles",
+    phase19MulkiyaExpirySection:"vehicles",phase9ArchiveSection:"vehicles",
+    paymentUpdateSection:"operations",shortWaitingOfflineSection:"operations",
+    parkingManualOfflineSection:"operations",vehicleObservationOfflineSection:"operations",
+    phase14GuestCheckoutHistorySection:"operations",
+    phase5NotificationsSection:"management",phase5ApprovalsSection:"management",
+    phase5StaffManagementSection:"management",phase7StaffDocumentsSection:"management",
+    phase10StaffActivitySection:"management",phase11AuditHistorySection:"management",
+    phase5ManagerManagementSection:"management",onlineOnlyBoundariesSection:"management"
+  };
+  Object.entries(pageBySectionId).forEach(([id,page])=>move($(id),page));
   // Permission-based visibility mirrors the complete server permission catalog.
   // These are UI gates only; every online sync endpoint rechecks permissions.
   const operationSections=[...pages.operations.querySelectorAll(".section")];
   const sectionRules=[
-    [/1\. Receive Vehicle/, ["operate","receive_vehicle"]],
-    [/2\. Deliver Vehicle/, ["operate","deliver_vehicle"]],
-    [/3\. Update Existing Vehicle Payment/, ["edit_payments"]],
-    [/4\. Hotel Guest Check-Out/, ["guest_checkout"]],
-    [/6\. Short-Time Waiting/, ["operate","view_all_vehicles"]],
-    [/Parking Monitoring — Manual/, ["record_parking_observation","view_wrong_parking","view_without_ticket"]],
-    [/7\. Vehicle Observation/, ["record_parking_observation","view_wrong_parking","view_all_vehicles"]]
+    [/^Receive Vehicle$/, ["operate","receive_vehicle"]],
+    [/^Deliver Vehicle$/, ["operate","deliver_vehicle"]],
+    [/^Payment Status$/, ["edit_payments"]],
+    [/^Guest Check-Out$/, ["guest_checkout"]],
+    [/^Short-Time Waiting$/, ["operate","view_all_vehicles"]],
+    [/^Parking Monitoring$/, ["record_parking_observation","view_wrong_parking","view_without_ticket"]],
+    [/^Vehicle Observation$/, ["record_parking_observation","view_wrong_parking","view_all_vehicles"]]
   ];
   const any = names => names.some(has);
   operationSections.forEach(section=>{
@@ -79,7 +95,7 @@ function setupShell() {
     dashboard:has("view_dashboard"),
     vehicles:any(["search_vehicles","view_all_vehicles","view_vehicle_records","use_barcode_scanner","use_qr_scanner","use_photo_plate_scanner","view_reports"].filter(has)),
     operations:any(["operate","receive_vehicle","deliver_vehicle","edit_payments","guest_checkout","record_parking_observation","view_wrong_parking","view_without_ticket","view_all_vehicles"].filter(has)),
-    management:any(["view_notifications","manage_staff","manage_managers","approve_second_vehicle","revoke_second_vehicle","view_staff_reports","view_document_expiry"].filter(has)),
+    management:true, // Account & Online Services stays visible in the same shell for every signed-in user; individual sections remain permission-gated.
     sync:true
   };
   specs.forEach(spec=>{spec.button.hidden=!pageAccess[spec.id];});
@@ -94,9 +110,33 @@ function setupShell() {
     try{sessionStorage.setItem("ips_offline_v2_page",id)}catch(_){}
   }
   const connection=$("connection");
-  const update=()=>{$("ipsV2Connection").textContent=navigator.onLine?"Internet: Online":"Internet: Offline"};
+  const update=()=>{$("ipsV2Connection").textContent=navigator.onLine?"🟢 ONLINE":"🔴 OFFLINE"};
   window.addEventListener("online",update);window.addEventListener("offline",update);update();
   $("ipsV2Role").textContent="Role: "+(window.IPSOfflineV2?.role()||"Authorized user");
+  window.IPSOfflineShell={activate};
+  // Corner-menu jumps must first open the page that contains the target,
+  // otherwise the section stays hidden inside an inactive page.
+  document.addEventListener("click",event=>{
+    const btn=event.target.closest?.("[data-jump]"); if(!btn) return;
+    const target=$(btn.getAttribute("data-jump")); if(!target) return;
+    const page=target.closest(".ips-v2-page");
+    if(page) activate(page.id.replace("ipsV2Page-",""));
+  },true);
+  // Genuinely online-only services: visible in the same shell, clearly
+  // marked and disabled offline instead of failing silently.
+  const updateOnlineOnly=()=>{
+    const online=!!navigator.onLine;
+    const note=$("onlineOnlyState");
+    if(note){note.textContent=online?"🟢 ONLINE — these services are available":"🔴 OFFLINE — available when online";note.classList.toggle("is-online",online);}
+    document.querySelectorAll("[data-online-only]").forEach(link=>{
+      link.setAttribute("aria-disabled",online?"false":"true");
+      link.tabIndex=online?0:-1;
+      link.title=online?"":"Available when online";
+    });
+  };
+  window.addEventListener("online",updateOnlineOnly);
+  window.addEventListener("offline",updateOnlineOnly);
+  updateOnlineOnly();
   let initial="dashboard";try{const saved=sessionStorage.getItem("ips_offline_v2_page");if(saved&&pages[saved]&&!nav.querySelector(`[data-page="${saved}"]`)?.hidden)initial=saved}catch(_){}
   if(nav.querySelector('[data-page="'+initial+'"]')?.hidden) initial="dashboard";
   activate(initial);

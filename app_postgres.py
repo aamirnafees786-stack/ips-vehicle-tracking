@@ -288,6 +288,31 @@ if ("serviceWorker" in navigator) {
     if session.get("user") and request.path not in ("/offline-work", "/offline-work-v2", "/static/offline-work.html", "/static/offline-work-v2.html"):
         dashboard_connection_script = """<script id="ips-dashboard-connection">
 (function () {
+  // Phase 1: same ONLINE/OFFLINE status badge as the offline shell.
+  // Only this badge changes when the internet goes on or off.
+  var badge = document.createElement("p");
+  badge.innerHTML = '<span id="ipsConnectionBadge" role="status" aria-live="polite" '
+    + 'style="display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:999px;'
+    + 'font-size:13px;font-weight:800;letter-spacing:.8px;color:#fff;'
+    + 'box-shadow:0 4px 12px rgba(16,43,70,.18);background:linear-gradient(120deg,#246b37,#328342)">'
+    + '\uD83D\uDFE2 ONLINE</span>';
+  var header = document.querySelector(".brand-header");
+  if (header && header.parentNode) {
+    header.parentNode.insertBefore(badge, header.nextSibling);
+  } else if (document.body) {
+    document.body.insertBefore(badge, document.body.firstChild);
+  }
+  function setBadge(online) {
+    var el = document.getElementById("ipsConnectionBadge");
+    if (!el) return;
+    el.textContent = online ? "\uD83D\uDFE2 ONLINE" : "\uD83D\uDD34 OFFLINE";
+    el.style.background = online
+      ? "linear-gradient(120deg,#246b37,#328342)"
+      : "linear-gradient(120deg,#8f1d1d,#b32626)";
+  }
+  setBadge(navigator.onLine);
+  window.addEventListener("online", function () { setBadge(true); });
+  window.addEventListener("offline", function () { setBadge(false); });
   var redirecting = false;
   var checking = false;
   var failures = 0;
@@ -310,8 +335,10 @@ if ("serviceWorker" in navigator) {
       }
       if (!response.ok) throw new Error("Server unavailable");
       failures = 0;
+      setBadge(true);
     } catch (_) {
       failures++;
+      setBadge(false);
     } finally {
       clearTimeout(timeout);
       checking = false;
@@ -2318,7 +2345,7 @@ button:focus-visible,a:focus-visible{
 <a href="#ips-vehicle-records">VEHICLE RECORDS</a>
 {% endif %}
 <hr>
-<a href="/offline-work-v2">OFFLINE WORKSPACE</a>
+<a href="/offline-work-v2">IPS WORKSPACE</a>
 <a href="/logout" class="ips-menu-logout" onclick="return ipsLogout(event)">⏻ LOGOUT</a>
 </div>
 </details>

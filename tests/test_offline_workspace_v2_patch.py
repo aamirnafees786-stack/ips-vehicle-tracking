@@ -12,7 +12,8 @@ def test_v2_keeps_existing_secure_vault_namespace():
     assert 'const STORE = "vault"' in js
 def test_v2_shell_has_all_navigation_groups():
     shell=(ROOT/'static/offline-work-v2-shell.js').read_text()
-    for label in ['Dashboard','Vehicles','Operations','Management','Sync & Queue']:
+    # Phase 1 same-look labels
+    for label in ['Dashboard','Vehicles','Operations','Management','Sync']:
         assert label in shell
 def test_server_permission_snapshot_uses_existing_matrix():
     source=(ROOT/'app_postgres.py').read_text()
