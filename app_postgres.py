@@ -295,7 +295,7 @@ if ("serviceWorker" in navigator) {
     + 'style="display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:999px;'
     + 'font-size:13px;font-weight:800;letter-spacing:.8px;color:#fff;'
     + 'box-shadow:0 4px 12px rgba(16,43,70,.18);background:linear-gradient(120deg,#246b37,#328342)">'
-    + '\uD83D\uDFE2 ONLINE</span>';
+    + '🟢 ONLINE</span>';
   var header = document.querySelector(".brand-header");
   if (header && header.parentNode) {
     header.parentNode.insertBefore(badge, header.nextSibling);
@@ -305,7 +305,7 @@ if ("serviceWorker" in navigator) {
   function setBadge(online) {
     var el = document.getElementById("ipsConnectionBadge");
     if (!el) return;
-    el.textContent = online ? "\uD83D\uDFE2 ONLINE" : "\uD83D\uDD34 OFFLINE";
+    el.textContent = online ? "🟢 ONLINE" : "🔴 OFFLINE";
     el.style.background = online
       ? "linear-gradient(120deg,#246b37,#328342)"
       : "linear-gradient(120deg,#8f1d1d,#b32626)";
