@@ -813,15 +813,51 @@ def setup():
         # default, so a no-photo observation insert failed sync with
         # NotNullViolation on photo_filename. Give safe defaults and drop
         # NOT NULL on optional columns (idempotent in Postgres).
+        # photo_mime/photo_bytes must stay NULL when no photo: the
+        # parking_observations_photo_mime_check constraint requires
+        # (photo_bytes IS NULL AND photo_mime IS NULL) or a real image
+        # type, so '' mime (v13) failed CheckViolation. Only
+        # photo_filename is NOT NULL DEFAULT ''.
         for _col, _default in (
-            ("photo_filename", "''"), ("photo_mime", "''"),
-            ("photo_bytes", "''::bytea"), ("police_report_reference", "''"),
+            ("photo_filename", "''"), ("photo_mime", "NULL"),
+            ("photo_bytes", "NULL"), ("police_report_reference", "''"),
             ("resolved_by", "''"), ("resolution_note", "''"),
         ):
             con.execute(f"ALTER TABLE parking_observations ALTER COLUMN {_col} SET DEFAULT {_default}")
             con.execute(f"ALTER TABLE parking_observations ALTER COLUMN {_col} DROP NOT NULL")
         con.execute("ALTER TABLE parking_observations ALTER COLUMN vehicle_id DROP NOT NULL")
         con.execute("ALTER TABLE parking_observations ALTER COLUMN resolved_at DROP NOT NULL")
+        # Normalise the photo mime CHECK so no-photo rows (NULL/NULL,
+        # filename '') and real photos both pass, on every photo table.
+        for _table, _constraint in (
+            ("parking_observations", "parking_observations_photo_mime_check"),
+            ("guest_valuables_declarations", "guest_valuables_photo_mime_check"),
+            ("vehicle_condition_reports", "vehicle_condition_reports_photo_mime_check"),
+        ):
+            # guest_valuables_declarations comes from a manual migration;
+            # skip tables/columns that do not exist yet so setup never fails.
+            _exists = con.execute(
+                "SELECT COUNT(*) AS n FROM information_schema.columns "
+                "WHERE table_schema='public' AND table_name=? "
+                "AND column_name IN ('photo_bytes','photo_mime','photo_filename')",
+                (_table,)).fetchone()
+            if not _exists or _exists["n"] != 3:
+                continue
+            con.execute(f"ALTER TABLE {_table} DROP CONSTRAINT IF EXISTS {_constraint}")
+            con.execute(f"""
+                ALTER TABLE {_table}
+                ADD CONSTRAINT {_constraint}
+                CHECK (
+                    (photo_bytes IS NULL AND (photo_mime IS NULL OR photo_mime = ''))
+                    OR
+                    (photo_bytes IS NOT NULL AND photo_mime IN ('image/jpeg', 'image/png', 'image/webp'))
+                )
+            """)
+            con.execute(f"ALTER TABLE {_table} ALTER COLUMN photo_filename SET DEFAULT ''")
+            con.execute(f"ALTER TABLE {_table} ALTER COLUMN photo_mime SET DEFAULT NULL")
+            con.execute(f"ALTER TABLE {_table} ALTER COLUMN photo_bytes SET DEFAULT NULL")
+            con.execute(f"ALTER TABLE {_table} ALTER COLUMN photo_mime DROP NOT NULL")
+            con.execute(f"ALTER TABLE {_table} ALTER COLUMN photo_bytes DROP NOT NULL")
         con.execute("""
             CREATE TABLE IF NOT EXISTS app_notifications (
                 id BIGSERIAL PRIMARY KEY,
@@ -7000,7 +7036,7 @@ def persist_condition_report(con, vehicle_id, stage, payload, actor, role):
             raise ValueError("Invalid damage mark colour.")
         marks.append({"x": round(x, 1), "y": round(y, 1), "color": color})
 
-    photo_bytes, photo_mime, photo_filename = b"", "", ""
+    photo_bytes, photo_mime, photo_filename = None, None, ""
     upload = payload.get("photo")
     if upload is not None and getattr(upload, "filename", ""):
         photo_bytes = upload.read(5 * 1024 * 1024 + 1)
@@ -7716,7 +7752,7 @@ def vehicle_condition(vehicle_id):
             except (TypeError, ValueError, json.JSONDecodeError):
                 return "Invalid damage marking data.", 400
 
-            photo_bytes, photo_mime, photo_filename = b"", "", ""
+            photo_bytes, photo_mime, photo_filename = None, None, ""
             upload = request.files.get("condition_photo")
             if upload and upload.filename:
                 photo_bytes = upload.read(5 * 1024 * 1024 + 1)
@@ -11493,7 +11529,7 @@ def vehicle_observation():
                 vehicle_id = matched["id"]
             try:
                 photo_bytes, photo_mime, photo_filename, _photo_size = _valid_uploaded_image(request.files.get("observation_photo"))
-                photo_bytes, photo_mime, photo_filename = photo_bytes or b"", photo_mime or "", photo_filename or ""
+                photo_bytes, photo_mime, photo_filename = photo_bytes or None, photo_mime or None, photo_filename or ""
             except ValueError as exc:
                 return str(exc), 400
             fields = {
@@ -12285,7 +12321,7 @@ def offline_sync_api():
                 items = valuables.get("items", [])
                 description = str(valuables.get("description", "")).strip()
                 photo = valuables.get("photo")
-                photo_bytes, photo_mime, photo_filename = b"", "", ""
+                photo_bytes, photo_mime, photo_filename = None, None, ""
                 if declaration_status not in ("items_declared", "none_declared"):
                     return save_conflict("Invalid Guest Valuables declaration.")
                 if declaration_status == "items_declared":
@@ -12746,7 +12782,7 @@ def offline_sync_api():
                 "notes": str(data.get("notes", "")).strip()[:1000],
                 "police_report_reference": str(data.get("police_report_reference", "")).strip()[:120],
             }
-            photo_bytes, photo_mime, photo_filename = b"", "", ""
+            photo_bytes, photo_mime, photo_filename = None, None, ""
             photo = data.get("photo")
             if photo is not None:
                 if not isinstance(photo, dict):
