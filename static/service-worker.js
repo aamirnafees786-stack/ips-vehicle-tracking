@@ -23,10 +23,10 @@ const OFFLINE_ASSETS = [
   "/static/icons/ips-512.png"
 ];
 
-const V2_CACHE_NAME = "ips-offline-v2-shell-20261219-same-look-v14";
+const V2_CACHE_NAME = "ips-offline-v2-shell-20261219-same-look-v15";
 const V2_SHELL_URLS = [
-  "/static/offline-work-v2.js?v=20261219-same-look-v14",
-  "/static/offline-work-v2-shell.js?v=20261219-same-look-v14"
+  "/static/offline-work-v2.js?v=20261219-same-look-v15",
+  "/static/offline-work-v2-shell.js?v=20261219-same-look-v15"
 ];
 
 async function cacheLegacyOfflineAssets() {
@@ -157,12 +157,32 @@ self.addEventListener("fetch", event => {
     // (sanitized, PIN-protected), not the old different-looking legacy
     // page. Legacy assets stay cached only as a last-resort fallback.
     event.respondWith((async () => {
+      // Explicit auto-return navigation (/?ips_online=1): this MUST
+      // reach the original online dashboard. Never serve the cached
+      // PIN shell for it, however slow Wi-Fi/server are settling —
+      // that was landing the user back on the PIN page while ONLINE.
+      if (url.searchParams.get("ips_online") === "1") {
+        try { return await fetch(req); } catch (_) {
+          const v2Cache = await caches.open(V2_CACHE_NAME);
+          const shell = await v2Cache.match("/offline-work-v2");
+          if (shell) return shell;
+          throw _;
+        }
+      }
       // Race the network against a short timeout so reopening the app
       // offline paints the shell quickly instead of a blank white page.
+      // But when the device says it is online, a slow server must not
+      // be mistaken for offline: wait for the real response (only a
+      // rejected fetch falls back to the shell).
       const network = fetch(req).then(r => ({response: r})).catch(() => ({response: null}));
-      const timeout = new Promise(resolve => setTimeout(() => resolve({response: null, timedOut: true}), 2500));
-      const first = await Promise.race([network, timeout]);
-      if (first.response) return first.response;
+      if (self.navigator && self.navigator.onLine) {
+        const onlineResult = await network;
+        if (onlineResult.response) return onlineResult.response;
+      } else {
+        const timeout = new Promise(resolve => setTimeout(() => resolve({response: null, timedOut: true}), 2500));
+        const first = await Promise.race([network, timeout]);
+        if (first.response) return first.response;
+      }
       const v2Cache = await caches.open(V2_CACHE_NAME);
       const shell = await v2Cache.match("/offline-work-v2");
       if (shell) return shell;

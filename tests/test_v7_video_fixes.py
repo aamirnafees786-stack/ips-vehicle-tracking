@@ -78,7 +78,7 @@ def test_auto_return_survives_reload_and_pagehide_lock():
     # Locked after offline + online + valid session goes to '/', not PIN.
     block = JS[JS.index("async function recoverWhenOnline()"):JS.index("\nfunction start()")]
     assert 'scheduleAutoReturnOnline("Back online. Opening online IPS…")' in block
-    assert 'window.location.replace("/")' in JS
+    assert 'window.location.replace("/?ips_online=1")' in JS
     # Opened online with no offline period: still no bounce.
     assert "stay on the PIN page" in JS
 
@@ -115,7 +115,7 @@ def test_page_isolation_one_feature_at_a_time():
 
 
 def test_v7_version_consistent_and_safeguards_preserved():
-    assert "20261219-same-look-v14" in HTML and "20261219-same-look-v14" in SW
+    assert "20261219-same-look-v15" in HTML and "20261219-same-look-v15" in SW
     assert "same-look-v6" not in HTML and "same-look-v6" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "resetOfflineStorage" in JS  # PIN reset

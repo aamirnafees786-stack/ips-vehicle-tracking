@@ -341,9 +341,19 @@ if ("serviceWorker" in navigator) {
     var notice = pendingNotice();
     if (notice && notice.count) window.location.href = "/offline-work-v2?pending=1";
   });
-  setBadge(navigator.onLine);
+  // Grace period after auto-return from the offline workspace: Wi-Fi
+  // and the server can take a few seconds to settle, and the first
+  // pings may fail. Until the first successful ping (or 15s), do not
+  // bounce back to the PIN shell — the user just came from there.
+  var justReturnedAt = 0;
+  try { justReturnedAt = parseInt(localStorage.getItem("ips_just_returned_online_v1") || "0", 10) || 0; } catch (_) {}
+  if (window.location.search.indexOf("ips_online=1") !== -1) justReturnedAt = Date.now();
+  var graceUntil = justReturnedAt ? justReturnedAt + 15000 : 0;
+  var pingOkOnce = false;
+  function inGrace() { return !pingOkOnce && Date.now() < graceUntil; }
+  setBadge(navigator.onLine || inGrace());
   window.addEventListener("online", function () { setBadge(true); });
-  window.addEventListener("offline", function () { setBadge(false); });
+  window.addEventListener("offline", function () { if (!inGrace()) setBadge(false); });
   var redirecting = false;
   var checking = false;
   var failures = 0;
@@ -366,6 +376,8 @@ if ("serviceWorker" in navigator) {
       }
       if (!response.ok) throw new Error("Server unavailable");
       failures = 0;
+      pingOkOnce = true;
+      try { localStorage.removeItem("ips_just_returned_online_v1"); } catch (_) {}
       setBadge(true);
     } catch (_) {
       failures++;
@@ -376,14 +388,14 @@ if ("serviceWorker" in navigator) {
       clearTimeout(timeout);
       checking = false;
     }
-    if ((failures >= 2 || (failures >= 1 && !navigator.onLine)) && !redirecting) {
+    if (!inGrace() && (failures >= 2 || (failures >= 1 && !navigator.onLine)) && !redirecting) {
       redirecting = true;
       window.location.replace("/offline-work-v2");
     }
   }
 
   window.addEventListener("offline", function () {
-    if (redirecting) return;
+    if (redirecting || inGrace()) return;
     redirecting = true;
     window.location.replace("/offline-work-v2");
   });

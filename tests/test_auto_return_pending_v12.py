@@ -11,8 +11,8 @@ SW = (ROOT / "static/service-worker.js").read_text(encoding="utf-8")
 
 
 def test_version_v12():
-    assert "20261219-same-look-v14" in HTML
-    assert "ips-offline-v2-shell-20261219-same-look-v14" in SW
+    assert "20261219-same-look-v15" in HTML
+    assert "ips-offline-v2-shell-20261219-same-look-v15" in SW
 
 
 def test_auto_return_even_if_sync_fails():
@@ -24,7 +24,7 @@ def test_auto_return_even_if_sync_fails():
     assert "scheduleAutoReturnOnline" in block
     assert "Pending sync:" in block
     # scheduleAutoReturnOnline really navigates to original online dashboard
-    assert 'window.location.replace("/")' in JS
+    assert 'window.location.replace("/?ips_online=1")' in JS
 
 
 def test_pending_notice_badge_banner_tap():

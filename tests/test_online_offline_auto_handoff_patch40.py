@@ -37,7 +37,7 @@ def test_locked_vault_auto_returns_only_after_real_offline_period():
     assert 'Unlock your encrypted offline workspace to sync pending operations' in block
     # Was offline, internet back: automatic return, no manual refresh.
     assert 'scheduleAutoReturnOnline("Back online. Opening online IPS…")' in block
-    assert 'window.location.replace("/")' in JS
+    assert 'window.location.replace("/?ips_online=1")' in JS
 
 
 def test_online_unlock_waits_for_queue_sync_before_recovery_redirect():
@@ -46,6 +46,6 @@ def test_online_unlock_waits_for_queue_sync_before_recovery_redirect():
 
 
 def test_offline_assets_share_one_patch40_version():
-    assert 'offline-work-v2.js?v=20261219-same-look-v14' in HTML
-    assert 'offline-work-v2-shell.js?v=20261219-same-look-v14' in HTML
-    assert '20261219-same-look-v14' in SW
+    assert 'offline-work-v2.js?v=20261219-same-look-v15' in HTML
+    assert 'offline-work-v2-shell.js?v=20261219-same-look-v15' in HTML
+    assert '20261219-same-look-v15' in SW

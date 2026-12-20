@@ -34,7 +34,7 @@ def test_reload_locked_auto_returns_without_pin():
     # Locked after offline + ping-confirmed online -> '/', no PIN.
     block = JS[JS.index("async function recoverWhenOnline()"):JS.index("\nfunction start()")]
     assert 'scheduleAutoReturnOnline("Back online. Opening online IPS…")' in block
-    assert 'window.location.replace("/")' in JS
+    assert 'window.location.replace("/?ips_online=1")' in JS
     # Opened online with no offline period: still no bounce.
     assert "stay on the PIN page" in JS
 
@@ -80,7 +80,7 @@ def test_success_message_still_auto_hides():
 
 
 def test_v9_version_and_safeguards_preserved():
-    assert "20261219-same-look-v14" in HTML and "20261219-same-look-v14" in SW
+    assert "20261219-same-look-v15" in HTML and "20261219-same-look-v15" in SW
     assert "same-look-v8" not in HTML and "same-look-v8" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "resetOfflineStorage" in JS  # PIN reset

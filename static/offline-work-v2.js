@@ -3958,7 +3958,14 @@ function scheduleAutoReturnOnline(message) {
     ipsAutoReturning=true;
     ipsWasOffline=false;
     ipsForgetOfflinePeriod();
-    window.location.replace("/");
+    // Grace flag: the online dashboard must not bounce straight back to
+    // the PIN shell while Wi-Fi/server are still settling (first pings
+    // can fail for a few seconds after return). The explicit
+    // ips_online=1 target also tells the service worker this navigation
+    // must reach the network, never the cached offline shell.
+    try { localStorage.setItem("ips_just_returned_online_v1", String(Date.now())); } catch (_) {}
+    try { sessionStorage.setItem("ips_just_returned_online_v1", String(Date.now())); } catch (_) {}
+    window.location.replace("/?ips_online=1");
   }, 300);
 }
 
@@ -4163,7 +4170,9 @@ function start() {
 
   window.addEventListener("online",()=>{
     hideWorkspaceMessage();
-    updateConnection();
+    // Badge flips ONLINE immediately on the online event; the 1s ping
+    // then confirms and drives sync + auto-return.
+    updateConnection(true);
     if (!$("workspace") || $("workspace").classList.contains("hidden")) {
       prefillLockUsername();
     }
