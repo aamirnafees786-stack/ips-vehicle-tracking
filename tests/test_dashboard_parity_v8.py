@@ -139,7 +139,7 @@ def test_faster_switch_ping_2s_both_ways():
 
 
 def test_v8_version_and_safeguards_preserved():
-    assert "20261219-same-look-v8" in HTML and "20261219-same-look-v8" in SW
+    assert "20261219-same-look-v9" in HTML and "20261219-same-look-v9" in SW
     assert "same-look-v7" not in HTML and "same-look-v7" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "/offline-work-v2?ips_sound=login" in APP  # patch42

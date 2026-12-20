@@ -338,7 +338,9 @@ if ("serviceWorker" in navigator) {
       setBadge(true);
     } catch (_) {
       failures++;
-      setBadge(false);
+      // One failed ping must not flap the badge OFFLINE; two failures
+      // (or the offline event) do.
+      if (failures >= 2 || !navigator.onLine) setBadge(false);
     } finally {
       clearTimeout(timeout);
       checking = false;
@@ -353,6 +355,15 @@ if ("serviceWorker" in navigator) {
     if (redirecting) return;
     redirecting = true;
     window.location.replace("/offline-work-v2");
+  });
+  // Deliberate manual open of the workspace while online (menu IPS
+  // WORKSPACE) clears any stale offline-period flag so the workspace
+  // does not auto-bounce back to the dashboard.
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest && event.target.closest('a[href="/offline-work-v2"]');
+    if (!link) return;
+    try { sessionStorage.removeItem("ips_offline_period_v1"); } catch (_) {}
+    try { localStorage.removeItem("ips_offline_period_v1"); } catch (_) {}
   });
   window.addEventListener("online", checkConnection);
   window.addEventListener("load", checkConnection);

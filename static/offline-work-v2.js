@@ -162,23 +162,63 @@ let syncAuthorizationBlocked = false;
 // the workspace while already online (to unlock, reset PIN or download
 // data), they must not be bounced back to the dashboard.
 const IPS_OFFLINE_PERIOD_KEY = "ips_offline_period_v1";
+// sessionStorage alone proved fragile on the phone: a pull-refresh /
+// PWA tab restore could lose it, so the reload landed on the PIN page
+// while ONLINE and auto-return never fired. Also persist a timestamped
+// copy in localStorage. It is refreshed while the page is open offline
+// (2-second ping), so a 30-minute window only expires when the app was
+// closed offline for a long time -- then a manual online open of the
+// workspace must not bounce. Manual opens also clear the flag (online
+// menu click / passkey login handoff, below).
+const IPS_OFFLINE_PERIOD_MAX_AGE_MS = 30 * 60 * 1000;
 function ipsRememberOfflinePeriod() {
   try { sessionStorage.setItem(IPS_OFFLINE_PERIOD_KEY, "1"); } catch (_) {}
+  try { localStorage.setItem(IPS_OFFLINE_PERIOD_KEY, String(Date.now())); } catch (_) {}
 }
 function ipsForgetOfflinePeriod() {
   try { sessionStorage.removeItem(IPS_OFFLINE_PERIOD_KEY); } catch (_) {}
+  try { localStorage.removeItem(IPS_OFFLINE_PERIOD_KEY); } catch (_) {}
 }
 function ipsHadOfflinePeriod() {
-  try { return sessionStorage.getItem(IPS_OFFLINE_PERIOD_KEY) === "1"; }
-  catch (_) { return false; }
+  try {
+    if (sessionStorage.getItem(IPS_OFFLINE_PERIOD_KEY) === "1") return true;
+  } catch (_) {}
+  try {
+    const at = Number(localStorage.getItem(IPS_OFFLINE_PERIOD_KEY) || 0);
+    if (at && Date.now() - at <= IPS_OFFLINE_PERIOD_MAX_AGE_MS) return true;
+    if (at) localStorage.removeItem(IPS_OFFLINE_PERIOD_KEY);  // stale
+  } catch (_) {}
+  return false;
 }
 // Survives reload / pagehide-lock: if this tab saw an offline period and
 // the page reloads while back online, auto-return must still happen
 // instead of demanding the PIN again. A fresh online open has no flag.
 let ipsWasOffline = !navigator.onLine || ipsHadOfflinePeriod();
 if (!navigator.onLine) ipsRememberOfflinePeriod();
+// Passkey-login handoff is a deliberate manual open of the workspace
+// while online: stay here, do not auto-return.
+if (/[?&]ips_sound=login\b/.test(window.location.search)) {
+  ipsWasOffline = false;
+  ipsForgetOfflinePeriod();
+}
 let ipsAutoReturnTimer = null;
 let ipsAutoReturning = false;
+// Badge flap guard: one failed ping must not flip the badge OFFLINE
+// while returning online; two consecutive failures (or a real offline
+// event) are required. A recent successful ping also outranks a
+// flapping navigator.onLine.
+let ipsPingFailures = 0;
+let ipsLastPingOkAt = 0;
+function ipsNotePingOk() { ipsPingFailures = 0; ipsLastPingOkAt = Date.now(); }
+function ipsNotePingFailure() {
+  ipsPingFailures += 1;
+  if (ipsPingFailures >= 2) {
+    ipsWasOffline = true;
+    ipsRememberOfflinePeriod();  // also refreshes the localStorage stamp
+    updateConnection(false);
+  }
+  // Single failure: keep the current badge, the 2-second ping retries.
+}
 
 const $ = id => document.getElementById(id);
 
@@ -363,7 +403,13 @@ function lockForAccountSwitch() {
 }
 
 function updateConnection(forceOnline) {
-  const online=forceOnline===undefined ? !!navigator.onLine : !!forceOnline;
+  let online=forceOnline===undefined ? !!navigator.onLine : !!forceOnline;
+  if (forceOnline===undefined && !online &&
+      Date.now() - ipsLastPingOkAt < 10000) {
+    // navigator.onLine flapped false seconds after a successful ping
+    // (seen on the phone while returning online): trust the ping.
+    online = true;
+  }
   if(!online) { ipsWasOffline=true; ipsRememberOfflinePeriod(); }
   const queue=(vaultData && vaultData.queue) || [];
   const hasConflict=queue.some(item=>item.status==="Conflict");
@@ -3669,9 +3715,30 @@ function scheduleAutoReturnOnline(message) {
   hideWorkspaceMessage();
   updateConnection(true);
   showMessage(message || "Back online — synced. Opening online IPS…", "success");
-  ipsAutoReturnTimer=setTimeout(()=>{
+  ipsAutoReturnTimer=setTimeout(async ()=>{
     ipsAutoReturnTimer=null;
-    if(!navigator.onLine) { ipsWasOffline=true; ipsRememberOfflinePeriod(); updateConnection(); return; }
+    // Do NOT re-check navigator.onLine here: on the phone it flapped
+    // false 800ms after a successful ping, cancelling the return and
+    // stranding the user on the PIN page while ONLINE. A real offline
+    // event clears this timer; otherwise confirm with one last ping.
+    try {
+      const controller = ("AbortController" in window) ? new AbortController() : null;
+      const t = controller ? setTimeout(()=>controller.abort(), 2500) : null;
+      const res = await fetch("/api/offline-ping", {
+        credentials: "same-origin", cache: "no-store",
+        signal: controller ? controller.signal : undefined
+      });
+      if (t) clearTimeout(t);
+      if (!res.ok && res.status !== 401) throw new Error("ping failed");
+      ipsNotePingOk();
+    } catch (_) {
+      // Server unreachable again: keep the offline-period flag and let
+      // the 2-second recovery ping retry the whole return. Badge is
+      // not flipped on this single failure.
+      ipsWasOffline=true;
+      ipsRememberOfflinePeriod();
+      return;
+    }
     ipsAutoReturning=true;
     ipsWasOffline=false;
     ipsForgetOfflinePeriod();
@@ -3701,6 +3768,7 @@ async function recoverWhenOnline() {
       cache: "no-store",
       signal: controller ? controller.signal : undefined
     });
+    ipsNotePingOk();  // server reachable, even if session expired
     if (pingResponse.status === 401) {
       if (ipsWasOffline) {
         // Internet is back but the online session expired: go to the
@@ -3714,7 +3782,7 @@ async function recoverWhenOnline() {
       }
       return;
     }
-    if (!pingResponse.ok) { ipsWasOffline=true; ipsRememberOfflinePeriod(); updateConnection(false); return; }
+    if (!pingResponse.ok) { ipsNotePingFailure(); return; }
     onlineSessionExpired = false;
     const ping = await pingResponse.json();
     if (ping.csrf_token) {
@@ -3775,9 +3843,9 @@ async function recoverWhenOnline() {
     // not flip the badge OFFLINE for other recovery errors.
     if (!navigator.onLine || (error && error.name === "AbortError") ||
         (error && error instanceof TypeError)) {
-      ipsWasOffline=true;
-      ipsRememberOfflinePeriod();
-      updateConnection(false);
+      // Two consecutive failures (or the offline event) flip the badge;
+      // a single failed ping while returning online must not flap it.
+      ipsNotePingFailure();
     }
     // Keep the offline workspace open while the server is unreachable.
     // The 2-second ping retries automatically when internet returns.
@@ -3848,11 +3916,19 @@ function start() {
     recoverWhenOnline();
   });
   window.setInterval(recoverWhenOnline, 2000);
+  // Reload / pull-refresh after an offline period: check right away,
+  // not up to 2 seconds later. If the flag is set and ping confirms
+  // online, recoverWhenOnline returns to '/' without PIN entry, even
+  // though the reload locked the vault.
+  recoverWhenOnline();
   window.addEventListener("offline",()=>{
+    // Net drop while unlocked must NOT lock the workspace: only the
+    // badge flips to OFFLINE and work continues; sync resumes later.
     ipsWasOffline=true;
     ipsRememberOfflinePeriod();
+    ipsLastPingOkAt=0;
     if(ipsAutoReturnTimer){ clearTimeout(ipsAutoReturnTimer); ipsAutoReturnTimer=null; }
-    updateConnection();
+    updateConnection(false);
     if (!$("workspace") || $("workspace").classList.contains("hidden")) {
       // Net is gone: no confirmed session, so each person can select
       // their own account saved on this phone and enter their PIN.

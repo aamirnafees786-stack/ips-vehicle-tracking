@@ -8,6 +8,9 @@
 <title>IPS Vehicle Tracking System</title>
 <style>
 *{box-sizing:border-box}
+/* No pull-to-refresh in the workspace/lock pages: an accidental pull
+   reloads the shell and locks the vault, demanding the PIN again. */
+html,body{overscroll-behavior-y:none}
 body{margin:0;padding:14px;background:#f2f5f9;color:#172334;font-family:Arial,sans-serif}
 main{max-width:760px;margin:12px auto;background:white;padding:18px;border-radius:14px;box-shadow:0 2px 12px #0001}
 h2,h3{color:#123b63}
@@ -1137,7 +1140,7 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261219-same-look-v8"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v8"></script>
+<script src="/static/offline-work-v2.js?v=20261219-same-look-v9"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v9"></script>
 </body>
 </html>
