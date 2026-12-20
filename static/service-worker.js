@@ -23,10 +23,10 @@ const OFFLINE_ASSETS = [
   "/static/icons/ips-512.png"
 ];
 
-const V2_CACHE_NAME = "ips-offline-v2-shell-20261219-same-look-v9";
+const V2_CACHE_NAME = "ips-offline-v2-shell-20261219-same-look-v10";
 const V2_SHELL_URLS = [
-  "/static/offline-work-v2.js?v=20261219-same-look-v9",
-  "/static/offline-work-v2-shell.js?v=20261219-same-look-v9"
+  "/static/offline-work-v2.js?v=20261219-same-look-v10",
+  "/static/offline-work-v2-shell.js?v=20261219-same-look-v10"
 ];
 
 async function cacheLegacyOfflineAssets() {
@@ -119,18 +119,36 @@ self.addEventListener("fetch", event => {
   if (req.mode === "navigate") {
     if (url.pathname === "/offline-work-v2") {
       event.respondWith((async () => {
-        try {
-          // Prefer the authenticated server route whenever it is reachable.
-          return await fetch(req);
-        } catch (_) {
-          const cache = await caches.open(V2_CACHE_NAME);
-          const shell = await cache.match("/offline-work-v2");
-          if (shell) return shell;
-          return new Response(
-            "IPS Offline Workspace v2 is not cached on this device yet. Connect to the internet and open IPS once before using offline mode.",
-            { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" } }
-          );
+        const cache = await caches.open(V2_CACHE_NAME);
+        const shell = await cache.match("/offline-work-v2");
+        // Cache-first: the sanitized shell paints instantly (PIN page in
+        // under 2s) instead of a blank white page waiting on a network
+        // fetch that times out offline. The shell holds no session data;
+        // account/CSRF come from the ping/bootstrap after paint, and the
+        // cached copy is refreshed in the background when online.
+        const refresh = fetch(req).then(async response => {
+          if (response && response.ok) {
+            const source = await response.clone().text();
+            const safeShell = source
+              .replace(/<meta\s+name=["']csrf-token["'][^>]*>/ig, "")
+              .replace(/<input\b(?=[^>]*\bname=["']_csrf_token["'])[^>]*>/ig, "");
+            await cache.put("/offline-work-v2", new Response(safeShell, {
+              status: 200,
+              headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }
+            }));
+          }
+          return response;
+        }).catch(() => null);
+        if (shell) {
+          event.waitUntil(refresh);
+          return shell;
         }
+        const response = await refresh;
+        if (response) return response;
+        return new Response(
+          "IPS Offline Workspace v2 is not cached on this device yet. Connect to the internet and open IPS once before using offline mode.",
+          { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" } }
+        );
       })());
       return;
     }
@@ -138,14 +156,22 @@ self.addEventListener("fetch", event => {
     // Phase 1: any IPS page opened offline lands in the same-look shell
     // (sanitized, PIN-protected), not the old different-looking legacy
     // page. Legacy assets stay cached only as a last-resort fallback.
-    event.respondWith(fetch(req).catch(async () => {
+    event.respondWith((async () => {
+      // Race the network against a short timeout so reopening the app
+      // offline paints the shell quickly instead of a blank white page.
+      const network = fetch(req).then(r => ({response: r})).catch(() => ({response: null}));
+      const timeout = new Promise(resolve => setTimeout(() => resolve({response: null, timedOut: true}), 2500));
+      const first = await Promise.race([network, timeout]);
+      if (first.response) return first.response;
       const v2Cache = await caches.open(V2_CACHE_NAME);
       const shell = await v2Cache.match("/offline-work-v2");
       if (shell) return shell;
+      const late = await network;
+      if (late.response) return late.response;
       const cached = await caches.match(OFFLINE_PAGE, { ignoreSearch: true });
       if (cached) return cached;
       return caches.match("/static/offline.html", { ignoreSearch: true });
-    }));
+    })());
     return;
   }
 

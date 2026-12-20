@@ -85,12 +85,12 @@ def test_client_keeps_same_operation_id_until_successful_acknowledgement():
     block = JS[start:end]
     assert "operation_id:item.operation_id" in block
     assert 'item.status="Retry"' in block
-    assert "vaultData.queue.shift()" in block
-    assert block.index("if(!response.ok || !result.ok)") < block.index("vaultData.queue.shift()")
+    assert "vaultData.queue=vaultData.queue.filter(row=>row.operation_id!==item.operation_id)" in block
+    assert block.index("if(!response.ok || !result.ok)") < block.index("vaultData.queue=vaultData.queue.filter")
     assert 'item.error="Network connection interrupted.' in block
 
 
 def test_conflict_retry_is_explicit_and_uses_new_operation_id():
-    assert 'retry.textContent="Retry with New Operation ID"' in JS
+    assert 'retry.textContent="Retry Sync"' in JS
     assert 'item.previous_operation_ids=[...(item.previous_operation_ids || []),item.operation_id]' in JS
     assert 'item.operation_id=uid()' in JS

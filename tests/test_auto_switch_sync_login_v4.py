@@ -25,9 +25,9 @@ def test_offline_shell_auto_returns_online_after_ping_and_sync():
     assert "window.setInterval(recoverWhenOnline, 2000);" in JS
     block = JS[JS.index("async function recoverWhenOnline()"):JS.index("\nfunction start()")]
     assert 'fetch("/api/offline-ping"' in block  # ping-confirmed, not just navigator.onLine
-    assert "const synced = await syncQueue();" in block  # auto-sync before return
+    assert "await syncQueue()" in block  # auto-sync before return (skips permanent conflicts)
     assert 'scheduleAutoReturnOnline("Back online — synced. Opening online IPS…")' in block
-    assert "pending work could not sync yet" in block  # stay + retry, queue kept
+    assert "pending work could not sync: " in block  # stay + retry, queue kept
 
 
 def test_locked_auto_return_and_no_bounce_when_opened_online():
@@ -68,7 +68,7 @@ def test_amir_fake_account_does_not_interfere_and_v5():
     # fake 'Amir' vault is a separate record and is never auto-used.
     assert "prefillLockUsername" in JS
     assert "ips-username-readonly" in JS or "ips-username-readonly" in HTML
-    assert "20261219-same-look-v9" in HTML
-    assert "20261219-same-look-v9" in SW
+    assert "20261219-same-look-v10" in HTML
+    assert "20261219-same-look-v10" in SW
     assert "same-look-v6" not in HTML and "same-look-v6" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41 preserved

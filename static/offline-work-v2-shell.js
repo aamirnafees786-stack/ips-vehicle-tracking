@@ -136,8 +136,10 @@ function setupShell() {
     sync:true
   };
   // Search/report controls are also individually permission-gated.
-  setHidden("searchButton",has("search_vehicles")||has("view_all_vehicles"));
-  setHidden("searchResults",has("search_vehicles")||has("view_all_vehicles"));
+  const canSearch=["admin","GM"].includes(role)||has("search_vehicles")||has("view_all_vehicles")||has("view_vehicle_records");
+  setHidden("searchButton",canSearch);
+  setHidden("searchResults",canSearch);
+  setHidden("vehicleSearchBlock",canSearch);
   const vehicleCount=$("vehicleCount");
   if(vehicleCount) vehicleCount.hidden=!(has("view_vehicle_records")||has("view_all_vehicles"));
   // Page isolation: like the online app, each feature is its own page.

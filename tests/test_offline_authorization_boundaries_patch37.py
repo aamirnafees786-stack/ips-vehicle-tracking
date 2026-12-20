@@ -33,7 +33,7 @@ def test_sync_401_and_403_preserve_operation_id_and_queue_item():
     assert 'response.status===401 ? "Waiting for online login"' in block
     assert 'response.status===403 ? "Permission denied"' in block
     assert 'item.operation_id' in block
-    assert 'vaultData.queue.shift();' in block
+    assert 'vaultData.queue=vaultData.queue.filter(row=>row.operation_id!==item.operation_id);' in block
     failure = block[block.index('if(!response.ok || !result.ok)'):block.index('\n\n      if(item.operation_type==="receiving")')]
     assert 'await encryptAndSave();' in failure
     assert 'throw new Error(item.error);' in failure
@@ -42,10 +42,10 @@ def test_sync_401_and_403_preserve_operation_id_and_queue_item():
 
 def test_permission_denied_is_visible_in_queue_item_status():
     assert 'String(item.status || "Waiting")' in JS
-    assert 'Server response: '+ '"+String(item.error)' in JS
+    assert '"Reason it could not sync: "' in JS
     assert 'Permission denied' in JS
 
 
 def test_offline_assets_are_versioned_for_patch37():
-    assert 'offline-work-v2.js?v=20261219-same-look-v9' in HTML
-    assert 'offline-work-v2-shell.js?v=20261219-same-look-v9' in HTML
+    assert 'offline-work-v2.js?v=20261219-same-look-v10' in HTML
+    assert 'offline-work-v2-shell.js?v=20261219-same-look-v10' in HTML

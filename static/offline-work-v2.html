@@ -490,9 +490,24 @@ body.ips-menu-open{overflow:hidden}
 .ips-record-online-only-tag{color:#8aa0b4;font-weight:600}
 /* Search-result actions blue like online, not grey secondary. */
 #searchResults .vehicle button{background:linear-gradient(120deg,#173e5c,#28669b)}
+/* Instant-paint splash: header + loading shows immediately on reopen,
+   even offline, instead of a blank white page while JS starts. */
+#ipsSplash{position:fixed;inset:0;z-index:3000;background:#123b63;color:#fff;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
+  font-family:Arial,sans-serif;text-align:center;padding:20px}
+#ipsSplash img{width:92px;height:92px;object-fit:contain;background:#fff;border-radius:18px;padding:8px}
+#ipsSplash .splash-title{font-size:22px;font-weight:800}
+#ipsSplash .splash-sub{font-size:12px;letter-spacing:1.6px;opacity:.85}
+#ipsSplash .splash-loading{font-size:15px;font-weight:700}
 </style>
 </head>
 <body>
+<div id="ipsSplash" role="status" aria-label="IPS loading">
+  <img src="/static/ips_logo.png" alt="IPS logo">
+  <div class="splash-title">Vehicle Tracking System</div>
+  <div class="splash-sub">INTEGRATED PARKING SERVICES · UAE</div>
+  <div class="splash-loading">Loading…</div>
+</div>
 <main>
 
 <header id="ipsOfflineBrand">
@@ -923,7 +938,7 @@ body.ips-menu-open{overflow:hidden}
 <section class="section" id="shortWaitingOfflineSection" hidden>
 <h3>Short-Time Waiting</h3>
 <p>Entries are saved securely on this device and added to the shared register after sync.</p>
-<div id="shortWaitingForm"><div class="grid"><input id="sw_plate_number" maxlength="40" placeholder="Plate number"><input id="sw_plate_code" maxlength="20" placeholder="Plate code"><input id="sw_emirate" maxlength="40" placeholder="Emirate"><input id="sw_vehicle_description" maxlength="120" placeholder="Vehicle make / model / colour"><input id="sw_guest_name" maxlength="120" placeholder="Guest name"><input id="sw_room_number" maxlength="40" placeholder="Room number"><input id="sw_contact_number" maxlength="40" placeholder="Contact number"><input id="sw_parking_location" maxlength="120" placeholder="Parking location"></div>
+<div id="shortWaitingForm"><div class="grid"><input id="sw_plate_number" maxlength="40" placeholder="Plate number"><input id="sw_plate_code" maxlength="20" placeholder="Plate code"><select id="sw_emirate" aria-label="Emirate"><option value="">Select Emirate</option></select><input id="sw_vehicle_description" maxlength="120" placeholder="Vehicle make / model / colour"><input id="sw_guest_name" maxlength="120" placeholder="Guest name"><input id="sw_room_number" maxlength="40" placeholder="Room number"><input id="sw_contact_number" maxlength="40" placeholder="Contact number"><input id="sw_parking_location" maxlength="120" placeholder="Parking location"></div>
 <label>Waiting duration</label><select id="sw_wait_minutes"><option value="">Select duration</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="20">20 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option></select>
 <textarea id="sw_notes" maxlength="1000" placeholder="Notes"></textarea><button type="button" id="saveShortWaitingButton">Save Waiting Entry</button></div>
 <h4>Active Waiting List</h4><div id="shortWaitingList"></div><h4>Waiting History</h4><div id="shortWaitingHistory"></div>
@@ -933,7 +948,7 @@ body.ips-menu-open{overflow:hidden}
 <h3>Parking Monitoring</h3>
 <p>Manual observations are separate from verified hotel vehicle receiving records.</p>
 <div id="parkingManualForm"><label>Observation Type</label><select id="pm_observation_type"><option value="">Select type</option><option value="without_ticket">Without Ticket</option><option value="wrong_parking">Wrong Parking</option></select>
-<div class="grid"><input id="pm_plate_number" maxlength="40" placeholder="Plate number"><input id="pm_plate_code" maxlength="20" placeholder="Plate code"><input id="pm_emirate" maxlength="40" placeholder="Emirate"><input id="pm_vehicle_description" maxlength="120" placeholder="Vehicle make / colour"><input id="pm_room_number" maxlength="40" placeholder="Room number"><input id="pm_guest_name" maxlength="120" placeholder="Guest name"><input id="pm_contact_number" maxlength="40" placeholder="Contact number"><input id="pm_parking_location" maxlength="120" placeholder="Parking location"></div>
+<div class="grid"><input id="pm_plate_number" maxlength="40" placeholder="Plate number"><input id="pm_plate_code" maxlength="20" placeholder="Plate code"><select id="pm_emirate" aria-label="Emirate"><option value="">Select Emirate</option></select><input id="pm_vehicle_description" maxlength="120" placeholder="Vehicle make / colour"><input id="pm_room_number" maxlength="40" placeholder="Room number"><input id="pm_guest_name" maxlength="120" placeholder="Guest name"><input id="pm_contact_number" maxlength="40" placeholder="Contact number"><input id="pm_parking_location" maxlength="120" placeholder="Parking location"></div>
 <textarea id="pm_notes" maxlength="1000" placeholder="Observation details / remarks"></textarea><button type="button" id="saveManualParkingObservationButton">Save Observation</button></div>
 <h4>Active Parking Observations</h4><div id="manualParkingObservationList"></div>
 </section>
@@ -941,7 +956,7 @@ body.ips-menu-open{overflow:hidden}
 <section class="section" id="vehicleObservationOfflineSection" hidden>
 <h3>Vehicle Observation</h3>
 <p>Complete the Dubai Police report separately when connected. This form saves the IPS record locally; it does not submit a report to Dubai Police.</p>
-<div id="vehicleObservationForm"><div class="grid"><input id="vo_plate_number" maxlength="40" placeholder="Vehicle plate number"><input id="vo_plate_code" maxlength="20" placeholder="Plate code"><input id="vo_emirate" maxlength="40" placeholder="Emirate"><input id="vo_ticket_number" maxlength="80" placeholder="IPS ticket number (optional)"><input id="vo_vehicle_description" maxlength="120" placeholder="Vehicle make / colour"><input id="vo_room_number" maxlength="40" placeholder="Room number"><input id="vo_guest_name" maxlength="120" placeholder="Guest name"><input id="vo_contact_number" maxlength="40" placeholder="Contact number"><input id="vo_parking_location" maxlength="120" placeholder="Observation location"><input id="vo_police_reference" maxlength="120" placeholder="Dubai Police reference number"></div>
+<div id="vehicleObservationForm"><div class="grid"><input id="vo_plate_number" maxlength="40" placeholder="Vehicle plate number"><input id="vo_plate_code" maxlength="20" placeholder="Plate code"><select id="vo_emirate" aria-label="Emirate"><option value="">Select Emirate</option></select><input id="vo_ticket_number" maxlength="80" placeholder="IPS ticket number (optional)"><input id="vo_vehicle_description" maxlength="120" placeholder="Vehicle make / colour"><input id="vo_room_number" maxlength="40" placeholder="Room number"><input id="vo_guest_name" maxlength="120" placeholder="Guest name"><input id="vo_contact_number" maxlength="40" placeholder="Contact number"><input id="vo_parking_location" maxlength="120" placeholder="Observation location"><input id="vo_police_reference" maxlength="120" placeholder="Dubai Police reference number"></div>
 <label>Observation / police report notes</label><textarea id="vo_notes" maxlength="1000"></textarea>
 <label>Photo evidence (optional, JPG / PNG / WebP, max 5 MB)</label><input id="vo_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
 <button type="button" id="saveVehicleObservationButton">Save Vehicle Observation</button></div>
@@ -1140,7 +1155,7 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261219-same-look-v9"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v9"></script>
+<script src="/static/offline-work-v2.js?v=20261219-same-look-v10"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v10"></script>
 </body>
 </html>

@@ -86,7 +86,7 @@ def test_auto_return_survives_reload_and_pagehide_lock():
 def test_refresh_failure_does_not_block_return_or_unlock():
     block = JS[JS.index("async function recoverWhenOnline()"):JS.index("\nfunction start()")]
     assert "try { await refreshOfflineData(true); } catch (_) {}" in block
-    assert "const synced = await syncQueue();" in block  # queue syncs first
+    assert "await syncQueue()" in block  # queue syncs first (conflicts skipped)
     # Unlock itself cannot fail because of a refresh/sync error.
     assert "must never fail the unlock itself" in JS
 
@@ -115,7 +115,7 @@ def test_page_isolation_one_feature_at_a_time():
 
 
 def test_v7_version_consistent_and_safeguards_preserved():
-    assert "20261219-same-look-v9" in HTML and "20261219-same-look-v9" in SW
+    assert "20261219-same-look-v10" in HTML and "20261219-same-look-v10" in SW
     assert "same-look-v6" not in HTML and "same-look-v6" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "resetOfflineStorage" in JS  # PIN reset

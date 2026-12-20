@@ -768,6 +768,15 @@ def setup():
             )
         """)
         con.execute("CREATE INDEX IF NOT EXISTS idx_parking_observations_type_status ON parking_observations (observation_type, status, observed_at DESC)")
+        # Vehicle Observation (police) extension columns: auto-migrate like the
+        # other ADD COLUMN IF NOT EXISTS migrations above so a missing staging
+        # migration can never permanently block offline observation sync.
+        con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS police_reported BOOLEAN NOT NULL DEFAULT FALSE")
+        con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS police_report_reference TEXT NOT NULL DEFAULT ''")
+        con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS vehicle_id BIGINT")
+        con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS photo_bytes BYTEA")
+        con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS photo_mime TEXT")
+        con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS photo_filename TEXT")
         con.execute("""
             CREATE TABLE IF NOT EXISTS app_notifications (
                 id BIGSERIAL PRIMARY KEY,
@@ -12642,8 +12651,11 @@ def offline_sync_api():
                 WHERE table_schema='public' AND table_name='parking_observations'
                   AND column_name IN ('police_reported','police_report_reference','vehicle_id','photo_bytes','photo_mime','photo_filename')
             """).fetchone()
-            if not extension or extension["n"] != 6:
-                return save_conflict("Vehicle Observation Staging migration is not applied.")
+            # Never lose queued offline work because an extension migration is
+            # missing: setup() auto-adds these columns, and if they are still
+            # absent we insert the base observation row instead of conflicting
+            # forever (police reference is preserved in notes below).
+            has_extension = bool(extension and extension["n"] == 6)
             plate = str(data.get("plate_number", "")).strip()[:40]
             if not plate:
                 return save_conflict("Vehicle plate number is required.")
@@ -12692,18 +12704,37 @@ def offline_sync_api():
                 if not signatures.get(photo_mime):
                     return save_conflict("Observation photo content does not match its type.")
                 photo_filename = os.path.basename(str(photo.get("filename", "observation-photo"))).replace("\x00", "")[:180]
-            row = con.execute("""
-                INSERT INTO parking_observations
-                    (observation_type, plate_number, plate_code, emirate, vehicle_description,
-                     room_number, guest_name, contact_number, parking_location, notes,
-                     created_by, created_role, police_reported, police_report_reference,
-                     vehicle_id, photo_bytes, photo_mime, photo_filename)
-                VALUES ('wrong_parking', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?, ?, ?, ?)
-                RETURNING id
-            """, (plate, plate_code, emirate, fields["vehicle_description"], fields["room_number"],
-                  fields["guest_name"], fields["contact_number"], fields["parking_location"],
-                  fields["notes"], username, str(session.get("role", "")),
-                  fields["police_report_reference"], vehicle_id, photo_bytes, photo_mime, photo_filename)).fetchone()
+            if has_extension:
+                row = con.execute("""
+                    INSERT INTO parking_observations
+                        (observation_type, plate_number, plate_code, emirate, vehicle_description,
+                         room_number, guest_name, contact_number, parking_location, notes,
+                         created_by, created_role, police_reported, police_report_reference,
+                         vehicle_id, photo_bytes, photo_mime, photo_filename)
+                    VALUES ('wrong_parking', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?, ?, ?, ?)
+                    RETURNING id
+                """, (plate, plate_code, emirate, fields["vehicle_description"], fields["room_number"],
+                      fields["guest_name"], fields["contact_number"], fields["parking_location"],
+                      fields["notes"], username, str(session.get("role", "")),
+                      fields["police_report_reference"], vehicle_id, photo_bytes, photo_mime, photo_filename)).fetchone()
+            else:
+                degraded_notes = fields["notes"]
+                if fields["police_report_reference"]:
+                    degraded_notes = (degraded_notes + " [Dubai Police reference: "
+                                      + fields["police_report_reference"] + "]").strip()
+                if photo_bytes:
+                    degraded_notes = (degraded_notes
+                                      + " [Photo evidence was attached offline; photo storage migration pending.]").strip()
+                row = con.execute("""
+                    INSERT INTO parking_observations
+                        (observation_type, plate_number, plate_code, emirate, vehicle_description,
+                         room_number, guest_name, contact_number, parking_location, notes,
+                         created_by, created_role)
+                    VALUES ('wrong_parking', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    RETURNING id
+                """, (plate, plate_code, emirate, fields["vehicle_description"], fields["room_number"],
+                      fields["guest_name"], fields["contact_number"], fields["parking_location"],
+                      degraded_notes[:1000], username, str(session.get("role", "")))).fetchone()
             if vehicle_id:
                 event_details = {"parking_observation_id": row["id"], "plate_number": plate,
                     "plate_code": plate_code, "emirate": emirate,
@@ -12722,7 +12753,8 @@ def offline_sync_api():
                              "police_report_reference_present": bool(fields["police_report_reference"]),
                              "photo_attached": bool(photo_bytes), "operation_id": operation_id})
             result = {"ok": True, "status": "completed", "operation_id": operation_id,
-                      "observation_id": row["id"], "vehicle_id": vehicle_id}
+                      "observation_id": row["id"], "vehicle_id": vehicle_id,
+                      "extension_columns": has_extension}
 
         # ---------------- MANUAL PARKING OBSERVATION CREATE ----------------
         elif operation_type == "parking_observation_create":

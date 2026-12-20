@@ -62,7 +62,9 @@ function buildOfflineCornerMenu(canPermission, cfg) {
   jump("DAILY &amp; MONTHLY REPORTS", "phase6ReportsSection", staffReport);
   jump("EXPORT EXCEL", "phase6ReportsSection", staffReport);
   jump("EXPORT PDF", "phase6ReportsSection", staffReport);
-  jump("VEHICLE SEARCH", "searchSection", can("search_vehicles"));
+  jump("VEHICLE SEARCH", "searchSection",
+    ["admin", "GM"].includes(role) || can("search_vehicles") ||
+    can("view_all_vehicles") || can("view_vehicle_records"));
   jump("VEHICLE RECORDS", "offlineVehicleRecords",
     ["admin", "GM", "IPS Area Manager", "Security Staff", "Valet Staff"].includes(role));
   jump("IPS WORKSPACE", "offlineSummary", true);
@@ -933,9 +935,14 @@ function fillStaff() {
   }
 }
 
+const FALLBACK_EMIRATES=["Dubai","Abu Dhabi","Sharjah","Ajman","Umm Al Quwain","Ras Al Khaimah","Fujairah","Saudi Arabia","Qatar","Oman","Bahrain","Kuwait"];
 function setupOptions() {
   const options=config().options || {};
-  fillSelect("emirate",options.emirates,"Select Emirate");
+  const emirates=(options.emirates && options.emirates.length) ? options.emirates : FALLBACK_EMIRATES;
+  fillSelect("emirate",emirates,"Select Emirate");
+  // Same emirate/country dropdown as online in every offline form;
+  // plate number/code stay manual. IDs/values unchanged for queue payloads.
+  ["vo_emirate","pm_emirate","sw_emirate"].forEach(id=>fillSelect(id,emirates,"Select Emirate"));
   fillSelect("plate_category",options.categories,"Select Category");
   fillSelect("car_type",options.car_types,"Select Car Brand");
   fillSelect("color",options.colors,"Select Color");
@@ -1402,31 +1409,60 @@ function showQueue() {
       new Date(item.created_at).toLocaleString();
     div.appendChild(heading);
 
-    if(item.error) {
+    const detail=[item.data && item.data.plate_number ? "Plate: "+item.data.plate_number : "",
+      item.data && item.data.ticket_number ? "Ticket: "+item.data.ticket_number : "",
+      item.data && item.data.emirate ? item.data.emirate : ""].filter(Boolean).join(" — ");
+    if(detail) {
+      const detailEl=document.createElement("p");
+      detailEl.textContent=detail;
+      div.appendChild(detailEl);
+    }
+    const lastError=item.error || item.last_error;
+    if(lastError) {
       const error=document.createElement("p");
       error.className="offline-queue-error";
-      error.textContent="Server response: "+String(item.error);
+      error.textContent="Reason it could not sync: "+String(lastError);
       div.appendChild(error);
     }
 
     if(item.status === "Conflict") {
       const guidance=document.createElement("p");
-      guidance.textContent="This operation was rejected by IPS. Correct the reported issue first. Retry only if the saved details are still correct; otherwise leave it pending and ask an administrator to review it.";
+      guidance.textContent="IPS rejected this item, so automatic retry has stopped for it. Fix the details below and retry, or delete this pending item.";
       div.appendChild(guidance);
+    }
+    const actions=document.createElement("div");
+    actions.className="grid";
+    if(item.operation_type === "vehicle_observation_create" ||
+       item.operation_type === "parking_observation_create") {
+      const edit=document.createElement("button");
+      edit.type="button";
+      edit.className="secondary";
+      edit.textContent="Edit Plate / Ticket";
+      edit.addEventListener("click",()=>editPendingObservation(item.operation_id));
+      actions.appendChild(edit);
+    }
+    if(item.status === "Conflict" || lastError) {
       const retry=document.createElement("button");
       retry.type="button";
       retry.className="secondary";
-      retry.textContent="Retry with New Operation ID";
+      retry.textContent="Retry Sync";
       retry.addEventListener("click",()=>retryConflictedOperation(item.operation_id));
-      div.appendChild(retry);
+      actions.appendChild(retry);
     }
+    const del=document.createElement("button");
+    del.type="button";
+    del.className="danger";
+    del.textContent="Delete Pending Item";
+    del.addEventListener("click",()=>deletePendingOperation(item.operation_id));
+    actions.appendChild(del);
+    div.appendChild(actions);
     $("queueList").appendChild(div);
   });
 }
 
 async function retryConflictedOperation(operationId) {
   const item=(vaultData.queue || []).find(row=>row.operation_id===operationId);
-  if(!item || item.status!=="Conflict") return;
+  if(!item || (item.status!=="Conflict" && !item.error && !item.last_error)) return;
   const confirmed=window.confirm(
     "IPS rejected this operation. First correct the reported issue or confirm that the saved details are still valid. Retry the same saved details with a new operation ID?"
   );
@@ -1436,9 +1472,86 @@ async function retryConflictedOperation(operationId) {
   item.operation_id=uid();
   item.status="Waiting";
   delete item.error;
+  delete item.last_error;
   await encryptAndSave();
   showQueue();
-  showMessage("Conflict retry prepared with a new operation ID. Review the saved details, then sync again.");
+  if(navigator.onLine) await syncQueue(true);
+  else showMessage("Saved for retry. It will sync when internet returns.");
+}
+
+async function editPendingObservation(operationId) {
+  const item=(vaultData.queue || []).find(row=>row.operation_id===operationId);
+  if(!item) return;
+  const plate=window.prompt("Correct vehicle plate number:", String(item.data.plate_number || ""));
+  if(plate === null) return;
+  if(!plate.trim()) { showMessage("Vehicle plate number is required."); return; }
+  let ticket=item.data.ticket_number || "";
+  if(item.operation_type === "vehicle_observation_create") {
+    const entered=window.prompt("IPS ticket number (leave empty if none — empty ticket always syncs):", String(ticket));
+    if(entered === null) return;
+    ticket=entered.trim();
+  }
+  item.data.plate_number=plate.trim();
+  if(item.operation_type === "vehicle_observation_create") item.data.ticket_number=ticket;
+  // Changed payload must use a new operation ID: the server stored the old
+  // conflict against the old ID + payload fingerprint.
+  item.previous_operation_ids=[...(item.previous_operation_ids || []),item.operation_id].slice(-10);
+  item.operation_id=uid();
+  item.status="Waiting";
+  delete item.error;
+  delete item.last_error;
+  const snapshot=vaultData.feature_snapshot || {};
+  [...(snapshot.pending_vehicle_observations || []),
+   ...(snapshot.manual_parking_observations || [])].forEach(row=>{
+    if(String(row.id)===String(item.local_observation_id) ||
+       String(row.local_observation_id || "")===String(item.local_observation_id)) {
+      row.plate_number=item.data.plate_number;
+      if(item.operation_type === "vehicle_observation_create") row.ticket_number=ticket;
+    }
+  });
+  await encryptAndSave();
+  showQueue();
+  renderFeatureSnapshot();
+  if(navigator.onLine) await syncQueue(true);
+  else showMessage("Plate corrected and saved. It will sync when internet returns.");
+}
+
+async function deletePendingOperation(operationId) {
+  const item=(vaultData.queue || []).find(row=>row.operation_id===operationId);
+  if(!item) return;
+  const label=String(item.operation_type || "operation").replace(/_/g," ");
+  if(!window.confirm("Delete this pending "+label+" item? It will NOT be sent to IPS. This cannot be undone.")) return;
+  vaultData.queue=(vaultData.queue || []).filter(row=>row.operation_id!==operationId);
+  const snapshot=vaultData.feature_snapshot || {};
+  if(item.operation_type === "vehicle_observation_create") {
+    snapshot.pending_vehicle_observations=(snapshot.pending_vehicle_observations || [])
+      .filter(row=>String(row.local_observation_id || row.id)!==String(item.local_observation_id));
+  }
+  if(item.operation_type === "parking_observation_create") {
+    snapshot.manual_parking_observations=(snapshot.manual_parking_observations || [])
+      .filter(row=>String(row.id)!==String(item.local_observation_id));
+  }
+  if(item.operation_type === "short_time_waiting_create") {
+    snapshot.short_time_waiting=(snapshot.short_time_waiting || [])
+      .filter(row=>String(row.id)!==String(item.local_waiting_id));
+  }
+  if(item.operation_type === "receiving" && item.local_vehicle_id) {
+    vaultData.vehicles=(vaultData.vehicles || []).filter(v=>String(v.id)!==String(item.local_vehicle_id));
+    vaultData.queue=vaultData.queue.filter(row=>!(row.operation_type==="delivery" &&
+      String(row.data.vehicle_id)===String(item.local_vehicle_id)));
+  }
+  if(item.operation_type === "delivery") {
+    const vehicle=(vaultData.vehicles || []).find(v=>String(v.id)===String(item.data.vehicle_id));
+    if(vehicle) { vehicle.offline_delivery_pending=false; delete vehicle.offline_delivery_time; }
+  }
+  if(item.operation_type === "guest_checkout") {
+    (vaultData.vehicles || []).forEach(v=>{ v.offline_checkout_pending=false; });
+  }
+  await encryptAndSave();
+  showQueue();
+  renderFeatureSnapshot();
+  searchVehicles();
+  showMessage("Pending item deleted from this phone. Nothing was sent to IPS.");
 }
 
 function printCachedVehicleTicket(vehicle) {
@@ -1944,6 +2057,7 @@ function addQueue(operationType,data,extra={}) {
     attempts:0,
     created_at:new Date().toISOString(),
     last_attempt_at:null,
+    last_error:null,
     ...extra
   };
   vaultData.queue.push(item);
@@ -2119,6 +2233,16 @@ async function saveReceiving() {
   }
   if(ticketType==="with_ticket" && !ticket) {
     showMessage("Please enter the ticket number.");
+    return;
+  }
+  if($("guest_type").value==="Room Guest" && !$("room_number").value.trim()) {
+    showMessage("Room number is required for a Room Guest vehicle.");
+    return;
+  }
+  const receivePaymentAmount=$("payment_amount").value.trim();
+  if(receivePaymentAmount && (!Number.isFinite(Number(receivePaymentAmount)) ||
+     Number(receivePaymentAmount)<0 || Number(receivePaymentAmount)>99999999)) {
+    showMessage("Enter a valid payment amount.");
     return;
   }
 
@@ -2398,6 +2522,17 @@ async function saveDelivery() {
     showMessage("Please enter a valid delivery hour and minute.");
     return;
   }
+  const deliveryPaymentAmount=$("delivery_payment_amount").value.trim();
+  if(deliveryPaymentAmount && (!Number.isFinite(Number(deliveryPaymentAmount)) ||
+     Number(deliveryPaymentAmount)<0 || Number(deliveryPaymentAmount)>99999999)) {
+    showMessage("Enter a valid payment amount.");
+    return;
+  }
+  if($("delivery_payment_status").value &&
+     !["unpaid","paid","partial","refunded"].includes($("delivery_payment_status").value)) {
+    showMessage("Select a valid payment status.");
+    return;
+  }
 
   let conditionReport;
   try { conditionReport=await offlineConditionPayload("delivery"); }
@@ -2634,6 +2769,17 @@ async function saveVehicleObservationOffline() {
   if (!featurePermission("record_parking_observation")) { showMessage("Vehicle Observation permission required."); return; }
   const plate = $("vo_plate_number").value.trim();
   if (!plate) { showMessage("Vehicle plate number is required."); return; }
+  const voTicket = $("vo_ticket_number").value.trim();
+  if (voTicket) {
+    const matched = (vaultData.vehicles || []).some(v =>
+      String(v.ticket_number || "") === voTicket &&
+      String(v.plate_number || "").trim().toLowerCase() === plate.toLowerCase() &&
+      !v.delivery_time);
+    if (!matched && !window.confirm(
+      "Ticket " + voTicket + " and plate " + plate + " do not match a saved IPS vehicle on this phone. " +
+      "IPS will reject this observation at sync if they do not match on the server. " +
+      "Save anyway, or cancel and clear the ticket number (empty ticket always syncs)?")) return;
+  }
   const file = $("vo_photo").files[0];
   let photo = null;
   if (file) {
@@ -3154,12 +3300,21 @@ async function syncQueueCore() {
 
     vaultData.config=serverConfig;
 
-    while(vaultData.queue.length) {
-      const item=vaultData.queue[0];
+    // A permanent Conflict must not block or loop the whole queue: skip
+    // conflicted items in automatic AND manual sync (they need Edit/Retry/
+    // Delete in Pending Sync, which assigns a new operation ID), and keep
+    // syncing every other eligible item.
+    const conflicted=[];
+    for(const item of [...vaultData.queue]) {
+      if(!vaultData.queue.includes(item)) continue;
+      if(item.status==="Conflict" || item.status==="Permission denied") {
+        conflicted.push(item);
+        continue;
+      }
 
       if(item.operation_type==="short_time_waiting_depart" && typeof item.data.waiting_id==="string" && item.data.waiting_id.startsWith("local-")) {
         const mapped = vaultData.waitingIdMap && vaultData.waitingIdMap[item.data.waiting_id];
-        if (!mapped) { item.status="Waiting for Short-Time Waiting create"; await encryptAndSave(); break; }
+        if (!mapped) { item.status="Waiting for Short-Time Waiting create"; await encryptAndSave(); continue; }
         item.data.waiting_id = mapped;
       }
 
@@ -3170,7 +3325,7 @@ async function syncQueueCore() {
         if(!mapped) {
           item.status="Waiting for receiving";
           await encryptAndSave();
-          break;
+          continue;
         }
         item.data.vehicle_id=mapped;
       }
@@ -3179,26 +3334,26 @@ async function syncQueueCore() {
       if (item.operation_type === "account_registration_approve" ||
           item.operation_type === "account_registration_reject") {
         const password = window.prompt("Enter GM account password to confirm this account approval decision:");
-        if (!password) { item.status="Waiting for GM password"; await encryptAndSave(); showQueue(); break; }
+        if (!password) { item.status="Waiting for GM password"; await encryptAndSave(); showQueue(); continue; }
         syncData._manager_password = password;
       }
       if (item.operation_type === "staff_management_action") {
         const managerPassword = window.prompt("Enter your staff-manager account password to confirm this staff change:");
-        if (!managerPassword) { item.status="Waiting for manager password"; await encryptAndSave(); showQueue(); break; }
+        if (!managerPassword) { item.status="Waiting for manager password"; await encryptAndSave(); showQueue(); continue; }
         syncData._manager_password = managerPassword;
         if (item.data.action === "add_staff" || item.data.action === "reset_staff_password") {
           const newPassword = window.prompt(item.data.action === "add_staff" ? "Enter the new staff login password (minimum 8 characters):" : "Enter the new staff password (minimum 8 characters):");
-          if (!newPassword || newPassword.length < 8) { item.status="Waiting for new staff password"; await encryptAndSave(); showQueue(); break; }
+          if (!newPassword || newPassword.length < 8) { item.status="Waiting for new staff password"; await encryptAndSave(); showQueue(); continue; }
           syncData._new_password = newPassword;
         }
       }
       if (item.operation_type === "manager_management_action") {
         const managerPassword = window.prompt("Enter your account password to confirm this manager change:");
-        if (!managerPassword) { item.status="Waiting for manager password"; await encryptAndSave(); showQueue(); break; }
+        if (!managerPassword) { item.status="Waiting for manager password"; await encryptAndSave(); showQueue(); continue; }
         syncData._manager_password = managerPassword;
         if (item.data.action === "add_manager" || item.data.action === "reset_manager_password") {
           const newPassword = window.prompt("Enter the new manager account password (minimum 8 characters):");
-          if (!newPassword || newPassword.length < 8) { item.status="Waiting for new manager password"; await encryptAndSave(); showQueue(); break; }
+          if (!newPassword || newPassword.length < 8) { item.status="Waiting for new manager password"; await encryptAndSave(); showQueue(); continue; }
           syncData._new_password = newPassword;
         }
       }
@@ -3207,6 +3362,7 @@ async function syncQueueCore() {
       item.attempts=Number(item.attempts || 0)+1;
       item.last_attempt_at=new Date().toISOString();
       delete item.error;
+      delete item.last_error;
       await encryptAndSave();
       showQueue();
 
@@ -3228,6 +3384,7 @@ async function syncQueueCore() {
       } catch(networkError) {
         item.status="Retry";
         item.error="Network connection interrupted. The operation remains safely queued.";
+        item.last_error=item.error;
         await encryptAndSave();
         showQueue();
         throw new Error(item.error);
@@ -3243,10 +3400,13 @@ async function syncQueueCore() {
         item.error=result.message || ("HTTP "+response.status);
         if(response.status===401) item.error="Online login expired. Log in again; this operation remains queued.";
         if(response.status===403) item.error="IPS denied this operation with HTTP 403. Check permissions; the operation remains queued and its Operation ID is unchanged.";
+        item.last_error=item.error;
         if(response.status===401 || response.status===403) syncAuthorizationBlocked = true;
         await encryptAndSave();
         showQueue();
-        throw new Error(item.error);
+        if(response.status===409) { conflicted.push(item); continue; }
+        if(response.status===401 || response.status===403) throw new Error(item.error);
+        continue;
       }
 
       if(item.operation_type==="receiving") {
@@ -3320,7 +3480,7 @@ async function syncQueueCore() {
         (vaultData.feature_snapshot?.manual_parking_observations || []).forEach(row=>{if(String(row.id)===String(item.data.observation_id)) row.status="resolved";});
       }
 
-      vaultData.queue.shift();
+      vaultData.queue=vaultData.queue.filter(row=>row.operation_id!==item.operation_id);
       await encryptAndSave();
       showVaultStatus();
       showQueue();
@@ -3331,7 +3491,10 @@ async function syncQueueCore() {
       await refreshOfflineData(true);
       return true;
     } else {
-      showMessage("Some operations are still pending. Please check their status.");
+      const first=vaultData.queue.find(row=>row.error || row.last_error) || vaultData.queue[0];
+      const reason=first ? (first.error || first.last_error || first.status) : "";
+      showMessage("Pending work could not sync: "+reason+
+        " Open Pending Sync to fix, retry or delete the item.", "error");
       return false;
     }
 
@@ -3821,10 +3984,19 @@ async function recoverWhenOnline() {
           return;
         }
         vaultData.config = serverConfig;
-        const synced = await syncQueue();
+        const onlyConflicts=(vaultData.queue || []).every(row=>
+          row.status==="Conflict" || row.status==="Permission denied");
+        const synced = onlyConflicts ? false : await syncQueue();
         if (!synced || (vaultData.queue || []).length) {
           updateConnection(true);
-          showMessage("Back online, but pending work could not sync yet. It stays saved on this phone and will retry automatically.", "error");
+          const first=(vaultData.queue || []).find(row=>row.error || row.last_error);
+          const reason=first ? (first.error || first.last_error) : "waiting to sync";
+          const noticeKey=first ? first.operation_id+":"+reason : "";
+          if(window.__ipsConflictNoticeKey!==noticeKey) {
+            window.__ipsConflictNoticeKey=noticeKey;
+            showMessage("Back online, but pending work could not sync: "+reason+
+              " It stays saved on this phone. Open Pending Sync to fix, retry or delete it.", "error");
+          }
           return;
         }
       } else if (ipsWasOffline) {
@@ -3856,6 +4028,8 @@ async function recoverWhenOnline() {
 }
 
 function start() {
+  const splash=$("ipsSplash");
+  if(splash) splash.hidden=true;
   updateConnection();
   prefillLockUsername();
 
