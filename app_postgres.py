@@ -809,6 +809,19 @@ def setup():
         con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS photo_bytes BYTEA")
         con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS photo_mime TEXT")
         con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS photo_filename TEXT")
+        # Staging's pre-existing table has NOT NULL photo columns with no
+        # default, so a no-photo observation insert failed sync with
+        # NotNullViolation on photo_filename. Give safe defaults and drop
+        # NOT NULL on optional columns (idempotent in Postgres).
+        for _col, _default in (
+            ("photo_filename", "''"), ("photo_mime", "''"),
+            ("photo_bytes", "''::bytea"), ("police_report_reference", "''"),
+            ("resolved_by", "''"), ("resolution_note", "''"),
+        ):
+            con.execute(f"ALTER TABLE parking_observations ALTER COLUMN {_col} SET DEFAULT {_default}")
+            con.execute(f"ALTER TABLE parking_observations ALTER COLUMN {_col} DROP NOT NULL")
+        con.execute("ALTER TABLE parking_observations ALTER COLUMN vehicle_id DROP NOT NULL")
+        con.execute("ALTER TABLE parking_observations ALTER COLUMN resolved_at DROP NOT NULL")
         con.execute("""
             CREATE TABLE IF NOT EXISTS app_notifications (
                 id BIGSERIAL PRIMARY KEY,
@@ -6987,7 +7000,7 @@ def persist_condition_report(con, vehicle_id, stage, payload, actor, role):
             raise ValueError("Invalid damage mark colour.")
         marks.append({"x": round(x, 1), "y": round(y, 1), "color": color})
 
-    photo_bytes = photo_mime = photo_filename = None
+    photo_bytes, photo_mime, photo_filename = b"", "", ""
     upload = payload.get("photo")
     if upload is not None and getattr(upload, "filename", ""):
         photo_bytes = upload.read(5 * 1024 * 1024 + 1)
@@ -7004,7 +7017,7 @@ def persist_condition_report(con, vehicle_id, stage, payload, actor, role):
         photo_mime = str(payload.get("photo_mime", "")).lower()
         photo_filename = os.path.basename(str(payload.get("photo_filename", "condition-photo")))[:180]
 
-    if photo_bytes is not None:
+    if photo_bytes:
         signatures = {
             "image/jpeg": photo_bytes.startswith(b"\xff\xd8\xff"),
             "image/png": photo_bytes.startswith(b"\x89PNG\r\n\x1a\n"),
@@ -7022,7 +7035,7 @@ def persist_condition_report(con, vehicle_id, stage, payload, actor, role):
         VALUES (?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)
         RETURNING id
     """, (vehicle_id, stage, condition, json.dumps(marks), remarks,
-          photo_bytes, photo_mime, photo_filename, actor, role))
+          photo_bytes, photo_mime, photo_filename, actor or "", role or ""))
     report = cur.fetchone()
     write_audit_log(con, "vehicle_condition_report_created", "success",
                     target_type="vehicle", target_id=vehicle_id,
@@ -7703,7 +7716,7 @@ def vehicle_condition(vehicle_id):
             except (TypeError, ValueError, json.JSONDecodeError):
                 return "Invalid damage marking data.", 400
 
-            photo_bytes = photo_mime = photo_filename = None
+            photo_bytes, photo_mime, photo_filename = b"", "", ""
             upload = request.files.get("condition_photo")
             if upload and upload.filename:
                 photo_bytes = upload.read(5 * 1024 * 1024 + 1)
@@ -7725,7 +7738,7 @@ def vehicle_condition(vehicle_id):
                  photo_bytes, photo_mime, photo_filename, created_by, created_role)
                 VALUES (?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)
             """, (vehicle_id, stage, condition, json.dumps(normalized), remarks,
-                  photo_bytes, photo_mime, photo_filename, session.get("user"), session.get("role")))
+                  photo_bytes, photo_mime, photo_filename, session.get("user") or "", session.get("role") or ""))
             report = con.execute(
                 "SELECT id FROM vehicle_condition_reports WHERE vehicle_id=? ORDER BY id DESC LIMIT 1",
                 (vehicle_id,)
@@ -11480,6 +11493,7 @@ def vehicle_observation():
                 vehicle_id = matched["id"]
             try:
                 photo_bytes, photo_mime, photo_filename, _photo_size = _valid_uploaded_image(request.files.get("observation_photo"))
+                photo_bytes, photo_mime, photo_filename = photo_bytes or b"", photo_mime or "", photo_filename or ""
             except ValueError as exc:
                 return str(exc), 400
             fields = {
@@ -12271,7 +12285,7 @@ def offline_sync_api():
                 items = valuables.get("items", [])
                 description = str(valuables.get("description", "")).strip()
                 photo = valuables.get("photo")
-                photo_bytes = photo_mime = photo_filename = None
+                photo_bytes, photo_mime, photo_filename = b"", "", ""
                 if declaration_status not in ("items_declared", "none_declared"):
                     return save_conflict("Invalid Guest Valuables declaration.")
                 if declaration_status == "items_declared":
@@ -12312,7 +12326,7 @@ def offline_sync_api():
                     RETURNING id
                 """, (
                     vehicle["id"], declaration_status, username,
-                    str(session.get("role", "")), description or None,
+                    str(session.get("role", "")), description or "",
                     photo_bytes, photo_mime, photo_filename
                 )).fetchone()
                 declaration_id = declaration["id"]
@@ -12732,7 +12746,7 @@ def offline_sync_api():
                 "notes": str(data.get("notes", "")).strip()[:1000],
                 "police_report_reference": str(data.get("police_report_reference", "")).strip()[:120],
             }
-            photo_bytes = photo_mime = photo_filename = None
+            photo_bytes, photo_mime, photo_filename = b"", "", ""
             photo = data.get("photo")
             if photo is not None:
                 if not isinstance(photo, dict):

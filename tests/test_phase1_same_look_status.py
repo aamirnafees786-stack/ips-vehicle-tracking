@@ -51,7 +51,7 @@ def test_dashboard_search_receive_deliver_present_with_online_labels():
 
 
 def test_service_worker_caches_sanitized_shell_and_falls_back_to_it():
-    assert "ips-offline-v2-shell-20261219-same-look-v12" in SW
+    assert "ips-offline-v2-shell-20261219-same-look-v13" in SW
     assert "cacheV2Shell" in SW
     # Sanitized shell only: CSRF material is stripped before caching.
     assert "csrf-token" in SW
@@ -64,6 +64,6 @@ def test_service_worker_caches_sanitized_shell_and_falls_back_to_it():
 
 
 def test_phase1_asset_versions_bumped_together():
-    assert "offline-work-v2.js?v=20261219-same-look-v12" in HTML
-    assert "offline-work-v2-shell.js?v=20261219-same-look-v12" in HTML
-    assert "v=20261219-same-look-v12" in SW
+    assert "offline-work-v2.js?v=20261219-same-look-v13" in HTML
+    assert "offline-work-v2-shell.js?v=20261219-same-look-v13" in HTML
+    assert "v=20261219-same-look-v13" in SW
