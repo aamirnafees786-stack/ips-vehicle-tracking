@@ -13,7 +13,8 @@ import html
 import psycopg
 from psycopg.rows import dict_row
 from werkzeug.security import generate_password_hash, check_password_hash
-from datetime import datetime
+from datetime import datetime, timedelta, date
+import calendar
 from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit
 from webauthn import (
@@ -221,7 +222,7 @@ def record_staff_activity(con, username, role, event_type, source="web"):
     staff = None
     if user:
         staff = con.execute(
-            "SELECT id, name FROM staff WHERE user_id=? ORDER BY id DESC LIMIT 1",
+            "SELECT id, name, focal_id FROM staff WHERE user_id=? ORDER BY id DESC LIMIT 1",
             (user["id"],)
         ).fetchone()
     con.execute("""
@@ -231,6 +232,469 @@ def record_staff_activity(con, username, role, event_type, source="web"):
     """, (user["id"] if user else None, staff["id"] if staff else None,
           str(username or "")[:256], str(staff["name"] if staff else "")[:120],
           str(role or "")[:80], event_type, str(source or "web")[:30]))
+    # Attendance: login = IN, logout = OUT (same transaction).
+    record_attendance_event(con, username, role, event_type)
+
+
+# ================= Attendance Sheet (V19) =================
+# Monthly sheet like the paper Attendance Sheet: per staff IN / OUT / OT /
+# Sign for every date, Overtime + Pending off totals, Operations Manager
+# Signature. Login = IN time, logout = OUT time, recorded automatically.
+# Shifts: 1st 08:00-20:00, 2nd 12:00-00:00, 3rd 20:00-08:00 (Dubai time).
+# One reliever covers a regular staff member's off / emergency absence;
+# the reliever entry shows the reliever focal ID in the sheet.
+ATTENDANCE_SHIFTS = {
+    "1": ("1st Shift", 8, 20),
+    "2": ("2nd Shift", 12, 24),
+    "3": ("3rd Shift", 20, 32),
+}
+DUBAI_TZ = ZoneInfo("Asia/Dubai")
+
+
+def attendance_shift_end(work_date, shift_code):
+    _label, _start_h, end_h = ATTENDANCE_SHIFTS.get(str(shift_code), ATTENDANCE_SHIFTS["1"])
+    base = datetime(work_date.year, work_date.month, work_date.day, tzinfo=DUBAI_TZ)
+    return base + timedelta(hours=end_h)
+
+
+def attendance_ot_minutes(work_date, shift_code, out_at):
+    """Overtime = minutes worked beyond the assigned shift end."""
+    if not out_at:
+        return 0
+    if out_at.tzinfo is None:
+        out_at = out_at.replace(tzinfo=DUBAI_TZ)
+    end = attendance_shift_end(work_date, shift_code)
+    return max(0, int((out_at.astimezone(DUBAI_TZ) - end).total_seconds() // 60))
+
+
+def attendance_work_date(now_dubai, shift_code):
+    """Night shifts belong to the date the shift started."""
+    if str(shift_code) == "3" and now_dubai.hour < 12:
+        return now_dubai.date() - timedelta(days=1)
+    if str(shift_code) == "2" and now_dubai.hour < 6:
+        return now_dubai.date() - timedelta(days=1)
+    return now_dubai.date()
+
+
+def record_attendance_event(con, username, role, event_type):
+    """Auto IN on login / OUT on logout, same transaction as staff_activity.
+
+    Only linked staff accounts get attendance rows. If the attendance
+    tables are not created yet (setup not run), login/logout still work.
+    """
+    if event_type not in ("login", "logout"):
+        return
+    exists = con.execute(
+        "SELECT to_regclass('public.staff_attendance') AS reg"
+    ).fetchone()
+    if not exists or not exists["reg"]:
+        return
+    user = con.execute(
+        "SELECT id FROM users WHERE username=?", (username,)
+    ).fetchone()
+    if not user:
+        return
+    staff = con.execute(
+        "SELECT id, name, focal_id FROM staff WHERE user_id=? ORDER BY id DESC LIMIT 1",
+        (user["id"],)
+    ).fetchone()
+    if not staff:
+        return
+    assignment = con.execute(
+        "SELECT shift_code, is_reliever FROM staff_attendance_shifts WHERE staff_id=?",
+        (staff["id"],)
+    ).fetchone()
+    shift_code = str(assignment["shift_code"]) if assignment else "1"
+    is_reliever = 1 if assignment and assignment["is_reliever"] else 0
+    now = datetime.now(DUBAI_TZ)
+    if event_type == "login":
+        work_date = attendance_work_date(now, shift_code)
+        con.execute("""
+            INSERT INTO staff_attendance
+                (staff_id, username, staff_name, focal_id, work_date,
+                 shift_code, in_at, is_reliever_cover, source)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'auto-login')
+            ON CONFLICT (staff_id, work_date, shift_code)
+            DO UPDATE SET in_at = LEAST(staff_attendance.in_at, EXCLUDED.in_at),
+                          updated_at = NOW()
+        """, (staff["id"], str(username or "")[:256], staff["name"] or "",
+              str(staff["focal_id"] or ""), work_date, shift_code, now,
+              is_reliever))
+        return
+    # logout: close the latest open row from the last 18 hours.
+    open_row = con.execute("""
+        SELECT id, work_date, shift_code FROM staff_attendance
+        WHERE staff_id=? AND out_at IS NULL AND in_at IS NOT NULL
+          AND in_at > NOW() - INTERVAL '18 hours'
+        ORDER BY in_at DESC LIMIT 1
+    """, (staff["id"],)).fetchone()
+    if open_row:
+        ot = attendance_ot_minutes(open_row["work_date"], open_row["shift_code"], now)
+        con.execute("""
+            UPDATE staff_attendance
+            SET out_at=?, ot_minutes=?, source='auto-logout', updated_at=NOW()
+            WHERE id=?
+        """, (now, ot, open_row["id"]))
+    else:
+        work_date = attendance_work_date(now, shift_code)
+        ot = attendance_ot_minutes(work_date, shift_code, now)
+        con.execute("""
+            INSERT INTO staff_attendance
+                (staff_id, username, staff_name, focal_id, work_date,
+                 shift_code, out_at, ot_minutes, is_reliever_cover, source)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto-logout')
+            ON CONFLICT (staff_id, work_date, shift_code)
+            DO UPDATE SET out_at = EXCLUDED.out_at,
+                          ot_minutes = EXCLUDED.ot_minutes,
+                          updated_at = NOW()
+        """, (staff["id"], str(username or "")[:256], staff["name"] or "",
+              str(staff["focal_id"] or ""), work_date, shift_code, now, ot,
+              is_reliever))
+
+
+def _attendance_can_view():
+    return bool(session.get("user")) and (
+        is_gm() or has_permission("view_reports")
+        or has_permission("view_staff_reports") or can_manage_staff())
+
+
+def _attendance_can_edit():
+    return bool(session.get("user")) and (
+        can_manage_staff() or session.get("role") == "IPS Area Manager")
+
+
+def _parse_attendance_month(raw):
+    try:
+        year, month = str(raw or "").split("-")[:2]
+        year, month = int(year), int(month)
+        if not (2000 <= year <= 2100 and 1 <= month <= 12):
+            raise ValueError
+    except (ValueError, AttributeError):
+        now = datetime.now(DUBAI_TZ)
+        year, month = now.year, now.month
+    return year, month
+
+
+def _attendance_time_value(work_date, raw, shift_code, is_out):
+    raw = str(raw or "").strip()
+    if not raw:
+        return None
+    hour, minute = [int(x) for x in raw.split(":")[:2]]
+    value = datetime(work_date.year, work_date.month, work_date.day,
+                     hour, minute, tzinfo=DUBAI_TZ)
+    # Night-shift OUT after midnight belongs to the next calendar day.
+    if is_out and str(shift_code) in ("2", "3") and hour < 12:
+        value += timedelta(days=1)
+    return value
+
+
+@app.route("/attendance_sheet")
+def attendance_sheet():
+    if not session.get("user"):
+        return redirect("/")
+    if not _attendance_can_view():
+        return "Access denied. You do not have attendance permission.", 403
+    year, month = _parse_attendance_month(request.args.get("month"))
+    first = date(year, month, 1)
+    last = date(year, month, calendar.monthrange(year, month)[1])
+    con = database()
+    try:
+        staff_rows = con.execute("""
+            SELECT s.id, s.name, s.focal_id,
+                   COALESCE(a.shift_code, '1') AS shift_code,
+                   COALESCE(a.is_reliever, 0) AS is_reliever
+            FROM staff s
+            LEFT JOIN staff_attendance_shifts a ON a.staff_id = s.id
+            WHERE s.active=1 AND COALESCE(s.archived,0)=0
+            ORDER BY s.name
+        """).fetchall()
+        entries = con.execute("""
+            SELECT * FROM staff_attendance
+            WHERE work_date >= ? AND work_date <= ?
+            ORDER BY work_date, staff_name
+        """, (first, last)).fetchall()
+    finally:
+        con.close()
+    by_key = {}
+    for e in entries:
+        by_key[(e["staff_id"], e["work_date"])] = e
+    month_label = first.strftime("%B %Y")
+    esc = html.escape
+    head_cells = "".join(
+        "<th colspan='4'>%s<br><small>Focal ID: %s · %s%s</small></th>" % (
+            esc(str(s["name"] or "")), esc(str(s["focal_id"] or "-")),
+            ATTENDANCE_SHIFTS.get(str(s["shift_code"]), ATTENDANCE_SHIFTS["1"])[0],
+            " · RELIEVER" if s["is_reliever"] else "")
+        for s in staff_rows)
+    sub_cells = "".join("<th>IN</th><th>OUT</th><th>OT</th><th>Sign</th>"
+                         for _s in staff_rows)
+    body_rows = []
+    totals = {s["id"]: [0, 0] for s in staff_rows}
+    for day in range(1, last.day + 1):
+        current = date(year, month, day)
+        cells = ["<td><b>%02d</b><br><small>%s</small></td>" % (
+            day, current.strftime("%a"))]
+        for s in staff_rows:
+            e = by_key.get((s["id"], current))
+            if not e:
+                cells.append("<td></td><td></td><td></td><td></td>")
+                continue
+            totals[s["id"]][0] += int(e["ot_minutes"] or 0)
+            totals[s["id"]][1] = max(totals[s["id"]][1],
+                                     float(e["pending_off"] or 0))
+            fmt = lambda v: v.astimezone(DUBAI_TZ).strftime("%H:%M") if v else ""
+            ot = int(e["ot_minutes"] or 0)
+            sign = ""
+            if e["in_at"]:
+                sign = "✓"
+            if e["is_reliever_cover"]:
+                sign = ("R-" + str(e["focal_id"] or "")).strip()
+                if e["covered_staff_name"]:
+                    sign += " (" + str(e["covered_staff_name"]) + ")"
+            cells.append("<td>%s</td><td>%s</td><td>%s</td><td>%s</td>" % (
+                fmt(e["in_at"]), fmt(e["out_at"]),
+                ("%d:%02d" % (ot // 60, ot % 60)) if ot else "",
+                esc(sign)))
+        body_rows.append("<tr>" + "".join(cells) + "</tr>")
+    total_cells = []
+    for s in staff_rows:
+        ot_total, pending = totals[s["id"]]
+        total_cells.append(
+            "<td colspan='2'>Overtime</td><td>%d:%02d</td><td>%s</td>" % (
+                ot_total // 60, ot_total % 60,
+                ("Pending off: %g" % pending) if pending else "Pending off: 0"))
+    staff_options = "".join(
+        "<option value='%s'>%s - %s</option>" % (
+            s["id"], esc(str(s["name"] or "")), esc(str(s["focal_id"] or "")))
+        for s in staff_rows)
+    shift_options = "".join(
+        "<option value='%s'>%s (%02d:00-%02d:00)</option>" % (
+            code, label, start, end % 24)
+        for code, (label, start, end) in ATTENDANCE_SHIFTS.items())
+    edit_forms = ""
+    if _attendance_can_edit():
+        edit_forms = """
+<div class="att-forms">
+<form method="POST" action="/attendance_sheet/edit">
+<h3>Edit Attendance (staff / IN / OUT change)</h3>
+<label>Staff <select name="staff_id" required>{staff_options}</select></label>
+<label>Date <input type="date" name="work_date" required></label>
+<label>Shift <select name="shift_code">{shift_options}</select></label>
+<label>IN <input type="time" name="in_time"></label>
+<label>OUT <input type="time" name="out_time"></label>
+<label>Pending off <input type="number" name="pending_off" step="0.5" min="0" value="0"></label>
+<label>Audit note <input name="edit_note" placeholder="Reason for change" required></label>
+<button type="submit">SAVE EDIT</button>
+</form>
+<form method="POST" action="/attendance_sheet/shift">
+<h3>Assign Shift / Reliever</h3>
+<label>Staff <select name="staff_id" required>{staff_options}</select></label>
+<label>Shift <select name="shift_code">{shift_options}</select></label>
+<label><input type="checkbox" name="is_reliever" value="1"> This staff is the RELIEVER</label>
+<button type="submit">SAVE SHIFT</button>
+</form>
+<form method="POST" action="/attendance_sheet/reliever">
+<h3>Reliever Cover (chutti / emergency)</h3>
+<label>Reliever <select name="staff_id" required>{staff_options}</select></label>
+<label>Covering for <select name="covered_staff_id" required>{staff_options}</select></label>
+<label>Date <input type="date" name="work_date" required></label>
+<label>Shift <select name="shift_code">{shift_options}</select></label>
+<label>IN <input type="time" name="in_time"></label>
+<label>OUT <input type="time" name="out_time"></label>
+<label>Audit note <input name="edit_note" placeholder="Off / emergency reason" required></label>
+<button type="submit">SAVE RELIEVER COVER</button>
+</form>
+</div>
+""".format(staff_options=staff_options, shift_options=shift_options)
+    page = """<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Attendance Sheet - {month_label}</title>
+<style>
+body{{font-family:Arial,sans-serif;margin:16px;color:#172033}}
+h1{{text-align:center;font-size:20px}}
+.att-wrap{{overflow-x:auto}}
+table{{border-collapse:collapse;width:100%;min-width:760px}}
+th,td{{border:1px solid #7b5aa6;padding:5px;text-align:center;font-size:12px}}
+thead th{{background:#4b1d7a;color:#fff}}
+tbody tr:nth-child(even){{background:#f3eef9}}
+.att-forms{{display:grid;gap:16px;margin-top:20px}}
+.att-forms form{{border:1px solid #cbb8e6;border-radius:12px;padding:14px;display:grid;gap:8px}}
+button{{background:#4b1d7a;color:#fff;border:0;border-radius:9px;padding:11px;font-weight:700}}
+@media print{{.att-forms,.att-tools{{display:none}} @page{{size:landscape;margin:8mm}} body{{margin:0}}}}
+</style></head><body>
+<h1>Attendance Sheet - {month_label}</h1>
+<p class="att-tools"><form method="GET" action="/attendance_sheet">
+<input type="month" name="month" value="{year:04d}-{month:02d}">
+<button type="submit">SHOW MONTH</button>
+<button type="button" onclick="window.print()">PRINT / SAVE PDF</button>
+<a href="/">Back to Dashboard</a></form>
+<small>Login = IN time, logout = OUT time (automatic). Shifts: 1st 08:00-20:00,
+2nd 12:00-00:00, 3rd 20:00-08:00. OT = shift end ke baad ka time.
+Reliever entry mein R-Focal ID dikhta hai.</small></p>
+<div class="att-wrap"><table>
+<thead><tr><th rowspan="2">Date / Day</th>{head_cells}</tr>
+<tr>{sub_cells}</tr></thead>
+<tbody>{body_rows}
+<tr><td><b>Total</b></td>{total_cells}</tr></tbody></table></div>
+<p style="margin-top:36px">Operations Manager Signature ____________________</p>
+{edit_forms}
+</body></html>""".format(
+        month_label=month_label, year=year, month=month,
+        head_cells=head_cells, sub_cells=sub_cells,
+        body_rows="".join(body_rows), total_cells="".join(total_cells),
+        edit_forms=edit_forms)
+    return page
+
+
+def _attendance_upsert(con, staff, work_date, shift_code, in_at, out_at,
+                       pending_off, note, covered=None, source="manual-edit"):
+    ot = attendance_ot_minutes(work_date, shift_code, out_at)
+    existing = con.execute("""
+        SELECT id FROM staff_attendance
+        WHERE staff_id=? AND work_date=? AND shift_code=?
+    """, (staff["id"], work_date, shift_code)).fetchone()
+    covered_id = covered["id"] if covered else None
+    covered_name = covered["name"] if covered else ""
+    is_cover = 1 if covered else 0
+    if existing:
+        con.execute("""
+            UPDATE staff_attendance SET in_at=?, out_at=?, ot_minutes=?,
+                pending_off=?, is_reliever_cover=?, covered_staff_id=?,
+                covered_staff_name=?, source=?, edited_by=?, edit_note=?,
+                updated_at=NOW()
+            WHERE id=?
+        """, (in_at, out_at, ot, pending_off, is_cover, covered_id,
+              covered_name, source, session.get("user") or "",
+              note, existing["id"]))
+    else:
+        con.execute("""
+            INSERT INTO staff_attendance
+                (staff_id, username, staff_name, focal_id, work_date,
+                 shift_code, in_at, out_at, ot_minutes, pending_off,
+                 is_reliever_cover, covered_staff_id, covered_staff_name,
+                 source, edited_by, edit_note)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (staff["id"], "", staff["name"] or "",
+              str(staff["focal_id"] or ""), work_date, shift_code, in_at,
+              out_at, ot, pending_off, is_cover, covered_id, covered_name,
+              source, session.get("user") or "", note))
+
+
+def _attendance_form_staff(con, field="staff_id"):
+    try:
+        staff_id = int(request.form.get(field) or 0)
+    except ValueError:
+        return None
+    return con.execute(
+        "SELECT id, name, focal_id FROM staff WHERE id=?", (staff_id,)
+    ).fetchone()
+
+
+@app.route("/attendance_sheet/edit", methods=["POST"])
+def attendance_sheet_edit():
+    if not _attendance_can_edit():
+        return "Access denied.", 403
+    con = database()
+    try:
+        staff = _attendance_form_staff(con)
+        if not staff:
+            return "Staff not found.", 400
+        work_date = date.fromisoformat(request.form.get("work_date") or "")
+        shift_code = str(request.form.get("shift_code") or "1")
+        if shift_code not in ATTENDANCE_SHIFTS:
+            shift_code = "1"
+        in_at = _attendance_time_value(
+            work_date, request.form.get("in_time"), shift_code, False)
+        out_at = _attendance_time_value(
+            work_date, request.form.get("out_time"), shift_code, True)
+        pending_off = float(request.form.get("pending_off") or 0)
+        note = str(request.form.get("edit_note") or "").strip()[:300]
+        _attendance_upsert(con, staff, work_date, shift_code, in_at, out_at,
+                           pending_off, note)
+        write_audit_log(con, "attendance_edit", "success",
+                        target_type="staff_attendance",
+                        target_id=staff["id"],
+                        details={"work_date": str(work_date),
+                                 "shift_code": shift_code, "note": note})
+        con.commit()
+    except (ValueError, TypeError):
+        con.rollback()
+        return "Invalid attendance values.", 400
+    finally:
+        con.close()
+    return redirect("/attendance_sheet?month=" + work_date.strftime("%Y-%m"))
+
+
+@app.route("/attendance_sheet/shift", methods=["POST"])
+def attendance_sheet_shift():
+    if not _attendance_can_edit():
+        return "Access denied.", 403
+    con = database()
+    try:
+        staff = _attendance_form_staff(con)
+        if not staff:
+            return "Staff not found.", 400
+        shift_code = str(request.form.get("shift_code") or "1")
+        if shift_code not in ATTENDANCE_SHIFTS:
+            shift_code = "1"
+        is_reliever = 1 if request.form.get("is_reliever") else 0
+        con.execute("""
+            INSERT INTO staff_attendance_shifts
+                (staff_id, shift_code, is_reliever, updated_by)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (staff_id) DO UPDATE SET
+                shift_code=EXCLUDED.shift_code,
+                is_reliever=EXCLUDED.is_reliever,
+                updated_by=EXCLUDED.updated_by, updated_at=NOW()
+        """, (staff["id"], shift_code, is_reliever,
+              session.get("user") or ""))
+        write_audit_log(con, "attendance_shift_assign", "success",
+                        target_type="staff_attendance_shifts",
+                        target_id=staff["id"],
+                        details={"shift_code": shift_code,
+                                 "is_reliever": is_reliever})
+        con.commit()
+    finally:
+        con.close()
+    return redirect("/attendance_sheet")
+
+
+@app.route("/attendance_sheet/reliever", methods=["POST"])
+def attendance_sheet_reliever():
+    if not _attendance_can_edit():
+        return "Access denied.", 403
+    con = database()
+    try:
+        reliever = _attendance_form_staff(con, "staff_id")
+        covered = _attendance_form_staff(con, "covered_staff_id")
+        if not reliever or not covered:
+            return "Staff not found.", 400
+        work_date = date.fromisoformat(request.form.get("work_date") or "")
+        shift_code = str(request.form.get("shift_code") or "1")
+        if shift_code not in ATTENDANCE_SHIFTS:
+            shift_code = "1"
+        in_at = _attendance_time_value(
+            work_date, request.form.get("in_time"), shift_code, False)
+        out_at = _attendance_time_value(
+            work_date, request.form.get("out_time"), shift_code, True)
+        note = str(request.form.get("edit_note") or "").strip()[:300]
+        _attendance_upsert(con, reliever, work_date, shift_code, in_at,
+                           out_at, 0, note, covered=covered,
+                           source="reliever-cover")
+        write_audit_log(con, "attendance_reliever_cover", "success",
+                        target_type="staff_attendance",
+                        target_id=reliever["id"],
+                        details={"covered_staff_id": covered["id"],
+                                 "work_date": str(work_date),
+                                 "shift_code": shift_code, "note": note})
+        con.commit()
+    except (ValueError, TypeError):
+        con.rollback()
+        return "Invalid attendance values.", 400
+    finally:
+        con.close()
+    return redirect("/attendance_sheet?month=" + work_date.strftime("%Y-%m"))
+
 
 
 def notification_roles_for_permission(permission):
@@ -662,6 +1126,40 @@ def setup():
         """)
         con.execute("CREATE INDEX IF NOT EXISTS idx_staff_activity_time ON staff_activity (event_at DESC)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_staff_activity_user ON staff_activity (username, event_at DESC)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS staff_attendance_shifts (
+                staff_id BIGINT PRIMARY KEY REFERENCES staff(id) ON DELETE CASCADE,
+                shift_code TEXT NOT NULL DEFAULT '1' CHECK (shift_code IN ('1','2','3')),
+                is_reliever INTEGER NOT NULL DEFAULT 0,
+                updated_by TEXT NOT NULL DEFAULT '',
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS staff_attendance (
+                id BIGSERIAL PRIMARY KEY,
+                staff_id BIGINT REFERENCES staff(id) ON DELETE SET NULL,
+                username TEXT NOT NULL DEFAULT '',
+                staff_name TEXT NOT NULL DEFAULT '',
+                focal_id TEXT NOT NULL DEFAULT '',
+                work_date DATE NOT NULL,
+                shift_code TEXT NOT NULL DEFAULT '1' CHECK (shift_code IN ('1','2','3')),
+                in_at TIMESTAMPTZ,
+                out_at TIMESTAMPTZ,
+                ot_minutes INTEGER NOT NULL DEFAULT 0,
+                pending_off NUMERIC(6,1) NOT NULL DEFAULT 0,
+                is_reliever_cover INTEGER NOT NULL DEFAULT 0,
+                covered_staff_id BIGINT,
+                covered_staff_name TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT 'auto-login',
+                edited_by TEXT NOT NULL DEFAULT '',
+                edit_note TEXT NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_staff_attendance_staff_date_shift ON staff_attendance (staff_id, work_date, shift_code)")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_staff_attendance_month ON staff_attendance (work_date, staff_id)")
         con.execute("""
             CREATE TABLE IF NOT EXISTS staff_documents (
                 id BIGSERIAL PRIMARY KEY,
@@ -2473,6 +2971,7 @@ button:focus-visible,a:focus-visible{
 <a href="/reports">DAILY &amp; MONTHLY REPORTS</a>
 <a href="/export_excel">EXPORT EXCEL</a>
 <a href="/export_pdf">EXPORT PDF</a>
+<a href="/attendance_sheet">ATTENDANCE SHEET</a>
 {% endif %}
 {% if session.get('role') in ['IPS Area Manager', 'Security Staff', 'Supervisor / Team Leader'] %}
 <a href="#ips-dashboard-search">VEHICLE SEARCH</a>

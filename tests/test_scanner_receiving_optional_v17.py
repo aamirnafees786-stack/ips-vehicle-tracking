@@ -75,17 +75,18 @@ def test_scanner_opens_receiving_with_ticket_prefilled():
     assert "IPSOfflineShell.activateFor(target)" in JS
     # Camera scan success opens receiving, not snapshot search.
     assert 'openReceivingFromScan($("offlineBarcodeValue").value)' in JS
-    assert "Code scanned. Opening Vehicle Receiving." in JS
+    assert "showScannerChoices" in JS
     # Manual / USB scanner value can open receiving too; search kept.
     assert 'id="receiveOfflineBarcodeButton"' in HTML
-    assert "Open Vehicle Receiving" in HTML
+    assert "ADD NEW VEHICLE" in HTML
     assert 'id="searchOfflineBarcodeButton"' in HTML
-    # Roles that cannot receive keep snapshot search.
-    assert 'if(!permission("operate")) { searchCachedValue(value); return; }' in JS
+    # V19: scan shows choices first, never auto-jumps to search results.
+    assert "function showScannerChoices" in JS
+    assert 'searchCachedValue(value); return; }' not in JS
 
 
 def test_v17_cache_version():
-    assert "20261219-same-look-v18" in HTML
-    assert "20261219-same-look-v18" in SW
-    assert "20261219-same-look-v16" not in HTML
-    assert "20261219-same-look-v16" not in SW
+    assert "20261219-same-look-v19" in HTML
+    assert "20261219-same-look-v19" in SW
+    assert "20261219-same-look-v18" not in HTML
+    assert "20261219-same-look-v18" not in SW

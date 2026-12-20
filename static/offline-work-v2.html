@@ -729,6 +729,7 @@ button#ipsConnectionBadge{width:auto;border:0;cursor:pointer;font-family:inherit
 <label for="searchInput" id="searchInputLabel">Search Value</label>
 <input id="searchInput" autocomplete="off" placeholder="Enter plate, ticket, guest name or room">
 <button id="searchButton">Search Vehicles</button>
+<button type="button" id="backToScannerButton" class="secondary">← Back to Scanner / Dashboard</button>
 <div id="searchResults" aria-live="polite"></div>
 
 <section class="section ips-vehicle-records" id="offlineVehicleRecords" hidden>
@@ -746,12 +747,20 @@ button#ipsConnectionBadge{width:auto;border:0;cursor:pointer;font-family:inherit
 <div class="ips-scanner-brand-subtitle">INTEGRATED PARKING SERVICES · UAE</div>
 </div>
 </header>
-<p>Scan the ticket using a USB/Bluetooth scanner or enter the number manually. After scanning, the Vehicle Receiving form opens with the ticket number filled in.</p>
+<p>Scan the ticket using a USB/Bluetooth scanner or enter the number manually. After scanning, choose ADD NEW VEHICLE, DELIVERY VEHICLE or SEARCH VEHICLE.</p>
 <label>Scanned / USB Scanner Value</label>
 <input id="offlineBarcodeValue" autocomplete="off" placeholder="Scan Ticket or enter Number Plate">
 <div class="ips-scanner-choices">
-<button type="button" id="receiveOfflineBarcodeButton">Open Vehicle Receiving</button>
-<button type="button" id="searchOfflineBarcodeButton">Search Vehicles</button>
+<button type="button" id="receiveOfflineBarcodeButton">ADD NEW VEHICLE</button>
+<button type="button" id="deliveryOfflineBarcodeButton">DELIVERY VEHICLE</button>
+<button type="button" id="searchOfflineBarcodeButton">SEARCH VEHICLE</button>
+</div>
+<div class="ips-scanner-choices ips-scan-choice-card" id="scanChoiceCard" hidden>
+<h3>Scanned: <span id="scanChoiceValue"></span></h3>
+<p id="scanChoiceNote" class="status"></p>
+<button type="button" id="scanAddNewButton">ADD NEW VEHICLE</button>
+<button type="button" id="scanDeliveryButton">DELIVERY VEHICLE</button>
+<button type="button" id="scanSearchButton">SEARCH VEHICLE</button>
 </div>
 <hr>
 <h3>Mobile Camera Scanner</h3>
@@ -790,6 +799,7 @@ button#ipsConnectionBadge{width:auto;border:0;cursor:pointer;font-family:inherit
 <input type="month" id="offlineReportMonth">
 <button type="button" id="runOfflineReportButton">Generate Report</button>
 <div id="offlineReportResults" class="vehicle">Generate a report to view cached totals.</div>
+<p><a data-online-only href="/attendance_sheet">ATTENDANCE SHEET</a> <small>Attendance Sheet online khulti hai — login/logout time, shifts aur reliever cover server par save hote hain.</small></p>
 <div class="grid"><button type="button" class="secondary" id="exportOfflineReportButton">Export Daily Vehicle Report CSV</button><button type="button" class="secondary" id="exportOfflineMonthlyReportButton">Export Monthly Vehicle Report CSV</button><button type="button" class="secondary" id="printOfflineReportButton">Print / Save Report as PDF</button></div>
 </section>
 
@@ -1273,7 +1283,7 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261219-same-look-v18"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v18"></script>
+<script src="/static/offline-work-v2.js?v=20261219-same-look-v19"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v19"></script>
 </body>
 </html>

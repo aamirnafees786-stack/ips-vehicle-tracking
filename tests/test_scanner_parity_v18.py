@@ -58,8 +58,8 @@ def test_offline_barcode_scanner_matches_online_labels_and_order():
                   "Mobile Camera Scanner",
                   "START CAMERA SCANNER",
                   "STOP CAMERA",
-                  "Open Vehicle Receiving",
-                  "Search Vehicles"):
+                  "ADD NEW VEHICLE",
+                  "SEARCH VEHICLE"):
         assert label in sec, label
     # Online order: manual entry + choices first, camera scanner below.
     assert sec.index('id="offlineBarcodeValue"') < sec.index(
@@ -102,7 +102,7 @@ def test_scanner_function_unchanged_and_v18_cache():
         assert f'id="{element_id}"' in HTML, element_id
     assert "function openReceivingFromScan" in JS
     assert 'openReceivingFromScan($("offlineBarcodeValue").value)' in JS
-    assert "20261219-same-look-v18" in HTML
-    assert "20261219-same-look-v18" in SW
-    assert "same-look-v17" not in HTML
-    assert "same-look-v17" not in SW
+    assert "20261219-same-look-v19" in HTML
+    assert "20261219-same-look-v19" in SW
+    assert "same-look-v18" not in HTML
+    assert "same-look-v18" not in SW

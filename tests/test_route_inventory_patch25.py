@@ -40,7 +40,7 @@ def function_source(name):
 
 
 def test_route_inventory_covers_every_route_decorator_without_stale_or_duplicate_rows():
-    assert len(actual_routes()) == 84
+    assert len(actual_routes()) == 88
     assert inventory_routes() == actual_routes()
 
 
@@ -63,6 +63,6 @@ def test_offline_v2_page_requires_authenticated_session_and_no_store_cache():
 
 def test_route_map_documents_84_routes_and_both_newly_added_v2_routes():
     md = (ROOT / "ROUTE_PERMISSION_DATA_MAP.md").read_text(encoding="utf-8")
-    assert "84 route decorators" in md
+    assert "88 route decorators" in md
     assert "`/offline-work-v2`" in md
     assert "`/api/offline-archives`" in md

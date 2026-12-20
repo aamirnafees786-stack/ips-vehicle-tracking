@@ -62,6 +62,7 @@ function buildOfflineCornerMenu(canPermission, cfg) {
   jump("DAILY &amp; MONTHLY REPORTS", "phase6ReportsSection", staffReport);
   jump("EXPORT EXCEL", "phase6ReportsSection", staffReport);
   jump("EXPORT PDF", "phase6ReportsSection", staffReport);
+  onlineOnly("ATTENDANCE SHEET", staffReport);
   jump("VEHICLE SEARCH", "searchSection",
     ["admin", "GM"].includes(role) || can("search_vehicles") ||
     can("view_all_vehicles") || can("view_vehicle_records"));
@@ -2039,6 +2040,64 @@ let offlineBarcodeFrame=0;
 // Vehicle Receiving form with the scanned ticket filled in, like the online
 // scanner's ADD NEW VEHICLE choice (/?new_ticket=...). Roles that cannot
 // receive vehicles keep the saved-snapshot search behaviour.
+
+// V19: after a scan show the online /scan choices first -- ADD NEW
+// VEHICLE / DELIVERY VEHICLE / SEARCH VEHICLE. Never auto-jump to the
+// search results list (delivery options sirf delivery ke liye hain).
+let lastScannedValue="";
+function scannedTicketValue(rawValue) {
+  let value=String(rawValue || "").trim();
+  try {
+    const url=new URL(value);
+    value=(url.searchParams.get("new_ticket") || url.searchParams.get("ticket") || value).trim();
+  } catch (_) {}
+  return value;
+}
+function showScannerChoices(rawValue) {
+  const value=scannedTicketValue(rawValue);
+  if(!value) { showMessage("Scan a ticket barcode / QR code first."); return; }
+  lastScannedValue=value;
+  $("offlineBarcodeValue").value=value;
+  const vehicles=(vaultData && vaultData.vehicles) || [];
+  const existing=vehicles.find(v=>normalizedSearchValue(v.ticket_number)===normalizedSearchValue(value));
+  const card=$("scanChoiceCard");
+  if(card) {
+    card.hidden=false;
+    $("scanChoiceValue").textContent=value;
+    $("scanChoiceNote").textContent=existing
+      ? "Ye ticket pehle se saved hai (Plate "+(existing.plate_number || "-")+", Status "+(existing.delivery_time ? "Delivered" : "Pending")+"). Delivery ke liye DELIVERY VEHICLE, nayi gaari ke liye ADD NEW VEHICLE dabao."
+      : "Nayi gaari add karne ke liye ADD NEW VEHICLE dabao. Delivery/search ke options alag hain.";
+    $("scanAddNewButton").hidden=!permission("operate");
+    $("scanDeliveryButton").hidden=!permission("operate");
+    card.scrollIntoView({behavior:"smooth",block:"start"});
+  }
+  const status=$("offlineBarcodeStatus");
+  if(status) status.textContent="Code scanned. Choose ADD NEW VEHICLE, DELIVERY VEHICLE or SEARCH VEHICLE.";
+  showMessage("Ticket scanned. ADD NEW VEHICLE choose karo nayi gaari ke liye.");
+  setTimeout(()=>{ const b=$("scanAddNewButton"); if(b && !b.hidden) b.focus(); },150);
+}
+function openDeliveryFromScan(rawValue) {
+  const value=scannedTicketValue(rawValue) || lastScannedValue;
+  if(!value) { showMessage("Scan a ticket barcode / QR code first."); return; }
+  const vehicles=(vaultData && vaultData.vehicles) || [];
+  const existing=vehicles.find(v=>normalizedSearchValue(v.ticket_number)===normalizedSearchValue(value)
+    && !v.delivery_time && !v.offline_delivery_pending);
+  if(existing) {
+    $("delivery_vehicle_id").value=existing.id;
+    if(window.loadGuestValuablesDelivery) loadGuestValuablesDelivery(existing.id);
+    $("selectedVehicle").textContent="Selected: "+(existing.ticket_number || "-")+" / "+(existing.plate_number || "-");
+    const target=$("deliverySection");
+    if(window.IPSOfflineShell && window.IPSOfflineShell.activateFor && target) {
+      window.IPSOfflineShell.activateFor(target);
+    }
+    if(target) target.scrollIntoView({behavior:"smooth",block:"start"});
+    showMessage("Delivery vehicle selected. Complete the delivery form.");
+    return;
+  }
+  searchCachedValue(value);
+  showMessage("Saved vehicle choose karke Select for Delivery dabao, ya Back to Scanner se wapis jao.");
+}
+
 function openReceivingFromScan(rawValue) {
   let value=String(rawValue || "").trim();
   if(!value) { showMessage("Scan a ticket barcode / QR code first."); return; }
@@ -2046,7 +2105,7 @@ function openReceivingFromScan(rawValue) {
     const url=new URL(value);
     value=(url.searchParams.get("new_ticket") || url.searchParams.get("ticket") || value).trim();
   } catch (_) {}
-  if(!permission("operate")) { searchCachedValue(value); return; }
+  if(!permission("operate")) { showMessage("Vehicle Receiving permission required. Use SEARCH VEHICLE."); return; }
   const vehicles=(vaultData && vaultData.vehicles) || [];
   const plateMatch=vehicles.find(v=>normalizedSearchValue(v.plate_number)===normalizedSearchValue(value)
     && normalizedSearchValue(v.ticket_number)!==normalizedSearchValue(value));
@@ -2102,8 +2161,8 @@ async function startOfflineBarcodeScanner() {
           if(codes.length && codes[0].rawValue) {
             $("offlineBarcodeValue").value=codes[0].rawValue.trim();
             stopOfflineBarcodeScanner();
-            $("offlineBarcodeStatus").textContent="Code scanned. Opening Vehicle Receiving.";
-            openReceivingFromScan($("offlineBarcodeValue").value);
+            $("offlineBarcodeStatus").textContent="Code scanned. Choose ADD NEW VEHICLE, DELIVERY VEHICLE or SEARCH VEHICLE.";
+            showScannerChoices($("offlineBarcodeValue").value);
             return;
           }
         }
@@ -4329,9 +4388,20 @@ function start() {
     $("startOfflineBarcodeButton")?.addEventListener("click",startOfflineBarcodeScanner);
     $("stopOfflineBarcodeButton")?.addEventListener("click",stopOfflineBarcodeScanner);
     $("searchOfflineBarcodeButton")?.addEventListener("click",()=>searchCachedValue($("offlineBarcodeValue").value));
+    $("deliveryOfflineBarcodeButton")?.addEventListener("click",()=>openDeliveryFromScan($("offlineBarcodeValue").value));
+    $("scanAddNewButton")?.addEventListener("click",()=>openReceivingFromScan(lastScannedValue || $("offlineBarcodeValue").value));
+    $("scanDeliveryButton")?.addEventListener("click",()=>openDeliveryFromScan(lastScannedValue || $("offlineBarcodeValue").value));
+    $("scanSearchButton")?.addEventListener("click",()=>searchCachedValue(lastScannedValue || $("offlineBarcodeValue").value));
+    $("backToScannerButton")?.addEventListener("click",()=>{
+      const target=$("phase6ScannerSection");
+      if(window.IPSOfflineShell && window.IPSOfflineShell.activateFor && target) {
+        window.IPSOfflineShell.activateFor(target);
+      }
+      if(target) target.scrollIntoView({behavior:"smooth",block:"start"});
+    });
     $("receiveOfflineBarcodeButton")?.addEventListener("click",()=>openReceivingFromScan($("offlineBarcodeValue").value));
     $("offlineBarcodeValue")?.addEventListener("keydown",e=>{
-      if(e.key==="Enter") { e.preventDefault(); openReceivingFromScan($("offlineBarcodeValue").value); }
+      if(e.key==="Enter") { e.preventDefault(); showScannerChoices($("offlineBarcodeValue").value); }
     });
     $("searchOfflinePlateButton")?.addEventListener("click",()=>{
       const number=$("offlinePlateNumber").value.trim();

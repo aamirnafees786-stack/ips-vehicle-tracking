@@ -1,4 +1,8 @@
 route,methods,handler,has_permission checks (static scan),guard indicators,SQL tables (static scan),templates
+/attendance_sheet,GET,attendance_sheet,"view_reports, view_staff_reports","login/session, permission-check","staff, staff_attendance, staff_attendance_shifts",—
+/attendance_sheet/edit,POST,attendance_sheet_edit,manage_staff,"login/session, permission-check","staff, staff_attendance",—
+/attendance_sheet/reliever,POST,attendance_sheet_reliever,manage_staff,"login/session, permission-check","staff, staff_attendance",—
+/attendance_sheet/shift,POST,attendance_sheet_shift,manage_staff,"login/session, permission-check","staff, staff_attendance_shifts",—
 /,"GET,POST",home,"manage_staff, view_all_vehicles, view_staff_reports","permission-check, GM-check","short_time_waiting, staff, users, vehicles",—
 /.well-known/assetlinks.json,GET,android_assetlinks,—,none,—,—
 /account_approvals,GET,account_approvals,—,GM-check,account_registrations,—
