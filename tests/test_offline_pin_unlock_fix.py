@@ -95,9 +95,9 @@ def test_secure_lock_same_look_and_version_v5():
     assert 'window.dispatchEvent(new CustomEvent("ips-offline-v2-request-lock"))' in JS
     assert 'window.addEventListener("ips-offline-v2-request-lock"' in JS
     assert "#ipsV2Header,#ipsV2Nav,#ipsV2Status" in HTML  # legacy force-hidden
-    assert "ips-offline-v2-shell-20261219-same-look-v20" in SW
-    assert "offline-work-v2.js?v=20261219-same-look-v20" in HTML
-    assert "offline-work-v2-shell.js?v=20261219-same-look-v20" in HTML
-    assert "v=20261219-same-look-v20" in SW
+    assert "ips-offline-v2-shell-20261219-same-look-v23" in SW
+    assert "offline-work-v2.js?v=20261219-same-look-v23" in HTML
+    assert "offline-work-v2-shell.js?v=20261219-same-look-v23" in HTML
+    assert "v=20261219-same-look-v23" in SW
     assert "20261219-same-look-v2\"" not in HTML
     assert "20261219-same-look-v2\"" not in SW

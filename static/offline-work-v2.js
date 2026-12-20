@@ -95,11 +95,19 @@ function buildOfflineCornerMenu(canPermission, cfg) {
       const target = document.getElementById(id) || document.querySelector("#" + id);
       const menu = document.getElementById("offlineCornerMenu");
       if (menu) menu.open = false;
+      if (window.IPSOfflineShell && window.IPSOfflineShell.unlockMenuScroll) window.IPSOfflineShell.unlockMenuScroll(false);
       if (target) {
+        // Menu item is permission-gated when built; never leave its
+        // section hidden by a gate mismatch (V21 menu navigation).
+        let node = target;
+        while (node && !node.classList.contains("ips-v2-page")) {
+          if (node.hidden) node.hidden = false;
+          node = node.parentElement;
+        }
         if (window.IPSOfflineShell && window.IPSOfflineShell.activateFor) {
           window.IPSOfflineShell.activateFor(target);
         }
-        target.scrollIntoView({ behavior: "smooth", block: "start" });
+        requestAnimationFrame(() => target.scrollIntoView({ block: "start" }));
       }
     });
   });
@@ -116,6 +124,7 @@ function buildOfflineCornerMenu(canPermission, cfg) {
     window.dispatchEvent(new CustomEvent("ips-offline-v2-request-lock"));
     const menu = document.getElementById("offlineCornerMenu");
     if (menu) menu.open = false;
+    if (window.IPSOfflineShell && window.IPSOfflineShell.unlockMenuScroll) window.IPSOfflineShell.unlockMenuScroll(false);
   });
 }
 
@@ -361,6 +370,10 @@ async function prefillLockUsername() {
 }
 
 function clearUnlockedWorkspace(message) {
+  // V22: never leave the body scroll-locked (position:fixed) on the
+  // PIN page if the workspace locks while the menu is open.
+  const _menu=$("offlineCornerMenu"); if(_menu) _menu.open=false;
+  if (window.IPSOfflineShell && window.IPSOfflineShell.unlockMenuScroll) window.IPSOfflineShell.unlockMenuScroll(false);
   stopOfflineBarcodeScanner();
   ipsUnlockMessageShown = false;
   hideWorkspaceMessage();
@@ -455,6 +468,7 @@ function openPendingSync() {
   const target=$("queueSection");
   if(!target || !vaultData) return;
   const menu=$("offlineCornerMenu"); if(menu) menu.open=false;
+  if(window.IPSOfflineShell && window.IPSOfflineShell.unlockMenuScroll) window.IPSOfflineShell.unlockMenuScroll(false);
   if(window.IPSOfflineShell && window.IPSOfflineShell.activateFor) {
     window.IPSOfflineShell.activateFor(target);
   }
@@ -1049,7 +1063,7 @@ function renderOfflineQuickActions() {
       if (window.IPSOfflineShell && window.IPSOfflineShell.activateFor) {
         window.IPSOfflineShell.activateFor(target);
       }
-      target.scrollIntoView({behavior: "smooth", block: "start"});
+      requestAnimationFrame(() => target.scrollIntoView({block: "start"}));
     });
     host.append(button);
   });
@@ -4395,6 +4409,7 @@ function start() {
       if (!event.target.closest || !event.target.closest("#menuFingerprintBtn")) return;
       const menu = $("offlineCornerMenu");
       if (menu) menu.open = false;
+      if (window.IPSOfflineShell && window.IPSOfflineShell.unlockMenuScroll) window.IPSOfflineShell.unlockMenuScroll(false);
       enableFingerprintUnlock();
     });
     $("offlineAccountSelect")?.addEventListener("change",event=>{

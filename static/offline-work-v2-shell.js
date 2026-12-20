@@ -117,7 +117,12 @@ function setupShell() {
       .includes((window.IPSOfflineV2 && window.IPSOfflineV2.role()) || ""));
   setHidden("phase6ScannerSection",has("use_barcode_scanner")||has("use_qr_scanner"));
   setHidden("phase6PlateSection",has("use_photo_plate_scanner"));
-  setHidden("phase6ReportsSection",has("view_reports"));
+  // Same gate as the corner-menu REPORTS/EXPORT items
+  // (view_staff_reports + view_all_vehicles): Security Staff has
+  // those but not view_reports, so the menu item opened a section
+  // that stayed hidden.
+  setHidden("phase6ReportsSection",
+    has("view_reports") || (has("view_staff_reports") && has("view_all_vehicles")));
   setHidden("phase5NotificationsSection",has("view_notifications"));
   setHidden("phase5ApprovalsSection",has("is_gm")||has("approve_second_vehicle")||has("revoke_second_vehicle"));
   setHidden("phase5StaffManagementSection",has("manage_staff"));
@@ -168,14 +173,51 @@ function setupShell() {
   }
   // Single ONLINE/OFFLINE badge is updated by offline-work-v2.js.
   function activateFor(target){const page=target&&target.closest?target.closest(".ips-v2-page"):null;if(page)activate(page.id.replace("ipsV2Page-",""),target);}
-  window.IPSOfflineShell={activate,activateFor};
+  // V22 menu scroll isolation: while the corner menu is open the
+  // dashboard behind it must not move at all. overflow:hidden alone
+  // does not stop touch scrolling on phones, so the body is pinned
+  // with position:fixed at top:-scrollY (visual position unchanged)
+  // and the exact scroll position is restored on close. A menu tap
+  // that opens a section unlocks WITHOUT restoring, so activate()'s
+  // scroll-to-top / scrollIntoView wins and is never undone by the
+  // later toggle event (saved position is already cleared).
+  let menuSavedScrollY=null;
+  function lockMenuScroll(){
+    if(menuSavedScrollY!==null) return;
+    menuSavedScrollY=window.scrollY||document.documentElement.scrollTop||0;
+    document.body.style.top=(-menuSavedScrollY)+"px";
+    document.documentElement.classList.add("ips-menu-open");
+    document.body.classList.add("ips-menu-open");
+  }
+  function unlockMenuScroll(restore=true){
+    const y=menuSavedScrollY;
+    menuSavedScrollY=null;
+    document.documentElement.classList.remove("ips-menu-open");
+    document.body.classList.remove("ips-menu-open");
+    document.body.style.top="";
+    if(restore && y!==null) window.scrollTo(0,y);
+  }
+  window.IPSOfflineShell={activate,activateFor,lockMenuScroll,unlockMenuScroll};
   // Corner-menu jumps must first open the page that contains the target,
   // otherwise the section stays hidden inside an inactive page.
+  // V21: a menu tap closes the menu AND activates only that section
+  // (page isolation), then scrolls to the top of the section. The
+  // menu item is only shown when the account may open it, so a
+  // permission-gate mismatch must not leave the target hidden.
   document.addEventListener("click",event=>{
     const btn=event.target.closest?.("[data-jump]"); if(!btn) return;
     const target=$(btn.getAttribute("data-jump")); if(!target) return;
     const page=target.closest(".ips-v2-page");
-    if(page) activate(page.id.replace("ipsV2Page-",""),target);
+    const menu=$("offlineCornerMenu");
+    if(menu) menu.open=false;
+    unlockMenuScroll(false);
+    if(page){
+      let child=target;
+      while(child && child.parentElement!==page) child=child.parentElement;
+      if(child) child.hidden=false;
+      activate(page.id.replace("ipsV2Page-",""),target);
+      requestAnimationFrame(()=>target.scrollIntoView({block:"start"}));
+    }
   },true);
   // Menu panel scrolls internally; backdrop blocks taps/scroll reaching
   // form controls behind it, and an outside tap closes the menu.
@@ -192,10 +234,18 @@ function setupShell() {
       panel.addEventListener("touchmove",event=>event.stopPropagation(),{passive:true});
       panel.addEventListener("wheel",event=>event.stopPropagation(),{passive:true});
     }
+    // Finger/wheel on the dimmed dashboard must never scroll it.
+    backdrop.addEventListener("touchmove",event=>event.preventDefault(),{passive:false});
+    backdrop.addEventListener("wheel",event=>event.preventDefault(),{passive:false});
     const syncMenu=()=>{
       backdrop.hidden=!menu.open;
-      document.body.classList.toggle("ips-menu-open",menu.open);
-      if(menu.open && panel) panel.scrollTop=0;
+      if(menu.open){
+        lockMenuScroll();
+        if(panel) panel.scrollTop=0;
+      }else{
+        // No-op if a section tap already unlocked without restoring.
+        unlockMenuScroll(true);
+      }
     };
     menu.addEventListener("toggle",syncMenu);
     backdrop.addEventListener("click",()=>{ menu.open=false; syncMenu(); });

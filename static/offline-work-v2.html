@@ -444,14 +444,14 @@ body.ips-menu-open{overflow:hidden}
 .ips-corner-menu>summary{background:#fff;color:#173e5c;
   border:1px solid #dce6ee;box-shadow:0 5px 14px rgba(16,43,70,.18)}
 /* Notification bell with red unread count, same as online injected bell. */
-#ipsOfflineBellRoot{position:fixed;z-index:99990;left:16px;top:12px}
+#ipsOfflineBellRoot{position:static;flex:none}
 #ipsOfflineBell{position:relative;width:auto;margin:0;border:0;border-radius:22px;
   background:#102b46;color:#fff;padding:10px 13px;font-size:19px;
   box-shadow:0 2px 8px rgba(0,0,0,.2);cursor:pointer}
 #ipsOfflineBellCount{position:absolute;right:-5px;top:-6px;background:#d62828;
   color:#fff;border-radius:12px;min-width:18px;padding:2px 4px;
   font-size:11px;font-weight:bold;text-align:center}
-@media(max-width:600px){#ipsOfflineBellRoot{left:10px;top:8px}}
+@media(max-width:600px){#ipsOfflineBellRoot{flex:none}}
 /* Valet quick-action buttons: four big full-width buttons like online,
    scanner green, the rest navy gradient. */
 #offlineQuickActions{margin:4px 0 8px}
@@ -775,6 +775,141 @@ button#ipsConnectionBadge{width:auto;border:0;cursor:pointer;font-family:inherit
    letter-spacing:.6px;text-transform:uppercase}
  .ips-report-scroll-hint{display:none}
 }
+
+/* ===== V21 menu navigation fix (Aamir video) =====
+   Root cause: V20 gave .workspace-top position:relative + z-index:0,
+   which created a stacking context that trapped the corner menu
+   (z-index:2000) UNDER the menu backdrop (z-index:1900, appended to
+   body). Every menu tap hit the backdrop instead of the button, so
+   the menu just closed back to the dashboard and no section opened;
+   the backdrop also dimmed the panel, so it looked translucent with
+   background text bleeding through. workspace-top must not create a
+   stacking context: z-index stays auto so the menu/panel compete
+   globally above the backdrop. */
+.workspace-top{z-index:auto}
+.ips-corner-menu{z-index:2100}
+.ips-menu-backdrop{z-index:1900;background:rgba(16,43,70,.45)}
+#workspace .ips-corner-menu-panel,.ips-corner-menu-panel{
+  z-index:2100;background:#fff;background-color:#fff;opacity:1;
+  border:1px solid #c9d8e4;box-shadow:0 18px 44px rgba(16,43,70,.32)}
+#workspace .ips-corner-menu-panel button.menu-link,
+#workspace .ips-corner-menu-panel a{background:#fff;opacity:1}
+#workspace .ips-corner-menu-panel button.menu-link:hover,
+#workspace .ips-corner-menu-panel a:hover{background:#edf5fa}
+/* Bell lives in the brand header flow only -- never a fixed/absolute
+   overlay floating over content while scrolling. */
+#ipsOfflineBellRoot{position:static;flex:none;z-index:auto}
+#ipsOfflineBrand{padding-left:25px}
+@media(max-width:650px){#ipsOfflineBellRoot{position:static;left:auto;top:auto}
+ #ipsOfflineBrand{padding-left:16px;gap:10px}
+ #ipsOfflineBell{padding:8px 10px;font-size:16px}}
+/* Vehicle Records actions: V20 section-button gradient overrode the
+   transparent record-action background while its dark-blue text
+   stayed, so Vehicle History / Conditions were dark-on-dark and
+   Edit/Payment grey-on-dark. White text on the gradient, full width. */
+#workspace .section button.ips-record-action,
+#workspace .section button.ips-deliver-action{
+  display:block;width:100%;min-height:44px;margin:7px 0;padding:11px 14px;
+  border:0;border-radius:10px;color:#fff;text-align:center;
+  font-size:14px;font-weight:800;letter-spacing:.2px;white-space:normal;
+  background:linear-gradient(120deg,#173e5c,#28669b);
+  box-shadow:0 5px 13px rgba(23,62,92,.18);cursor:pointer}
+#workspace .section button.ips-deliver-action{
+  background:linear-gradient(120deg,#246b37,#328342)}
+#workspace .section button.ips-record-action:hover{text-decoration:none;
+  filter:brightness(1.08)}
+#workspace .section button.ips-record-online-only{color:#fff;opacity:.72;
+  cursor:not-allowed;background:linear-gradient(120deg,#40586e,#5b7186)}
+#workspace .section button.ips-record-online-only .ips-record-online-only-tag{
+  color:#ffe1a8;font-weight:800}
+/* Stacked record cards were very long: tighter rows on phone. */
+@media(max-width:650px){
+ .ips-vehicle-records-table tr{margin:0 0 10px;padding:4px 12px}
+ .ips-vehicle-records-table td{padding:5px 0;font-size:12.5px;line-height:1.45}
+ .ips-vehicle-records-table td::before{margin-bottom:1px;font-size:10px}
+ #workspace .section button.ips-record-action,
+ #workspace .section button.ips-deliver-action{min-height:40px;
+   margin:5px 0;padding:9px 12px;font-size:13px}
+}
+
+/* ===== V22 menu scroll isolation =====
+   Aamir: dashboard aur menu mix nazar aa rahe hain, menu par scroll
+   karo to dashboard upar neeche hota hai. The V11 rule
+   body.ips-menu-open{overflow:visible} deliberately let the page
+   scroll so the panel could finger-scroll, but that also let the
+   dashboard move behind the menu. Now the body is position:fixed
+   (JS sets top:-scrollY and restores the exact position on close),
+   so the dashboard cannot move at all while the menu is open; only
+   the panel scrolls, internally, with overscroll contained. The
+   panel stays fully opaque above a dimmed backdrop. */
+html.ips-menu-open,body.ips-menu-open{overflow:hidden;overscroll-behavior:none}
+body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
+.ips-menu-backdrop{touch-action:none;overscroll-behavior:contain}
+#workspace .ips-corner-menu-panel,.ips-corner-menu-panel{
+  overflow-y:scroll;overflow-x:hidden;touch-action:pan-y;
+  overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+  background:#fff;background-color:#fff;opacity:1}
+
+/* ===== V23 Vehicle Records compact table (Aamir) =====
+   Neeche vehicle details itni lambi ho gayi ke pura dashboard neeche
+   lena padta hai; original online mein right-side scroller karna
+   padta tha tab details aati thi. The V20/V21 stacked labelled cards
+   made every record ~9 rows tall on the phone. Back to the compact
+   online-style table inside a horizontally scrollable card: one
+   compact row per vehicle, finger-scroll right for the rest, Ticket
+   column sticky so it never scrolls away. Desktop unchanged. */
+.ips-records-scroll-hint{display:none}
+@media(max-width:650px){
+ .ips-records-scroll-hint{display:block;margin:0 2px 7px;color:#607086;
+   font-size:12px;font-weight:700;letter-spacing:.4px;text-align:right}
+ #workspace .ips-vehicle-records-table{overflow-x:auto;overflow-y:hidden;
+   border:1px solid #dce6ee;border-radius:12px;background:#fff;
+   -webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;
+   touch-action:pan-x pan-y;scrollbar-width:thin}
+ #workspace .ips-vehicle-records-table table{width:1120px;min-width:1120px;
+   table-layout:auto}
+ #workspace .ips-vehicle-records-table thead{display:table-header-group}
+ #workspace .ips-vehicle-records-table tbody{display:table-row-group}
+ #workspace .ips-vehicle-records-table tr{display:table-row;margin:0;
+   padding:0;border:0;border-radius:0;box-shadow:none;background:#fff}
+ #workspace .ips-vehicle-records-table tbody tr:nth-child(even){background:#f6f9fc}
+ #workspace .ips-vehicle-records-table th,
+ #workspace .ips-vehicle-records-table td{display:table-cell;width:auto;
+   padding:8px 9px;font-size:12px;line-height:1.45;vertical-align:top}
+ #workspace .ips-vehicle-records-table td{border-bottom:1px solid #e8eef3}
+ #workspace .ips-vehicle-records-table td::before{content:none;display:none}
+ /* Ticket stays visible while scrolling right, like a frozen column */
+ #workspace .ips-vehicle-records-table th:first-child,
+ #workspace .ips-vehicle-records-table td:first-child{position:sticky;
+   left:0;z-index:2;min-width:104px;max-width:118px;overflow-wrap:anywhere;
+   box-shadow:2px 0 0 #dce6ee}
+ #workspace .ips-vehicle-records-table th:first-child{z-index:3;background:#173e5c}
+ #workspace .ips-vehicle-records-table td:first-child{background:#fff;
+   font-weight:700;color:#173e5c}
+ #workspace .ips-vehicle-records-table tbody tr:nth-child(even) td:first-child{
+   background:#f6f9fc}
+ #workspace .ips-vehicle-records-table td:last-child{min-width:158px}
+ #workspace .section button.ips-record-action,
+ #workspace .section button.ips-deliver-action{min-height:34px;
+   margin:4px 0;padding:7px 10px;font-size:12px;color:#fff}
+ /* Recently Parked: same compact right-scroll table, not squeezed */
+ #workspace .ips-recently-parked-table{overflow-x:auto;overflow-y:hidden;
+   -webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;
+   touch-action:pan-x pan-y;scrollbar-width:thin}
+ #workspace .ips-recently-parked-table table{width:560px;min-width:560px;
+   table-layout:auto}
+ #workspace .ips-recently-parked-table th,
+ #workspace .ips-recently-parked-table td{padding:8px 9px;font-size:12px;
+   line-height:1.45;white-space:nowrap;overflow-wrap:normal}
+ #workspace .ips-recently-parked-table th:first-child,
+ #workspace .ips-recently-parked-table td:first-child{position:sticky;
+   left:0;z-index:2;box-shadow:2px 0 0 #dce6ee}
+ #workspace .ips-recently-parked-table th:first-child{z-index:3;background:#173e5c}
+ #workspace .ips-recently-parked-table td:first-child{background:#fff;
+   font-weight:700;color:#173e5c}
+ #workspace .ips-recently-parked-table tbody tr:nth-child(even) td:first-child{
+   background:#f6f9fc}
+}
 </style>
 </head>
 <body>
@@ -787,6 +922,9 @@ button#ipsConnectionBadge{width:auto;border:0;cursor:pointer;font-family:inherit
 <main>
 
 <header id="ipsOfflineBrand">
+  <div id="ipsOfflineBellRoot" hidden>
+  <button id="ipsOfflineBell" type="button" aria-label="Notifications">🔔<span id="ipsOfflineBellCount" hidden>0</span></button>
+  </div>
   <img src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo">
   <div>
     <div class="brand-title">Vehicle Tracking System</div>
@@ -795,10 +933,6 @@ button#ipsConnectionBadge{width:auto;border:0;cursor:pointer;font-family:inherit
 </header>
 
 <p><button type="button" id="ipsConnectionBadge" class="is-offline" role="status" aria-live="polite" title="Open Pending Sync">🔴 OFFLINE</button></p>
-
-<div id="ipsOfflineBellRoot" hidden>
-<button id="ipsOfflineBell" type="button" aria-label="Notifications">🔔<span id="ipsOfflineBellCount" hidden>0</span></button>
-</div>
 
 <p id="connection" class="status" hidden>Checking connection...</p>
 
@@ -880,6 +1014,7 @@ button#ipsConnectionBadge{width:auto;border:0;cursor:pointer;font-family:inherit
   <div class="ips-stat-card"><span>Recently Parked Cars</span><strong id="offlineRecentlyParkedCount">0</strong></div>
 </div>
 <h3>Recently Parked Cars</h3>
+<p class="ips-records-scroll-hint">← scroll →</p>
 <div id="offlineRecentlyParkedRows" class="ips-recently-parked-table" aria-live="polite"></div>
 </div>
 <div id="offlineStaffReport" hidden>
@@ -917,6 +1052,7 @@ button#ipsConnectionBadge{width:auto;border:0;cursor:pointer;font-family:inherit
 
 <section class="section ips-vehicle-records" id="offlineVehicleRecords" hidden>
 <h3 id="ips-vehicle-records">Vehicle Records</h3>
+<p class="ips-records-scroll-hint">← scroll →</p>
 <div id="offlineVehicleRecordRows" class="tablewrap ips-vehicle-records-table" aria-live="polite"></div>
 <p id="offlineVehicleRecordsNote" class="ips-vehicle-records-note" hidden></p>
 <div id="offlineVehicleRecordDetail" aria-live="polite"></div>
@@ -1478,7 +1614,7 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261219-same-look-v20"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v20"></script>
+<script src="/static/offline-work-v2.js?v=20261219-same-look-v23"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v23"></script>
 </body>
 </html>

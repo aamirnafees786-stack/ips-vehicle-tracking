@@ -148,14 +148,12 @@ def test_print_pdf_page_professional_navy():
 
 
 def test_vehicle_records_and_tables_fit_phone():
-    # Desktop keeps wide online table; phone stacked labelled cards.
+    # Desktop keeps wide online table; v23 phone = compact table with
+    # right-side scroll inside the card (stacked cards too long).
     assert "min-width:1120px" in HTML
     assert "min-width:1050px" not in HTML
-    assert ".ips-vehicle-records-table thead{display:none}" in HTML
-    assert ".ips-vehicle-records-table td::before{content:attr(data-label)" in HTML
     assert "cell.dataset.label=headers[index]" in JS
-    # Recently parked + staff tables fit phone width too.
-    assert ".ips-recently-parked-table table{min-width:0;table-layout:fixed}" in HTML
+    # Staff table fits phone width; recently parked right-scrolls (v23).
     assert ".ips-staff-report-table table{min-width:0;width:100%;table-layout:fixed}" in HTML
 
 
@@ -170,8 +168,8 @@ def test_header_welcome_clock_no_overlap_while_scrolling():
 
 
 def test_v20_cache_version():
-    assert "20261219-same-look-v20" in HTML
-    assert "ips-offline-v2-shell-20261219-same-look-v20" in SW
+    assert "20261219-same-look-v23" in HTML
+    assert "ips-offline-v2-shell-20261219-same-look-v23" in SW
     assert "same-look-v19" not in HTML and "same-look-v19" not in SW
     # Real emoji badge preserved, no surrogate escapes.
     assert "🔴 OFFLINE" in HTML

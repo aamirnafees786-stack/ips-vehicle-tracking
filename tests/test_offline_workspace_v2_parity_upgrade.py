@@ -22,10 +22,10 @@ def test_v2_menu_uses_scoped_permissions_and_binds_once():
     assert "data-jump" in JS
 
 def test_v2_asset_versions_are_bumped_together():
-    assert "offline-work-v2.js?v=20261219-same-look-v20" in HTML
-    assert "offline-work-v2-shell.js?v=20261219-same-look-v20" in HTML
-    assert "ips-offline-v2-shell-20261219-same-look-v20" in SW
-    assert "v=20261219-same-look-v20" in SW
+    assert "offline-work-v2.js?v=20261219-same-look-v23" in HTML
+    assert "offline-work-v2-shell.js?v=20261219-same-look-v23" in HTML
+    assert "ips-offline-v2-shell-20261219-same-look-v23" in SW
+    assert "v=20261219-same-look-v23" in SW
 
 def test_legacy_v1_workspace_is_preserved():
     assert V1_HTML

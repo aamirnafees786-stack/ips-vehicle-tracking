@@ -62,9 +62,9 @@ def test_vehicle_records_same_columns_fields_and_pills_as_online():
     assert "background:linear-gradient(110deg,#102b46,#28669b)" in HTML
     assert ".ips-vehicle-records-table{overflow-x:auto" in HTML
     assert "min-width:1120px" in HTML
-    # v20: phone shows stacked labelled cards, columns never cut.
+    # v23: phone back to compact online table, right-side scroll
+    # (stacked cards made the dashboard too long, Aamir).
     assert "min-width:1050px" not in HTML
-    assert ".ips-vehicle-records-table td::before{content:attr(data-label)" in HTML
     assert "cell.dataset.label=headers[index]" in JS
     assert ".ips-status-delivered{" in HTML and ".ips-status-pending{" in HTML
 
@@ -135,7 +135,7 @@ def test_offline_snapshot_carries_vehicle_record_fields_masked():
 
 
 def test_v7_version_kept_and_safeguards_preserved():
-    assert "20261219-same-look-v20" in HTML and "20261219-same-look-v20" in SW
+    assert "20261219-same-look-v23" in HTML and "20261219-same-look-v23" in SW
     assert "same-look-v7" not in HTML and "same-look-v7" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "resetOfflineStorage" in JS  # PIN reset

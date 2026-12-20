@@ -18,7 +18,10 @@ def test_menu_panel_touch_scrolls_on_phone():
     assert "touch-action:pan-y" in panel
     assert "overscroll-behavior:contain" in panel
     assert "-webkit-overflow-scrolling:touch" in panel
-    assert "body.ips-menu-open{overflow:visible}" in panel
+    # V22 supersedes the V11 overflow:visible body rule: the body is
+    # pinned position:fixed so the dashboard cannot scroll behind
+    # the menu, while the fixed panel still finger-scrolls.
+    assert "body.ips-menu-open{position:fixed;left:0;right:0;width:100%}" in panel
     # Visible scroll hint + scrollbar so staff know more items exist below.
     assert 'content:"⌄  scroll for more"' in panel
     assert ".ips-corner-menu-panel::-webkit-scrollbar" in panel
@@ -64,7 +67,7 @@ def test_badge_and_banner_open_pending_sync():
 
 
 def test_v11_version_bump():
-    assert "20261219-same-look-v20" in HTML
-    assert "ips-offline-v2-shell-20261219-same-look-v20" in SW
+    assert "20261219-same-look-v23" in HTML
+    assert "ips-offline-v2-shell-20261219-same-look-v23" in SW
     assert "same-look-v10" not in HTML
     assert "same-look-v10" not in SW
