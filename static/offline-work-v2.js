@@ -1387,6 +1387,7 @@ function renderOfflineVehicleRecords(filtered) {
       onlineOnlyButton("Archive Payment");
     }
     tr.append(td);
+    [...tr.children].forEach((cell,index)=>{cell.dataset.label=headers[index] || "";});
     tbody.append(tr);
   });
   table.append(tbody);
@@ -1918,35 +1919,55 @@ function renderPhase6Reports() {
   if(!host || !vaultData || !permission("view_reports")) return;
   host.replaceChildren();
   if(!permission("view_all_vehicles")) {
-    host.textContent="Your account's server report is scoped to records not included in the current offline vehicle cache. Downloading a broader dataset is not permitted.";
+    const note=document.createElement("p");
+    note.className="ips-report-freshness";
+    note.textContent="Your account's server report is scoped to records not included in the current offline vehicle cache. Downloading a broader dataset is not permitted.";
+    host.append(note);
     return;
   }
   const date=$("offlineReportDate").value || localDateTime().slice(0,10);
   const month=$("offlineReportMonth").value || date.slice(0,7);
   const m=reportMetrics(date,month);
-  const lines=[
-    "Daily report — "+date,
-    "Vehicles received: "+m.received,
-    "Vehicles delivered: "+m.delivered,
-    "Vehicles pending at end of selected date: "+m.pending,
-    "Monthly report — "+month,
-    "Vehicles received: "+m.monthReceived,
-    "Vehicles delivered: "+m.monthDelivered,
-    "Currently pending from this month: "+m.monthPending
-  ];
-  const summary=document.createElement("p");
-  summary.textContent=lines.join(" | ");
-  host.append(summary);
+  // Same stat cards as the online Daily & Monthly Vehicle Reports page
+  // (Received / Delivered / Pending), daily card then monthly card --
+  // never the old plain-text snapshot paragraph.
+  const statCard=(title, received, delivered, pending)=>{
+    const card=document.createElement("div");
+    card.className="ips-report-card";
+    const heading=document.createElement("h4");
+    heading.textContent=title;
+    card.append(heading);
+    const stats=document.createElement("div");
+    stats.className="ips-report-stats";
+    [["Received",received],["Delivered",delivered],["Pending",pending]]
+    .forEach(([label,value])=>{
+      const stat=document.createElement("div");
+      stat.className="ips-report-stat";
+      stat.append(document.createTextNode(label));
+      const b=document.createElement("b");
+      b.textContent=String(value);
+      stat.append(b);
+      stats.append(stat);
+    });
+    card.append(stats);
+    return card;
+  };
+  host.append(statCard("Daily Report — "+date, m.received, m.delivered, m.pending));
+  host.append(statCard("Monthly Report — "+month, m.monthReceived, m.monthDelivered, m.monthPending));
   const freshness=document.createElement("p");
-  freshness.className="muted";
+  freshness.className="ips-report-freshness";
   freshness.textContent="OFFLINE SNAPSHOT — Last downloaded: "+(vaultData.last_vehicle_update||"Unknown")+
     ". Cached vehicle records: "+(vaultData.vehicles||[]).length+
     ". Totals may differ from the live server if records changed after this snapshot.";
   host.append(freshness);
+  const detailCard=document.createElement("div");
+  detailCard.className="ips-report-card";
   const detailTitle=document.createElement("h4");
-  detailTitle.textContent="Monthly vehicle details — "+month;
-  host.append(detailTitle);
+  detailTitle.textContent="Monthly Vehicle Details — "+month;
+  detailCard.append(detailTitle);
   const rows=reportRowsForPeriod("monthly",date,month);
+  const wrap=document.createElement("div");
+  wrap.className="ips-report-tablewrap";
   const table=document.createElement("table");
   const headers=["Ticket","Plate","Received","Received By","Delivered","Delivered By","Status"];
   const thead=document.createElement("thead"), headRow=document.createElement("tr");
@@ -1958,12 +1979,29 @@ function renderPhase6Reports() {
     const values=[v.ticket_number,v.plate_number,v.received_time,v.received_staff_name,
       v.delivery_time,v.delivery_operator_staff_name||v.delivery_staff_name,
       v.delivery_time?"Delivered":"Pending"];
-    values.forEach(value=>{const td=document.createElement("td");td.textContent=String(value??"-");tr.append(td);});
+    values.forEach((value,index)=>{
+      const td=document.createElement("td");
+      td.dataset.label=headers[index];
+      if(index===values.length-1){
+        const pill=document.createElement("span");
+        pill.className="ips-status-pill "+(v.delivery_time?"ips-status-delivered":"ips-status-pending");
+        pill.textContent=value;
+        td.append(pill);
+      } else {
+        td.textContent=String(value??"-");
+      }
+      tr.append(td);
+    });
     tbody.append(tr);
   });
-  if(!rows.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=headers.length;td.textContent="No cached vehicle records for this month.";tr.append(td);tbody.append(tr);}
-  table.append(tbody); host.append(table);
-  if(rows.length>500){const cap=document.createElement("p");cap.textContent="Showing first 500 rows. CSV export includes all matching records in this cached snapshot.";host.append(cap);}
+  if(!rows.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=headers.length;td.dataset.label="Monthly Vehicle Details";td.textContent="No cached vehicle records for this month.";tr.append(td);tbody.append(tr);}
+  table.append(tbody); wrap.append(table); detailCard.append(wrap);
+  const hint=document.createElement("p");
+  hint.className="ips-report-scroll-hint";
+  hint.textContent="Table card ke andar scroll hota hai — page overflow nahi hoga.";
+  detailCard.append(hint);
+  if(rows.length>500){const cap=document.createElement("p");cap.className="ips-report-scroll-hint";cap.textContent="Showing first 500 rows. CSV export includes all matching records in this cached snapshot.";detailCard.append(cap);}
+  host.append(detailCard);
 }
 
 function csvSafeCell(value) {
@@ -2022,9 +2060,9 @@ function printOfflineReport() {
       v.delivery_time,v.delivery_operator_staff_name||v.delivery_staff_name,v.delivery_time?"Delivered":"Pending"];
     return "<tr>"+cells.map(x=>"<td>"+escapeReportHtml(x)+"</td>").join("")+"</tr>";
   }).join("");
-  const html="<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>IPS Offline Vehicle Report</title><style>body{font:12px Arial,sans-serif;color:#172033;margin:24px}h1{font-size:20px}p{line-height:1.5}.notice{padding:10px;border:1px solid #b7791f;background:#fff8e6}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border:1px solid #bbb;padding:6px;text-align:left}th{background:#e8eef4}tr{break-inside:avoid}@media print{body{margin:10mm}.notice{background:#fff}}@page{size:landscape;margin:10mm}</style></head><body>"+
-    "<h1>IPS VEHICLE TRACKING SYSTEM — OFFLINE REPORT</h1><p>Daily report: "+escapeReportHtml(date)+" | Received: "+m.received+" | Delivered: "+m.delivered+" | Pending: "+m.pending+"</p>"+
-    "<p>Monthly report: "+escapeReportHtml(month)+" | Received: "+m.monthReceived+" | Delivered: "+m.monthDelivered+" | Pending from month: "+m.monthPending+"</p>"+
+  const html="<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>IPS Offline Vehicle Report</title><style>body{font:12px Arial,sans-serif;color:#263748;margin:24px;background:#f7f9fc}h1{margin:0;padding:18px 20px;color:#fff;font-size:20px;letter-spacing:.4px;border-radius:14px;border-bottom:4px solid #328342;background:linear-gradient(120deg,#102b46,#173e5c 58%,#28669b)}h2{color:#173e5c;border-left:5px solid #328342;padding:8px 12px;border-radius:8px;background:#f0f6fa}p{line-height:1.5}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0}.stat{padding:12px;text-align:center;border:1px solid #dce6ee;border-radius:12px;background:#fff;color:#173e5c}.stat b{display:block;font-size:24px;margin-top:5px;color:#28669b}.notice{padding:12px 14px;border:1px solid #f0dfb9;border-left:5px solid #b7791f;border-radius:10px;background:#fff8e6;color:#7a5a12}table{width:100%;border-collapse:collapse;margin-top:16px;background:#fff}th,td{border-bottom:1px solid #e5edf3;padding:8px;text-align:left}th{background:linear-gradient(110deg,#102b46,#28669b);color:#fff}tbody tr:nth-child(even){background:#f5f8fb}tr{break-inside:avoid}@media print{body{margin:10mm;background:#fff}.notice{background:#fff}}@page{size:landscape;margin:10mm}</style></head><body>"+
+    "<h1>IPS VEHICLE TRACKING SYSTEM — OFFLINE REPORT</h1><h2>Daily Report — "+escapeReportHtml(date)+"</h2><div class=\"stats\"><div class=\"stat\">Received<b>"+m.received+"</b></div><div class=\"stat\">Delivered<b>"+m.delivered+"</b></div><div class=\"stat\">Pending<b>"+m.pending+"</b></div></div>"+
+    "<h2>Monthly Report — "+escapeReportHtml(month)+"</h2><div class=\"stats\"><div class=\"stat\">Received<b>"+m.monthReceived+"</b></div><div class=\"stat\">Delivered<b>"+m.monthDelivered+"</b></div><div class=\"stat\">Pending<b>"+m.monthPending+"</b></div></div>"+
     "<p class=\"notice\"><b>OFFLINE SNAPSHOT:</b> Last downloaded "+escapeReportHtml(vaultData.last_vehicle_update||"Unknown")+". Cached records: "+(vaultData.vehicles||[]).length+". This report may be stale and is not a live server report.</p>"+
     "<h2>Monthly vehicle details</h2><table><thead><tr><th>Ticket</th><th>Plate</th><th>Code</th><th>Received</th><th>Received By</th><th>Delivered</th><th>Actual Delivered By</th><th>Status</th></tr></thead><tbody>"+
     (bodyRows||"<tr><td colspan=\"8\">No cached vehicle records for this month.</td></tr>")+"</tbody></table><script>window.onload=()=>window.print();<\/script></body></html>";
