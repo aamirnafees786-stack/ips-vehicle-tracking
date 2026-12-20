@@ -265,6 +265,8 @@ function showMessage(message, type = "auto") {
   target.setAttribute("role", type === "error" ? "alert" : "status");
   target.setAttribute("aria-live", "polite");
   target.textContent = rendered;
+  target.classList.toggle("ips-message-pending",
+    /Pending Sync|pending work could not sync/i.test(text));
   if (target._ipsAutoHide) clearTimeout(target._ipsAutoHide);
   target._ipsAutoHide = null;
   if (type === "success" || type === "info") {
@@ -430,7 +432,48 @@ function updateConnection(forceOnline) {
       ? ("🟢 ONLINE" + (hasPending ? " — Pending sync: " + queue.length : ""))
       : ("🔴 OFFLINE" + (hasPending ? " — Pending sync: " + queue.length : ""));
     badge.className = online ? "is-online" : "is-offline";
+    badge.title = hasPending ? "Tap to open Pending Sync" : "";
+    badge.style.cursor = hasPending ? "pointer" : "default";
   }
+}
+
+
+function syncItemLabel(item) {
+  if(!item) return "offline operation";
+  const label=String(item.operation_type || "offline operation").replace(/_/g," ");
+  const detail=[item.data && item.data.plate_number ? "plate "+item.data.plate_number : "",
+    item.data && item.data.ticket_number ? "ticket "+item.data.ticket_number : ""]
+    .filter(Boolean).join(", ");
+  return detail ? label+" ("+detail+")" : label;
+}
+function syncItemReason(item) {
+  const reason=item ? (item.error || item.last_error || item.status || "") : "";
+  return syncItemLabel(item)+(reason ? ": "+reason : "");
+}
+function openPendingSync() {
+  const target=$("queueSection");
+  if(!target || !vaultData) return;
+  const menu=$("offlineCornerMenu"); if(menu) menu.open=false;
+  if(window.IPSOfflineShell && window.IPSOfflineShell.activateFor) {
+    window.IPSOfflineShell.activateFor(target);
+  }
+  target.scrollIntoView({behavior:"smooth",block:"start"});
+}
+
+const IPS_PENDING_NOTICE_KEY="ips_pending_sync_notice_v1";
+function ipsStorePendingNotice() {
+  try {
+    const queue=(vaultData && vaultData.queue) || [];
+    if(!queue.length) { localStorage.removeItem(IPS_PENDING_NOTICE_KEY); return; }
+    const first=queue.find(row=>row.error || row.last_error) || queue[0];
+    localStorage.setItem(IPS_PENDING_NOTICE_KEY, JSON.stringify({
+      count: queue.length, reason: syncItemReason(first),
+      username: currentUsername || "", at: Date.now()
+    }));
+  } catch (_) {}
+}
+function ipsClearPendingNotice() {
+  try { localStorage.removeItem(IPS_PENDING_NOTICE_KEY); } catch (_) {}
 }
 
 function uid() {
@@ -1392,6 +1435,7 @@ function showVaultStatus() {
 
 function showQueue() {
   const queue=vaultData.queue || [];
+  if(queue.length) ipsStorePendingNotice(); else ipsClearPendingNotice();
   updateConnection();
   const summary=queueStatusSummary();
   $("queueCount").textContent="Pending operations: "+summary.total+
@@ -3271,7 +3315,7 @@ async function refreshFeatureSnapshot() {
   await encryptAndSave(); renderFeatureSnapshot(); renderPhase5Snapshot();
 }
 
-async function syncQueueCore() {
+async function syncQueueCore(manual=false) {
   if(busy) return;
   if(!currentKey || !vaultData) {
     showMessage("Please unlock the Offline Workspace first.");
@@ -3308,6 +3352,14 @@ async function syncQueueCore() {
     for(const item of [...vaultData.queue]) {
       if(!vaultData.queue.includes(item)) continue;
       if(item.status==="Conflict" || item.status==="Permission denied") {
+        conflicted.push(item);
+        continue;
+      }
+      // A server-error (HTTP 500) item must not hammer the server every
+      // 2-second recovery tick: automatic sync waits 30s between tries,
+      // manual Sync / Retry Sync always tries immediately.
+      if(!manual && item.status==="Retry" && item.last_attempt_at &&
+         Date.now()-Date.parse(item.last_attempt_at) < 30000) {
         conflicted.push(item);
         continue;
       }
@@ -3492,8 +3544,8 @@ async function syncQueueCore() {
       return true;
     } else {
       const first=vaultData.queue.find(row=>row.error || row.last_error) || vaultData.queue[0];
-      const reason=first ? (first.error || first.last_error || first.status) : "";
-      showMessage("Pending work could not sync: "+reason+
+      const reason=first ? syncItemReason(first) : "";
+      showMessage("Pending work could not sync: "+reason+"."+
         " Open Pending Sync to fix, retry or delete the item.", "error");
       return false;
     }
@@ -3527,7 +3579,7 @@ async function syncQueue(manual=false) {
           showMessage("Sync is already running in another IPS tab. Please wait.");
           return false;
         }
-        return await syncQueueCore();
+        return await syncQueueCore(manual);
       });
     } catch (error) {
       showMessage("Sync could not obtain the account sync lock. Your queue remains saved.");
@@ -3536,7 +3588,7 @@ async function syncQueue(manual=false) {
   }
   // Older browsers retain the existing per-tab busy guard; no cross-tab
   // guarantee is claimed when Web Locks is unavailable.
-  return await syncQueueCore();
+  return await syncQueueCore(manual);
 }
 
 async function refreshOfflineData(silent=false) {
@@ -3699,6 +3751,7 @@ async function finishUnlock(serverConfig, createdOfflineStorage) {
   setupOptions();
   showVaultStatus();
   showQueue();
+  if(new URLSearchParams(window.location.search).get("pending")==="1") openPendingSync();
   renderFeatureSnapshot();
   $("shortWaitingOfflineSection").hidden=!(featurePermission("operate") || featurePermission("view_all_vehicles"));
   $("shortWaitingForm").hidden=!featurePermission("operate");
@@ -3906,7 +3959,7 @@ function scheduleAutoReturnOnline(message) {
     ipsWasOffline=false;
     ipsForgetOfflinePeriod();
     window.location.replace("/");
-  }, 800);
+  }, 300);
 }
 
 async function recoverWhenOnline() {
@@ -3977,28 +4030,55 @@ async function recoverWhenOnline() {
 
     if (currentKey && vaultData) {
       if ((vaultData.queue || []).length) {
-        if (syncAuthorizationBlocked) return;
+        if (syncAuthorizationBlocked) {
+          if (ipsWasOffline) {
+            ipsStorePendingNotice();
+            scheduleAutoReturnOnline("Back online. Opening online IPS\u2026");
+          }
+          return;
+        }
         const serverConfig = await fetchBootstrap();
         if (!serverConfig || serverConfig.username !== currentUsername) {
-          showMessage("Please verify your IPS account before syncing.");
+          if (ipsWasOffline) {
+            ipsStorePendingNotice();
+            scheduleAutoReturnOnline("Back online. Opening online IPS\u2026");
+          } else {
+            showMessage("Please verify your IPS account before syncing.");
+          }
           return;
         }
         vaultData.config = serverConfig;
         const onlyConflicts=(vaultData.queue || []).every(row=>
           row.status==="Conflict" || row.status==="Permission denied");
-        const synced = onlyConflicts ? false : await syncQueue();
+        // Cap the sync attempt at 5s: a stuck/slow sync must never strand
+        // the user in the offline workspace after internet returns.
+        const synced = onlyConflicts ? false : await Promise.race([
+          syncQueue(),
+          new Promise(resolve=>setTimeout(()=>resolve(false), 5000))
+        ]);
         if (!synced || (vaultData.queue || []).length) {
           updateConnection(true);
+          ipsStorePendingNotice();
+          if (ipsWasOffline) {
+            // Internet is back: ALWAYS return to the original online
+            // dashboard/menu, even if pending sync failed. The queue
+            // stays encrypted on this phone; the online badge/banner
+            // shows the pending count + reason, tap opens Pending Sync.
+            scheduleAutoReturnOnline("Back online. Opening online IPS\u2026 Pending sync: "+
+              (vaultData.queue || []).length);
+            return;
+          }
           const first=(vaultData.queue || []).find(row=>row.error || row.last_error);
-          const reason=first ? (first.error || first.last_error) : "waiting to sync";
+          const reason=first ? syncItemReason(first) : "waiting to sync";
           const noticeKey=first ? first.operation_id+":"+reason : "";
           if(window.__ipsConflictNoticeKey!==noticeKey) {
             window.__ipsConflictNoticeKey=noticeKey;
             showMessage("Back online, but pending work could not sync: "+reason+
-              " It stays saved on this phone. Open Pending Sync to fix, retry or delete it.", "error");
+              ". It stays saved on this phone. Tap this message or the badge to open Pending Sync to fix, retry or delete it.", "error");
           }
           return;
         }
+        ipsClearPendingNotice();
       } else if (ipsWasOffline) {
         // Ping already confirmed online and the queue is empty: a data
         // refresh failure must not block the automatic return.
@@ -4089,7 +4169,7 @@ function start() {
     }
     recoverWhenOnline();
   });
-  window.setInterval(recoverWhenOnline, 2000);
+  window.setInterval(recoverWhenOnline, 1000);
   // Reload / pull-refresh after an offline period: check right away,
   // not up to 2 seconds later. If the flag is set and ping confirms
   // online, recoverWhenOnline returns to '/' without PIN entry, even
@@ -4145,6 +4225,15 @@ function start() {
       }
     });
     $("unlockButton").addEventListener("click",unlockOrCreate);
+    $("ipsConnectionBadge")?.addEventListener("click",()=>{
+      if(vaultData && (vaultData.queue || []).length) openPendingSync();
+    });
+    $("message")?.addEventListener("click",event=>{
+      if(vaultData && (vaultData.queue || []).length &&
+         /Pending Sync|pending work could not sync/i.test(event.currentTarget.textContent || "")) {
+        openPendingSync();
+      }
+    });
     $("ipsOfflineBell")?.addEventListener("click",()=>{
       const target=$("phase5NotificationsSection");
       if(!target) return;

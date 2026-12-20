@@ -155,16 +155,16 @@ def test_forgot_password_then_pin_reset_guidance():
 def test_auto_sync_and_pending_badge_stay_for_all_accounts():
     # Automatic sync on reconnect is not removed for non-valet roles.
     recover = _block("async function recoverWhenOnline()", "\nfunction start()")
-    assert "await syncQueue()" in recover
-    assert "window.setInterval(recoverWhenOnline, 2000);" in JS
+    assert "syncQueue()" in recover
+    assert "window.setInterval(recoverWhenOnline, 1000);" in JS
     assert "Pending sync: " in JS  # per-account queue count in badge
     assert "vaultData.queue" in JS
 
 
 def test_v5_version_and_patch41_preserved():
-    assert "ips-offline-v2-shell-20261219-same-look-v10" in SW
-    assert "offline-work-v2.js?v=20261219-same-look-v10" in HTML
-    assert "offline-work-v2-shell.js?v=20261219-same-look-v10" in HTML
+    assert "ips-offline-v2-shell-20261219-same-look-v12" in SW
+    assert "offline-work-v2.js?v=20261219-same-look-v12" in HTML
+    assert "offline-work-v2-shell.js?v=20261219-same-look-v12" in HTML
     assert "same-look-v4" not in HTML and "same-look-v4" not in SW
     assert 'window.dispatchEvent(new CustomEvent("ips-offline-v2-request-lock"))' in JS
     assert 'window.addEventListener("ips-offline-v2-request-lock"' in JS

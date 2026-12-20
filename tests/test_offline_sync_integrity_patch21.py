@@ -76,11 +76,12 @@ def test_business_change_and_idempotency_result_share_single_transaction():
     assert "SET status='completed', result=?::jsonb" in block
     assert "con.commit()" in block
     assert "con.rollback()" in block
-    assert 'return jsonify({"ok": False, "message": "Sync failed. Operation can be retried."}), 500' in block
+    assert '"message": reason}), 500' in block  # v11: exact reason, not generic
+    assert "Sync failed. Operation can be retried." not in block
 
 
 def test_client_keeps_same_operation_id_until_successful_acknowledgement():
-    start = JS.index('async function syncQueueCore()')
+    start = JS.index('async function syncQueueCore(manual=false)')
     end = JS.index('// Serialize sync across tabs', start)
     block = JS[start:end]
     assert "operation_id:item.operation_id" in block

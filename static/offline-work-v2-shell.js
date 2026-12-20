@@ -185,9 +185,17 @@ function setupShell() {
     const backdrop=document.createElement("div");
     backdrop.className="ips-menu-backdrop"; backdrop.hidden=true;
     document.body.append(backdrop);
+    const panel=$("offlineMenuPanel");
+    if(panel){
+      // Finger scroll inside the panel must never chain to the page or
+      // backdrop behind it (menu appeared frozen on the phone).
+      panel.addEventListener("touchmove",event=>event.stopPropagation(),{passive:true});
+      panel.addEventListener("wheel",event=>event.stopPropagation(),{passive:true});
+    }
     const syncMenu=()=>{
       backdrop.hidden=!menu.open;
       document.body.classList.toggle("ips-menu-open",menu.open);
+      if(menu.open && panel) panel.scrollTop=0;
     };
     menu.addEventListener("toggle",syncMenu);
     backdrop.addEventListener("click",()=>{ menu.open=false; syncMenu(); });

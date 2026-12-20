@@ -65,7 +65,7 @@ def test_conflict_does_not_block_or_loop_queue():
     assert "vaultData.queue.shift()" not in core
     # Recover: exact reason shown, no false auto-retry promise for conflicts.
     assert "onlyConflicts" in JS
-    assert "Open Pending Sync to fix, retry or delete it." in JS
+    assert "open Pending Sync to fix, retry or delete it." in JS
     assert "will retry automatically" not in JS
 
 
@@ -83,8 +83,8 @@ def test_instant_paint_splash_and_cache_first_shell():
 
 
 def test_v10_version_and_real_emoji():
-    assert "20261219-same-look-v10" in HTML
-    assert "ips-offline-v2-shell-20261219-same-look-v10" in SW
+    assert "20261219-same-look-v12" in HTML
+    assert "ips-offline-v2-shell-20261219-same-look-v12" in SW
     assert "same-look-v9" not in HTML and "same-look-v9" not in SW
     assert "🟢 ONLINE" in APP and "🔴 OFFLINE" in APP
     assert "\\uD83D" not in APP

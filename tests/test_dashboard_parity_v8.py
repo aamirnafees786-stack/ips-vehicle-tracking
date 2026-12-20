@@ -134,12 +134,12 @@ def test_faster_switch_ping_2s_both_ways():
     assert "setInterval(checkConnection, 2000)" in APP
     assert "failures >= 2" in APP  # flap guard kept
     assert "failures >= 1 && !navigator.onLine" in APP
-    assert "window.setInterval(recoverWhenOnline, 2000);" in JS
+    assert "window.setInterval(recoverWhenOnline, 1000);" in JS
     assert "ipsAutoReturning" in JS  # single-flight guard kept
 
 
 def test_v8_version_and_safeguards_preserved():
-    assert "20261219-same-look-v10" in HTML and "20261219-same-look-v10" in SW
+    assert "20261219-same-look-v12" in HTML and "20261219-same-look-v12" in SW
     assert "same-look-v7" not in HTML and "same-look-v7" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "/offline-work-v2?ips_sound=login" in APP  # patch42

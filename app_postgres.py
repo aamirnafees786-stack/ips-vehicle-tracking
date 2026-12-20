@@ -302,14 +302,45 @@ if ("serviceWorker" in navigator) {
   } else if (document.body) {
     document.body.insertBefore(badge, document.body.firstChild);
   }
+  function pendingNotice() {
+    try { return JSON.parse(localStorage.getItem("ips_pending_sync_notice_v1") || "null"); }
+    catch (_) { return null; }
+  }
   function setBadge(online) {
     var el = document.getElementById("ipsConnectionBadge");
     if (!el) return;
-    el.textContent = online ? "🟢 ONLINE" : "🔴 OFFLINE";
+    var notice = pendingNotice();
+    var pending = notice && notice.count ? notice.count : 0;
+    el.textContent = (online ? "🟢 ONLINE" : "🔴 OFFLINE") +
+      (pending ? " \u2014 Pending sync: " + pending : "");
     el.style.background = online
       ? "linear-gradient(120deg,#246b37,#328342)"
       : "linear-gradient(120deg,#8f1d1d,#b32626)";
+    el.style.cursor = pending ? "pointer" : "default";
+    el.title = pending ? "Tap to open Pending Sync" : "";
+    var banner = document.getElementById("ipsPendingSyncBanner");
+    if (pending && online) {
+      if (!banner) {
+        banner = document.createElement("p");
+        banner.id = "ipsPendingSyncBanner";
+        banner.setAttribute("role", "alert");
+        banner.style.cssText = "margin:8px auto;max-width:900px;padding:10px 14px;border-radius:10px;background:#fff3cd;color:#664d03;font-size:13px;font-weight:700;cursor:pointer;text-align:center";
+        badge.parentNode.insertBefore(banner, badge.nextSibling);
+        banner.addEventListener("click", function () {
+          window.location.href = "/offline-work-v2?pending=1";
+        });
+      }
+      banner.textContent = "Pending work could not sync: " + (notice.reason || "waiting to sync") +
+        ". Tap here to fix, retry or delete it.";
+      banner.hidden = false;
+    } else if (banner) {
+      banner.hidden = true;
+    }
   }
+  badge.addEventListener("click", function () {
+    var notice = pendingNotice();
+    if (notice && notice.count) window.location.href = "/offline-work-v2?pending=1";
+  });
   setBadge(navigator.onLine);
   window.addEventListener("online", function () { setBadge(true); });
   window.addEventListener("offline", function () { setBadge(false); });
@@ -361,6 +392,7 @@ if ("serviceWorker" in navigator) {
   // does not auto-bounce back to the dashboard.
   document.addEventListener("click", function (event) {
     var link = event.target.closest && event.target.closest('a[href="/offline-work-v2"]');
+    if (link && link.href.indexOf('pending=1') !== -1) return;
     if (!link) return;
     try { sessionStorage.removeItem("ips_offline_period_v1"); } catch (_) {}
     try { localStorage.removeItem("ips_offline_period_v1"); } catch (_) {}
@@ -844,6 +876,26 @@ def setup():
         con.execute("""
             CREATE INDEX IF NOT EXISTS idx_offline_sync_username
             ON offline_sync_operations (username, created_at)
+        """)
+        # Auto-migrate the operation-type CHECK to the full allowlist.
+        # The original table only allowed receiving/delivery/guest_checkout,
+        # so every later operation type (e.g. vehicle_observation_create)
+        # failed its idempotency insert with a 500 and could never sync
+        # unless the manual migration had been applied by hand.
+        con.execute("ALTER TABLE offline_sync_operations DROP CONSTRAINT IF EXISTS offline_sync_operations_operation_type_check")
+        con.execute("""
+            ALTER TABLE offline_sync_operations
+            ADD CONSTRAINT offline_sync_operations_operation_type_check
+            CHECK (operation_type IN (
+                'receiving', 'delivery', 'guest_checkout', 'payment_update',
+                'short_time_waiting_create', 'short_time_waiting_depart',
+                'vehicle_observation_create', 'parking_observation_create',
+                'parking_observation_resolve', 'notification_read',
+                'notification_read_all', 'account_registration_approve',
+                'account_registration_reject', 'second_vehicle_approval_create',
+                'second_vehicle_approval_revoke', 'staff_management_action',
+                'manager_management_action'
+            ))
         """)
         con.commit()
     except Exception:
@@ -13398,10 +13450,20 @@ def offline_sync_api():
         con.commit()
         return jsonify(result), 200
 
-    except Exception:
+    except Exception as exc:
         con.rollback()
         app.logger.exception("Offline sync operation failed")
-        return jsonify({"ok": False, "message": "Sync failed. Operation can be retried."}), 500
+        # Surface the exact reason (sanitized, truncated) instead of a
+        # generic message: the phone banner and Pending Sync item show it
+        # verbatim so a stuck item can be diagnosed and fixed.
+        detail = re.sub(r"(?i)(password|token|secret)=\S+", r"\1=[hidden]",
+                        str(exc).strip())[:240]
+        reason = (f"Server error syncing {operation_type}: "
+                  f"{type(exc).__name__}" + (f" — {detail}" if detail else ""))
+        return jsonify({"ok": False, "status": "error",
+                        "operation_id": operation_id,
+                        "operation_type": operation_type,
+                        "message": reason}), 500
     finally:
         con.close()
 

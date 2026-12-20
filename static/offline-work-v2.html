@@ -499,6 +499,28 @@ body.ips-menu-open{overflow:hidden}
 #ipsSplash .splash-title{font-size:22px;font-weight:800}
 #ipsSplash .splash-sub{font-size:12px;letter-spacing:1.6px;opacity:.85}
 #ipsSplash .splash-loading{font-size:15px;font-weight:700}
+
+/* ===== V11: menu touch-scroll + tappable pending badge ===== */
+/* Root cause on phone: body scroll-lock (overflow:hidden) + absolute panel
+   inside details stopped finger scrolling inside the panel. Panel is now
+   fixed to the viewport with explicit touch scrolling, and the body lock
+   no longer blocks it; the backdrop still blocks taps behind. */
+.ips-corner-menu-panel{position:fixed;top:64px;right:12px;left:auto;
+  width:min(300px,calc(100vw - 24px));
+  max-height:calc(100dvh - 84px);overflow-y:scroll;overflow-x:hidden;
+  touch-action:pan-y;overscroll-behavior:contain;
+  -webkit-overflow-scrolling:touch;scrollbar-width:thin;
+  scrollbar-color:#28669b #e8eef3}
+.ips-corner-menu-panel::-webkit-scrollbar{width:6px}
+.ips-corner-menu-panel::-webkit-scrollbar-thumb{background:#28669b;border-radius:3px}
+.ips-corner-menu-panel::-webkit-scrollbar-track{background:#e8eef3}
+.ips-corner-menu-panel::after{content:"⌄  scroll for more";position:sticky;bottom:-10px;
+  display:block;text-align:center;padding:7px 0 3px;font-size:11px;font-weight:700;
+  letter-spacing:.6px;color:#28669b;pointer-events:none;
+  background:linear-gradient(transparent,#fff 45%)}
+body.ips-menu-open{overflow:visible}
+button#ipsConnectionBadge{width:auto;border:0;cursor:pointer;font-family:inherit}
+#message.ips-message-pending{cursor:pointer;text-decoration:underline}
 </style>
 </head>
 <body>
@@ -518,7 +540,7 @@ body.ips-menu-open{overflow:hidden}
   </div>
 </header>
 
-<p><span id="ipsConnectionBadge" class="is-offline" role="status" aria-live="polite">🔴 OFFLINE</span></p>
+<p><button type="button" id="ipsConnectionBadge" class="is-offline" role="status" aria-live="polite" title="Open Pending Sync">🔴 OFFLINE</button></p>
 
 <div id="ipsOfflineBellRoot" hidden>
 <button id="ipsOfflineBell" type="button" aria-label="Notifications">🔔<span id="ipsOfflineBellCount" hidden>0</span></button>
@@ -1155,7 +1177,7 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261219-same-look-v10"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v10"></script>
+<script src="/static/offline-work-v2.js?v=20261219-same-look-v12"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v12"></script>
 </body>
 </html>

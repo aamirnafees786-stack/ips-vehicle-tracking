@@ -25,7 +25,7 @@ def test_vehicle_list_and_detail_401_preserve_status_for_auth_gate():
 
 def test_feature_and_archive_401_preserve_status_for_auth_gate():
     start = JS.index("async function refreshFeatureSnapshot()")
-    end = JS.index("\nasync function syncQueueCore()", start)
+    end = JS.index("\nasync function syncQueueCore(manual=false)", start)
     block = JS[start:end]
     assert "error.status = response.status;" in block
     assert "error.status = archiveResponse.status" in block
@@ -42,5 +42,5 @@ def test_refresh_auth_failure_blocks_automatic_queue_retries():
 
 
 def test_patch39_asset_cache_version_is_bumped():
-    assert 'offline-work-v2.js?v=20261219-same-look-v10' in HTML
-    assert 'offline-work-v2-shell.js?v=20261219-same-look-v10' in HTML
+    assert 'offline-work-v2.js?v=20261219-same-look-v12' in HTML
+    assert 'offline-work-v2-shell.js?v=20261219-same-look-v12' in HTML

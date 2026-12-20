@@ -17,7 +17,7 @@ def test_bootstrap_distinguishes_expired_login_from_forbidden_access():
 
 def test_feature_snapshot_403_clears_server_rows_instead_of_retaining_stale_data():
     start = JS.index("async function refreshFeatureSnapshot()")
-    end = JS.index("\nasync function syncQueueCore()", start)
+    end = JS.index("\nasync function syncQueueCore(manual=false)", start)
     block = JS[start:end]
     assert 'response.status === 403' in block
     assert '{ok:true, username:currentUsername}' in block
@@ -27,7 +27,7 @@ def test_feature_snapshot_403_clears_server_rows_instead_of_retaining_stale_data
 
 
 def test_sync_401_and_403_preserve_operation_id_and_queue_item():
-    start = JS.index("async function syncQueueCore()")
+    start = JS.index("async function syncQueueCore(manual=false)")
     end = JS.index("\n\n// Serialize sync", start)
     block = JS[start:end]
     assert 'response.status===401 ? "Waiting for online login"' in block
@@ -47,5 +47,5 @@ def test_permission_denied_is_visible_in_queue_item_status():
 
 
 def test_offline_assets_are_versioned_for_patch37():
-    assert 'offline-work-v2.js?v=20261219-same-look-v10' in HTML
-    assert 'offline-work-v2-shell.js?v=20261219-same-look-v10' in HTML
+    assert 'offline-work-v2.js?v=20261219-same-look-v12' in HTML
+    assert 'offline-work-v2-shell.js?v=20261219-same-look-v12' in HTML

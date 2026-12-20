@@ -28,7 +28,7 @@ def test_offline_period_flag_survives_pull_refresh():
 
 def test_reload_locked_auto_returns_without_pin():
     # Immediate recovery check on load, not only the 2-second interval.
-    assert "window.setInterval(recoverWhenOnline, 2000);" in JS
+    assert "window.setInterval(recoverWhenOnline, 1000);" in JS
     start = JS[JS.index("function start()"):]
     assert "recoverWhenOnline();" in start
     # Locked after offline + ping-confirmed online -> '/', no PIN.
@@ -46,7 +46,7 @@ def test_auto_return_timer_trusts_ping_not_navigator_online():
     block = JS[JS.index("function scheduleAutoReturnOnline"):JS.index("async function recoverWhenOnline()")]
     assert "if(!navigator.onLine)" not in block
     assert 'fetch("/api/offline-ping"' in block
-    assert "}, 800);" in block
+    assert "}, 300);" in block
     # A real offline event still cancels a pending return.
     assert "clearTimeout(ipsAutoReturnTimer)" in JS
 
@@ -80,7 +80,7 @@ def test_success_message_still_auto_hides():
 
 
 def test_v9_version_and_safeguards_preserved():
-    assert "20261219-same-look-v10" in HTML and "20261219-same-look-v10" in SW
+    assert "20261219-same-look-v12" in HTML and "20261219-same-look-v12" in SW
     assert "same-look-v8" not in HTML and "same-look-v8" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "resetOfflineStorage" in JS  # PIN reset

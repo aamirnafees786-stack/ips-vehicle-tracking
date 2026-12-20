@@ -15,7 +15,7 @@ def function_source(name):
 
 def refresh_source():
     start = JS.index("async function refreshFeatureSnapshot()")
-    end = JS.index("async function syncQueueCore()", start)
+    end = JS.index("async function syncQueueCore(manual=false)", start)
     return JS[start:end]
 
 

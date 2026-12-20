@@ -20,7 +20,7 @@ def test_permission_filtered_snapshot_has_explicit_empty_defaults():
 def test_client_does_not_fall_back_to_old_permission_filtered_rows():
     source = (ROOT / "static/offline-work-v2.js").read_text()
     start = source.index("async function refreshFeatureSnapshot()")
-    end = source.index("async function syncQueueCore()", start)
+    end = source.index("async function syncQueueCore(manual=false)", start)
     refresh = source[start:end]
     for key in (
         "short_time_waiting_history", "notifications", "account_approvals",
@@ -37,7 +37,7 @@ def test_client_does_not_fall_back_to_old_permission_filtered_rows():
 def test_local_pending_work_is_still_preserved_during_snapshot_refresh():
     source = (ROOT / "static/offline-work-v2.js").read_text()
     start = source.index("async function refreshFeatureSnapshot()")
-    end = source.index("async function syncQueueCore()", start)
+    end = source.index("async function syncQueueCore(manual=false)", start)
     refresh = source[start:end]
     assert 'String(r.id).startsWith("local-") || r.status==="departed_pending_sync"' in refresh
     assert 'const pendingObservations = old.pending_vehicle_observations || [];' in refresh
@@ -48,7 +48,7 @@ def test_local_pending_work_is_still_preserved_during_snapshot_refresh():
 def test_permission_revocation_does_not_clear_operation_queue():
     source = (ROOT / "static/offline-work-v2.js").read_text()
     start = source.index("async function refreshFeatureSnapshot()")
-    end = source.index("async function syncQueueCore()", start)
+    end = source.index("async function syncQueueCore(manual=false)", start)
     refresh = source[start:end]
     assert "vaultData.queue" not in refresh
     assert "operation_id" not in refresh
@@ -56,5 +56,5 @@ def test_permission_revocation_does_not_clear_operation_queue():
 
 def test_snapshot_asset_cache_version_bumped():
     source = (ROOT / "static/offline-work-v2.html").read_text()
-    assert "offline-work-v2.js?v=20261219-same-look-v10" in source
-    assert "offline-work-v2-shell.js?v=20261219-same-look-v10" in source
+    assert "offline-work-v2.js?v=20261219-same-look-v12" in source
+    assert "offline-work-v2-shell.js?v=20261219-same-look-v12" in source

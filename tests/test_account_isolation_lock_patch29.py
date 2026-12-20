@@ -53,7 +53,7 @@ def test_online_ping_account_mismatch_invokes_lock_not_warning_only():
 
 
 def test_sync_bootstrap_account_mismatch_locks_before_any_queue_post():
-    block = block_between("async function syncQueueCore()", "// Serialize sync across tabs")
+    block = block_between("async function syncQueueCore(manual=false)", "// Serialize sync across tabs")
     mismatch = block.index("serverConfig.username!==currentUsername")
     lock = block.index("lockForAccountSwitch()", mismatch)
     post = block.index('fetch("/api/offline-sync"')
@@ -76,5 +76,5 @@ def test_account_lock_preserves_encrypted_queue_and_database_records():
 
 
 def test_offline_v2_asset_versions_bumped_for_lock_lifecycle_fix():
-    assert 'offline-work-v2.js?v=20261219-same-look-v10' in HTML
-    assert 'offline-work-v2-shell.js?v=20261219-same-look-v10' in HTML
+    assert 'offline-work-v2.js?v=20261219-same-look-v12' in HTML
+    assert 'offline-work-v2-shell.js?v=20261219-same-look-v12' in HTML

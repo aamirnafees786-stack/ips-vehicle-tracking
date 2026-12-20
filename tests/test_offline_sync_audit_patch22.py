@@ -103,7 +103,8 @@ def test_conflict_and_failure_paths_do_not_acknowledge_as_completed():
     assert '"status": "conflict"' in block
     assert 'return jsonify(result), 409' in block
     assert 'con.rollback()' in block
-    assert 'return jsonify({"ok": False, "message": "Sync failed. Operation can be retried."}), 500' in block
+    assert '"message": reason}), 500' in block  # v11: exact reason, not generic
+    assert "Sync failed. Operation can be retried." not in block
     assert "SET status='completed', result=?::jsonb, completed_at=NOW()" in block
     assert block.rindex("con.commit()") > block.index("SET status='completed', result=?::jsonb")
 

@@ -14,7 +14,7 @@ def test_bootstrap_authorization_errors_keep_http_status_for_sync_gate():
 
 
 def test_sync_401_403_blocks_automatic_retries_without_removing_queue_item():
-    start = JS.index("async function syncQueueCore()")
+    start = JS.index("async function syncQueueCore(manual=false)")
     end = JS.index("\n\n// Serialize sync", start)
     block = JS[start:end]
     failure = block[block.index("if(!response.ok || !result.ok)"):block.index('\n\n      if(item.operation_type==="receiving")')]
@@ -32,7 +32,7 @@ def test_manual_sync_releases_gate_but_background_sync_does_not():
     assert "if (manual) syncAuthorizationBlocked = false;" in block
     assert "else if (syncAuthorizationBlocked) return false;" in block
     assert 'addEventListener("click",()=>syncQueue(true))' in JS
-    assert "if (syncAuthorizationBlocked) return;" in JS
+    assert "if (syncAuthorizationBlocked) {" in JS
 
 
 def test_pending_operation_identity_is_not_reset_by_authorization_gate():
@@ -42,8 +42,8 @@ def test_pending_operation_identity_is_not_reset_by_authorization_gate():
 
 
 def test_patch38_asset_versions_are_bumped():
-    assert 'offline-work-v2.js?v=20261219-same-look-v10' in HTML
-    assert 'offline-work-v2-shell.js?v=20261219-same-look-v10' in HTML
+    assert 'offline-work-v2.js?v=20261219-same-look-v12' in HTML
+    assert 'offline-work-v2-shell.js?v=20261219-same-look-v12' in HTML
 
 
 def test_background_recovery_records_bootstrap_authorization_failure():
