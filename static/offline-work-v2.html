@@ -521,6 +521,77 @@ body.ips-menu-open{overflow:hidden}
 body.ips-menu-open{overflow:visible}
 button#ipsConnectionBadge{width:auto;border:0;cursor:pointer;font-family:inherit}
 #message.ips-message-pending{cursor:pointer;text-decoration:underline}
+
+/* ===== V18 scanner parity: offline scanner = online /scan premium design ===== */
+/* Colours/fonts copied from online IPS CENTRAL SCANNER PREMIUM DESIGN V1:
+   navy #102b46/#173e5c, blue #28669b, green #328342, red #d9433b,
+   Arial, gradient buttons, rounded cards, soft 3D shadows. */
+#workspace #phase6ScannerSection,#workspace #phase6PlateSection{
+  background:linear-gradient(145deg,#fff,#fbfdff);border:1px solid #dce6ee;
+  border-top:1px solid #dce6ee;border-radius:19px;padding:0 25px 25px;
+  max-width:680px;margin:22px auto;overflow:hidden;color:#263748;
+  box-shadow:0 16px 42px rgba(16,43,70,.10),0 3px 9px rgba(16,43,70,.04)}
+.ips-scanner-brand{display:flex;align-items:center;justify-content:center;gap:14px;
+  background:linear-gradient(120deg,#102b46,#173e5c 58%,#28669b);color:#fff;
+  margin:0 -25px 22px;padding:20px 15px;border-bottom:4px solid #328342;
+  box-shadow:0 8px 20px rgba(16,43,70,.16);text-align:left}
+.ips-scanner-brand img{width:auto;height:auto;max-width:155px;max-height:62px;
+  object-fit:contain;background:#fff;padding:6px;border-radius:9px}
+.ips-scanner-brand-title{font-size:21px;font-weight:800;letter-spacing:.3px;color:#fff}
+.ips-scanner-brand-subtitle{margin-top:6px;font-size:9px;letter-spacing:1.2px;
+  color:#d6e4ed;font-weight:bold}
+#phase6ScannerSection>h3,#phase6PlateSection>h3{color:#173e5c;font-size:17px;
+  margin:23px 0 13px;padding:11px 13px;border:1px solid #e1eaf1;
+  border-left:5px solid #328342;border-radius:9px;
+  background:linear-gradient(100deg,#f0f6fa,#fff)}
+#phase6ScannerSection>p,#phase6PlateSection>p{line-height:1.7;color:#607086;font-size:14px}
+#phase6ScannerSection label,#phase6PlateSection label{color:#344b63;font-size:13px;font-weight:700}
+#phase6ScannerSection input,#phase6PlateSection input{width:100%;min-height:49px;
+  padding:14px;margin:12px 0;border:1px solid #d5e0e9;border-radius:11px;
+  background:#fbfdff;color:#263748;font-size:17px;
+  transition:border-color .18s,box-shadow .18s}
+#phase6ScannerSection input:focus,#phase6PlateSection input:focus{outline:none;
+  border-color:#28669b;background:#fff;box-shadow:0 0 0 4px rgba(40,102,155,.12)}
+#workspace #phase6ScannerSection button,#workspace #phase6PlateSection button{
+  width:100%;min-height:48px;padding:14px;margin:8px 0;border:0;border-radius:11px;
+  color:#fff;font-size:15px;font-weight:bold;letter-spacing:.3px;cursor:pointer;
+  text-transform:uppercase;background:linear-gradient(120deg,#173e5c,#28669b);
+  box-shadow:0 5px 13px rgba(23,62,92,.14);
+  transition:transform .18s,box-shadow .18s,filter .18s}
+#workspace #phase6ScannerSection button:hover,#workspace #phase6PlateSection button:hover{
+  filter:brightness(1.07);transform:translateY(-2px);
+  box-shadow:0 9px 19px rgba(23,62,92,.19)}
+#workspace #phase6ScannerSection button:active,#workspace #phase6PlateSection button:active{transform:translateY(0)}
+#workspace #phase6ScannerSection button:disabled,#workspace #phase6PlateSection button:disabled{opacity:.5;transform:none}
+#workspace #startOfflineBarcodeButton{background:linear-gradient(120deg,#246b37,#328342)}
+#workspace #stopOfflineBarcodeButton{background:linear-gradient(120deg,#b83232,#d9433b)}
+#workspace #receiveOfflineBarcodeButton{background:linear-gradient(120deg,#b83232,#d9433b)}
+#workspace #searchOfflineBarcodeButton{background:linear-gradient(120deg,#173e5c,#28669b)}
+#workspace #searchOfflinePlateButton{background:linear-gradient(120deg,#173e5c,#28669b)}
+.ips-scanner-reader{width:100%;min-height:80px;margin-top:15px;
+  border:2px dashed #a9bfd0;border-radius:13px;overflow:hidden;
+  background:linear-gradient(145deg,#f4f8fb,#fff);
+  box-shadow:inset 0 2px 8px rgba(16,43,70,.035)}
+.ips-scanner-reader video{width:100%;max-height:320px;background:#07111c;border-radius:10px}
+.ips-scanner-placeholder{margin:0;padding:26px 16px;text-align:center;
+  color:#607086;font-size:13px;font-weight:700;letter-spacing:.4px}
+.ips-scanner-reader:has(>video[style*="display: block"]) .ips-scanner-placeholder{display:none}
+#phase6ScannerSection .ips-scanner-choices{margin-top:22px;padding:17px;
+  background:linear-gradient(145deg,#f0f6fa,#fff);border:1px solid #dce6ee;
+  border-radius:14px;box-shadow:0 6px 17px rgba(16,43,70,.055)}
+#phase6ScannerSection hr{border:0;border-top:1px solid #e1eaf1;margin:25px 0}
+#offlineBarcodeStatus{padding:12px;border:1px solid #cfe3d5;border-left:4px solid #328342;
+  border-radius:9px;background:#edf7f0;color:#246b37;font-size:13px;font-weight:bold;
+  overflow-wrap:anywhere;box-shadow:none}
+@media(max-width:500px){
+  #workspace #phase6ScannerSection,#workspace #phase6PlateSection{padding:0 16px 16px;border-radius:14px;margin:12px auto}
+  .ips-scanner-brand{margin:0 -16px 18px;padding:16px 10px;gap:9px}
+  .ips-scanner-brand img{max-width:105px;max-height:46px}
+  .ips-scanner-brand-title{font-size:16px}
+  .ips-scanner-brand-subtitle{font-size:7px;letter-spacing:.8px}
+  #workspace #phase6ScannerSection button,#workspace #phase6PlateSection button{font-size:14px}
+  #phase6ScannerSection .ips-scanner-choices{padding:12px}
+}
 </style>
 </head>
 <body>
@@ -667,28 +738,47 @@ button#ipsConnectionBadge{width:auto;border:0;cursor:pointer;font-family:inherit
 <div id="offlineVehicleRecordDetail" aria-live="polite"></div>
 </section>
 
-<section class="section" id="phase6ScannerSection" hidden>
-<h3>Barcode / QR Scanner</h3>
-<p>Use the phone camera where the browser supports Barcode Detection, or connect a USB / Bluetooth scanner. Scanned ticket or plate values are searched only in the saved vehicle snapshot.</p>
-<video id="offlineBarcodeVideo" playsinline muted style="display:none;width:100%;max-height:320px;background:#07111c;border-radius:10px"></video>
-<div class="grid">
-<button type="button" id="startOfflineBarcodeButton">Start Camera Scanner</button>
-<button type="button" class="secondary" id="stopOfflineBarcodeButton" disabled>Stop Camera</button>
+<section class="section" id="phase6ScannerSection" aria-label="Barcode / QR Scanner" hidden>
+<header class="ips-scanner-brand">
+<img src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo">
+<div>
+<div class="ips-scanner-brand-title">Central Barcode Scanner</div>
+<div class="ips-scanner-brand-subtitle">INTEGRATED PARKING SERVICES · UAE</div>
 </div>
+</header>
+<p>Scan the ticket using a USB/Bluetooth scanner or enter the number manually. After scanning, the Vehicle Receiving form opens with the ticket number filled in.</p>
 <label>Scanned / USB Scanner Value</label>
-<input id="offlineBarcodeValue" autocomplete="off" placeholder="Scan barcode / QR or enter ticket">
+<input id="offlineBarcodeValue" autocomplete="off" placeholder="Scan Ticket or enter Number Plate">
+<div class="ips-scanner-choices">
+<button type="button" id="receiveOfflineBarcodeButton">Open Vehicle Receiving</button>
 <button type="button" id="searchOfflineBarcodeButton">Search Vehicles</button>
+</div>
+<hr>
+<h3>Mobile Camera Scanner</h3>
+<button type="button" id="startOfflineBarcodeButton">START CAMERA SCANNER</button>
+<div class="ips-scanner-reader" id="offlineBarcodeReader">
+<video id="offlineBarcodeVideo" playsinline muted style="display:none"></video>
+<p class="ips-scanner-placeholder">Camera preview will appear here</p>
+</div>
+<button type="button" id="stopOfflineBarcodeButton" disabled>STOP CAMERA</button>
 <p id="offlineBarcodeStatus" class="status">Camera scanning requires a supported browser and camera permission. Manual scanner input remains available.</p>
 </section>
 
-<section class="section" id="phase6PlateSection" hidden>
-<h3>Smart Number Plate Scanner</h3>
+<section class="section" id="phase6PlateSection" aria-label="Smart Number Plate Scanner" hidden>
+<header class="ips-scanner-brand">
+<img src="/static/ips_logo.png" alt="IPS Logo">
+<div>
+<div class="ips-scanner-brand-title">SMART NUMBER PLATE SCANNER</div>
+<div class="ips-scanner-brand-subtitle">Camera OCR • Gallery Upload • Manual Search</div>
+</div>
+</header>
+<h3>Verify Plate &amp; Search</h3>
 <p>Enter or verify the plate number and code to search saved records on this device. Automatic photo OCR requires the online Smart Number Plate Scanner; offline mode does not guess plate text.</p>
-<label>Plate Number</label>
-<input id="offlinePlateNumber" inputmode="text" autocomplete="off" placeholder="Enter plate number">
 <label>Plate Code (optional)</label>
-<input id="offlinePlateCode" inputmode="text" autocomplete="off" placeholder="Enter plate code">
-<button type="button" id="searchOfflinePlateButton">Search Plate Records</button>
+<input id="offlinePlateCode" inputmode="text" autocomplete="off" placeholder="Example: A, B, 1">
+<label>Plate Number</label>
+<input id="offlinePlateNumber" inputmode="text" autocomplete="off" placeholder="Example: 12345">
+<button type="button" id="searchOfflinePlateButton">SEARCH COMPLETE VEHICLE HISTORY</button>
 </section>
 
 <section class="section" id="phase6ReportsSection" hidden>
@@ -706,65 +796,95 @@ button#ipsConnectionBadge{width:auto;border:0;cursor:pointer;font-family:inherit
 <hr>
 <section class="section">
 <h3 id="ips-vehicle-receiving"><span id="receiveSection">Vehicle Receiving</span></h3>
+<h4>Required Details</h4>
 
 <label>Ticket Type</label>
-<select id="received_ticket_type">
+<select id="received_ticket_type" required aria-required="true">
 <option value="with_ticket">With Ticket</option>
 <option value="without_ticket">Without Ticket</option>
 </select>
 
 <label>Ticket Number</label>
-<input id="ticket_number" placeholder="Enter ticket number">
+<input id="ticket_number" required aria-required="true" placeholder="Enter ticket number">
 
 <label>Plate Number</label>
-<input id="plate_number" placeholder="Vehicle plate number">
+<input id="plate_number" required aria-required="true" placeholder="Vehicle plate number">
 
 <div class="grid">
 <div>
 <label>Plate Code</label>
-<input id="plate_code" placeholder="Plate code">
+<input id="plate_code" required aria-required="true" placeholder="Plate code">
 </div>
 <div>
 <label>Emirate</label>
-<select id="emirate">
+<select id="emirate" required aria-required="true">
 <option value="">Select Emirate</option>
 </select>
 </div>
 </div>
 
 <label>Emirate Arabic</label>
-<input id="emirate_arabic" placeholder="Optional">
+<input id="emirate_arabic" required aria-required="true" placeholder="Emirate / Country (Arabic)">
 
 <div class="grid">
 <div>
 <label>Plate Category</label>
-<select id="plate_category"></select>
+<select id="plate_category" required aria-required="true"></select>
 </div>
 <div>
 <label>Car Brand / Type</label>
-<select id="car_type"></select>
+<select id="car_type" required aria-required="true"></select>
 </div>
 </div>
 
 <div class="grid">
 <div>
 <label>Color</label>
-<select id="color"></select>
+<select id="color" required aria-required="true"></select>
 </div>
 <div>
 <label>Shift</label>
-<select id="shift"></select>
+<select id="shift" required aria-required="true"></select>
 </div>
 </div>
 
 <label>Guest Type</label>
-<select id="guest_type"></select>
+<select id="guest_type" required aria-required="true"></select>
 
 <label>Received By / Staff</label>
-<select id="received_staff_id">
+<select id="received_staff_id" required aria-required="true">
 <option value="">Select Staff</option>
 </select>
 
+<h4>Guest Valuables — Receiving</h4>
+<label>Guest Valuables Declaration</label>
+<select id="valuables_declaration" required aria-required="true">
+<option value="">Select declaration</option>
+<option value="items_declared">Yes — Guest has valuables</option>
+<option value="none_declared">No — Guest has no valuables</option>
+</select>
+<div id="valuables_receive_items" hidden>
+<label>Valuables Description</label>
+<textarea id="valuables_item_description" maxlength="500" rows="3" placeholder="Describe the guest's valuables"></textarea>
+<label>Photo (optional)</label>
+<input id="valuables_item_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
+</div>
+<h4>Receiving Condition / Damage</h4>
+<label>Condition</label><select id="receive_condition_label" required aria-required="true"><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
+<svg id="offlineReceiveDiagram" viewBox="0 0 600 300" style="width:100%;max-width:600px;background:#fff;border:1px solid #ccd5dd;touch-action:manipulation"><image x="0" y="0" width="600" height="300" href="/static/vehicle-damage-multiview.png" preserveAspectRatio="xMidYMid meet"/><g id="offlineReceiveMarks"></g></svg>
+<div class="grid">
+<label>Damage Mark Colour</label>
+<select id="offlineReceiveDamageColor" required aria-required="true">
+<option value="red">Red — Receiving</option>
+<option value="blue">Blue</option>
+<option value="green">Green</option>
+</select>
+<button type="button" class="secondary" id="deleteOfflineReceiveMark" disabled>Delete selected mark</button>
+<button type="button" class="secondary" id="clearOfflineReceiveMarks">Clear all marks</button>
+<span id="offlineReceiveDamageCount">0 marks</span>
+</div>
+<details id="receiveOptionalDetails">
+<summary><strong>Optional Details — fill only if needed (tap to open)</strong></summary>
 <div class="grid">
 <div>
 <label>Guest Name</label>
@@ -789,37 +909,13 @@ button#ipsConnectionBadge{width:auto;border:0;cursor:pointer;font-family:inherit
 <label>Transaction / Bill Reference</label><input id="payment_reference" placeholder="Reference number">
 <label>Payment Status</label><select id="payment_status"><option value="unpaid">Unpaid</option><option value="paid">Paid</option><option value="partial">Partial</option><option value="refunded">Refunded</option></select>
 
-<h4>Guest Valuables — Receiving</h4>
-<label>Guest Valuables Declaration</label>
-<select id="valuables_declaration">
-<option value="">Select declaration</option>
-<option value="items_declared">Yes — Guest has valuables</option>
-<option value="none_declared">No — Guest has no valuables</option>
-</select>
-<div id="valuables_receive_items" hidden>
-<label>Valuables Description</label>
-<textarea id="valuables_item_description" maxlength="500" rows="3" placeholder="Describe the guest's valuables"></textarea>
-<label>Photo (optional)</label>
-<input id="valuables_item_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
-</div>
-<h4>Receiving Condition / Damage</h4>
-<label>Condition</label><select id="receive_condition_label"><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
-<svg id="offlineReceiveDiagram" viewBox="0 0 600 300" style="width:100%;max-width:600px;background:#fff;border:1px solid #ccd5dd;touch-action:manipulation"><image x="0" y="0" width="600" height="300" href="/static/vehicle-damage-multiview.png" preserveAspectRatio="xMidYMid meet"/><g id="offlineReceiveMarks"></g></svg>
-<div class="grid">
-<label>Damage Mark Colour</label>
-<select id="offlineReceiveDamageColor">
-<option value="red">Red — Receiving</option>
-<option value="blue">Blue</option>
-<option value="green">Green</option>
-</select>
-<button type="button" class="secondary" id="deleteOfflineReceiveMark" disabled>Delete selected mark</button>
-<button type="button" class="secondary" id="clearOfflineReceiveMarks">Clear all marks</button>
-<span id="offlineReceiveDamageCount">0 marks</span>
-</div>
-<textarea id="receive_condition_remarks" rows="2" placeholder="Condition remarks"></textarea><input id="receive_condition_reason" value="Initial receiving inspection" placeholder="Inspection reason"><label>Damage Photo (optional, max 5 MB)</label><input id="receive_condition_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
-<label>Remarks</label>
+<label>Condition Remarks (Optional)</label>
+<textarea id="receive_condition_remarks" rows="2" placeholder="Condition remarks"></textarea><label>Inspection Reason (Optional)</label>
+<input id="receive_condition_reason" value="Initial receiving inspection" placeholder="Inspection reason"><label>Damage Photo (optional, max 5 MB)</label><input id="receive_condition_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
+<label>Remarks (Optional)</label>
 <textarea id="remarks" rows="2"></textarea>
 
+</details>
 <button id="receiveButton">Save Vehicle</button>
 </section>
 
@@ -1177,7 +1273,7 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261219-same-look-v15"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v15"></script>
+<script src="/static/offline-work-v2.js?v=20261219-same-look-v18"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v18"></script>
 </body>
 </html>

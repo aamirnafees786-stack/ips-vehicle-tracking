@@ -30,8 +30,8 @@ def test_client_validation_matches_server():
     # Ticket/plate mismatch warned before queueing; empty ticket syncs.
     assert "do not match a saved IPS vehicle on this phone" in JS
     assert "empty ticket always syncs" in JS
-    # Receiving Room Guest + payment amount, delivery payment fields.
-    assert "Room number is required for a Room Guest vehicle." in JS
+    # V17: room number is optional and never blocks receiving.
+    assert "Room number is required for a Room Guest vehicle." not in JS
     assert JS.count("Enter a valid payment amount.") >= 2
     assert "Select a valid payment status." in JS
 
@@ -83,8 +83,8 @@ def test_instant_paint_splash_and_cache_first_shell():
 
 
 def test_v10_version_and_real_emoji():
-    assert "20261219-same-look-v15" in HTML
-    assert "ips-offline-v2-shell-20261219-same-look-v15" in SW
+    assert "20261219-same-look-v18" in HTML
+    assert "ips-offline-v2-shell-20261219-same-look-v18" in SW
     assert "same-look-v9" not in HTML and "same-look-v9" not in SW
     assert "🟢 ONLINE" in APP and "🔴 OFFLINE" in APP
     assert "\\uD83D" not in APP

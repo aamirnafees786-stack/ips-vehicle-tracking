@@ -7215,8 +7215,7 @@ def receive():
 
         room_number = request.form.get("room_number", "").strip()
         guest_type = request.form.get("guest_type", "").strip()
-        if guest_type == "Room Guest" and not room_number:
-            return "Room number is required for a Room Guest vehicle.", 400
+        # Room number is optional; empty never blocks receiving.
         con.execute("LOCK TABLE vehicles IN SHARE ROW EXCLUSIVE MODE")
         second_approval, room_error = check_second_vehicle_room_rule(con, room_number)
         if room_error:
@@ -12185,26 +12184,26 @@ def offline_sync_api():
         if operation_type == "receiving":
             con.execute("LOCK TABLE vehicles IN SHARE ROW EXCLUSIVE MODE")
 
-            room_number = str(data.get("room_number", "")).strip()
-            guest_type = str(data.get("guest_type", "")).strip()
-            if guest_type == "Room Guest" and not room_number:
-                return save_conflict("Room number is required for a Room Guest vehicle.")
+            # Optional Details (room, guest contact, payment, ...) never
+            # block a receiving sync when left empty.
+            room_number = str(data.get("room_number") or "").strip()
+            guest_type = str(data.get("guest_type") or "").strip()
             second_approval, room_error = check_second_vehicle_room_rule(con, room_number)
             if room_error:
                 return save_conflict(room_error)
 
-            ticket_type = str(data.get("received_ticket_type", "with_ticket"))
+            ticket_type = str(data.get("received_ticket_type") or "with_ticket")
             if ticket_type not in ("with_ticket", "without_ticket"):
                 return save_conflict("Invalid receiving type.")
 
-            plate = str(data.get("plate_number", "")).strip()
-            emirate = str(data.get("emirate", "")).strip()
-            car_type = str(data.get("car_type", "")).strip()
+            plate = str(data.get("plate_number") or "").strip()
+            emirate = str(data.get("emirate") or "").strip()
+            car_type = str(data.get("car_type") or "").strip()
 
             if not plate or not emirate or not car_type:
                 return save_conflict("Plate number, emirate and car type are required.")
 
-            received_by = str(data.get("received_staff_id", "")).strip()
+            received_by = str(data.get("received_staff_id") or "").strip()
 
             if is_linked_staff_role():
                 staff_id = get_current_staff_id(con)
@@ -12229,7 +12228,7 @@ def offline_sync_api():
                 return save_conflict("Selected staff member is no longer active.")
 
             suggested = get_next_ticket(con)
-            ticket = str(data.get("ticket_number", "")).strip()
+            ticket = str(data.get("ticket_number") or "").strip()
 
             if ticket_type == "with_ticket":
                 if not ticket:
@@ -12243,10 +12242,10 @@ def offline_sync_api():
             else:
                 ticket = "WT-" + uuid.uuid4().hex
 
-            payment_method = str(data.get("payment_method", "")).strip() or None
-            payment_reference = str(data.get("payment_reference", "")).strip() or None
-            payment_status = str(data.get("payment_status", "unpaid"))
-            payment_amount_raw = str(data.get("payment_amount", "")).strip()
+            payment_method = str(data.get("payment_method") or "").strip() or None
+            payment_reference = str(data.get("payment_reference") or "").strip() or None
+            payment_status = str(data.get("payment_status") or "unpaid")
+            payment_amount_raw = str(data.get("payment_amount") or "").strip()
             if payment_method not in (None, "Card", "Cash", "Online", "Bank"):
                 return save_conflict("Invalid payment method.")
             if payment_status not in ("unpaid", "paid", "partial", "refunded"):
@@ -12258,27 +12257,27 @@ def offline_sync_api():
             except (TypeError, ValueError):
                 return save_conflict("Invalid payment amount.")
 
-            guest_contact_country = str(data.get("guest_contact_country", "")).strip()
-            guest_contact_country_code = str(data.get("guest_contact_country_code", "")).strip()
-            guest_contact_number = "".join(ch for ch in str(data.get("guest_contact_number", "")) if ch.isdigit())
+            guest_contact_country = str(data.get("guest_contact_country") or "").strip()
+            guest_contact_country_code = str(data.get("guest_contact_country_code") or "").strip()
+            guest_contact_number = "".join(ch for ch in str(data.get("guest_contact_number") or "") if ch.isdigit())
             guest_codes = {"United Arab Emirates": "+971", "Pakistan": "+92", "Saudi Arabia": "+966", "India": "+91", "Oman": "+968", "Bahrain": "+973", "Qatar": "+974", "Kuwait": "+965", "United Kingdom": "+44", "United States / Canada": "+1"}
             if guest_contact_number and (not 6 <= len(guest_contact_number) <= 15 or guest_codes.get(guest_contact_country) != guest_contact_country_code):
                 return save_conflict("Guest contact number, country and country code are invalid or do not match.")
             if not guest_contact_number:
                 guest_contact_country = guest_contact_country_code = ""
-            mulkiya_number = str(data.get("mulkiya_number", "")).strip()[:60]
-            mulkiya_expiry_date = str(data.get("mulkiya_expiry_date", "")).strip() or None
+            mulkiya_number = str(data.get("mulkiya_number") or "").strip()[:60]
+            mulkiya_expiry_date = str(data.get("mulkiya_expiry_date") or "").strip() or None
             if mulkiya_expiry_date:
                 try: mulkiya_expiry_date = datetime.strptime(mulkiya_expiry_date, "%Y-%m-%d").date()
                 except ValueError: return save_conflict("Invalid Mulkiya expiry date.")
-            key_status = str(data.get("key_status", ""))
+            key_status = str(data.get("key_status") or "")
             if key_status not in ("", "Key with Guest", "Key Forgotten in Car", "Key in the Car"):
                 return save_conflict("Invalid key status.")
-            vehicle_issue = str(data.get("vehicle_issue", ""))
+            vehicle_issue = str(data.get("vehicle_issue") or "")
             if vehicle_issue not in ("", "Battery Down", "Car Not Starting", "Tyre Punctured", "Other"):
                 return save_conflict("Invalid vehicle issue.")
-            vehicle_model = str(data.get("vehicle_model", "")).strip()[:80]
-            vehicle_issue_details = str(data.get("vehicle_issue_details", "")).strip()[:300]
+            vehicle_model = str(data.get("vehicle_model") or "").strip()[:80]
+            vehicle_issue_details = str(data.get("vehicle_issue_details") or "").strip()[:300]
 
             received_time = datetime.now().strftime("%Y-%m-%dT%H:%M")
             staff_name = staff["name"] if staff else "Self-Parked by Guest"
@@ -12298,28 +12297,37 @@ def offline_sync_api():
                 RETURNING id
             """, (
                 ticket, plate,
-                str(data.get("plate_code", "")).strip(),
+                str(data.get("plate_code") or "").strip(),
                 emirate,
-                str(data.get("emirate_arabic", "")).strip(),
-                str(data.get("plate_category", "")),
+                str(data.get("emirate_arabic") or "").strip(),
+                str(data.get("plate_category") or ""),
                 car_type,
-                str(data.get("color", "")),
-                str(data.get("shift", "Morning")),
+                str(data.get("color") or ""),
+                str(data.get("shift") or "Morning"),
                 guest_type,
                 received_time,
                 staff["id"] if staff else None,
                 staff_name,
                 staff["focal_id"] if staff else None,
-                str(data.get("remarks", "")).strip(),
-                str(data.get("guest_name", "")).strip(),
+                str(data.get("remarks") or "").strip(),
+                str(data.get("guest_name") or "").strip(),
                 room_number,
-                str(data.get("parking_location", "")).strip(),
+                str(data.get("parking_location") or "").strip(),
                 ticket_type,
                 received_by_type,
                 payment_amount,
                 payment_method,
                 payment_reference,
-                payment_status
+                payment_status,
+                guest_contact_country,
+                guest_contact_country_code,
+                guest_contact_number,
+                vehicle_model,
+                mulkiya_number,
+                mulkiya_expiry_date,
+                key_status,
+                vehicle_issue,
+                vehicle_issue_details
             )).fetchone()
 
 

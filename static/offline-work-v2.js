@@ -2034,6 +2034,42 @@ function printOfflineReport() {
 let offlineBarcodeStream=null;
 let offlineBarcodeDetector=null;
 let offlineBarcodeFrame=0;
+
+// After a barcode/QR scan (camera, USB/Bluetooth or manual entry) open the
+// Vehicle Receiving form with the scanned ticket filled in, like the online
+// scanner's ADD NEW VEHICLE choice (/?new_ticket=...). Roles that cannot
+// receive vehicles keep the saved-snapshot search behaviour.
+function openReceivingFromScan(rawValue) {
+  let value=String(rawValue || "").trim();
+  if(!value) { showMessage("Scan a ticket barcode / QR code first."); return; }
+  try {
+    const url=new URL(value);
+    value=(url.searchParams.get("new_ticket") || url.searchParams.get("ticket") || value).trim();
+  } catch (_) {}
+  if(!permission("operate")) { searchCachedValue(value); return; }
+  const vehicles=(vaultData && vaultData.vehicles) || [];
+  const plateMatch=vehicles.find(v=>normalizedSearchValue(v.plate_number)===normalizedSearchValue(value)
+    && normalizedSearchValue(v.ticket_number)!==normalizedSearchValue(value));
+  if(plateMatch) {
+    $("plate_number").value=plateMatch.plate_number || value;
+    if(plateMatch.plate_code) $("plate_code").value=plateMatch.plate_code;
+  } else {
+    $("received_ticket_type").value="with_ticket";
+    $("ticket_number").value=value;
+  }
+  const target=$("receiveSection") || $("ips-vehicle-receiving");
+  if(target) {
+    if(window.IPSOfflineShell && window.IPSOfflineShell.activateFor) {
+      window.IPSOfflineShell.activateFor(target);
+    }
+    target.scrollIntoView({behavior:"smooth",block:"start"});
+  }
+  const status=$("offlineBarcodeStatus");
+  if(status) status.textContent="Code scanned. Complete the Vehicle Receiving form.";
+  showMessage("Ticket scanned. Complete Vehicle Receiving.");
+  setTimeout(()=>{ const plate=$("plate_number"); if(plate) plate.focus(); },350);
+}
+
 async function startOfflineBarcodeScanner() {
   if(!permission("use_barcode_scanner") || !permission("use_qr_scanner")) {
     showMessage("Barcode / QR scanner permission required."); return;
@@ -2066,8 +2102,8 @@ async function startOfflineBarcodeScanner() {
           if(codes.length && codes[0].rawValue) {
             $("offlineBarcodeValue").value=codes[0].rawValue.trim();
             stopOfflineBarcodeScanner();
-            $("offlineBarcodeStatus").textContent="Code scanned. Searching the saved vehicle snapshot.";
-            searchCachedValue($("offlineBarcodeValue").value);
+            $("offlineBarcodeStatus").textContent="Code scanned. Opening Vehicle Receiving.";
+            openReceivingFromScan($("offlineBarcodeValue").value);
             return;
           }
         }
@@ -2279,8 +2315,11 @@ async function saveReceiving() {
     showMessage("Please enter the ticket number.");
     return;
   }
-  if($("guest_type").value==="Room Guest" && !$("room_number").value.trim()) {
-    showMessage("Room number is required for a Room Guest vehicle.");
+  // Room number and the other Optional Details never block saving.
+  if(permission("guest_valuables") && !($("valuables_declaration")?.value || "")) {
+    showMessage("Select Yes or No for Guest Valuables Declaration.");
+    const declaration=$("valuables_declaration");
+    if(declaration) { declaration.scrollIntoView({behavior:"smooth",block:"center"}); declaration.focus(); }
     return;
   }
   const receivePaymentAmount=$("payment_amount").value.trim();
@@ -4290,6 +4329,10 @@ function start() {
     $("startOfflineBarcodeButton")?.addEventListener("click",startOfflineBarcodeScanner);
     $("stopOfflineBarcodeButton")?.addEventListener("click",stopOfflineBarcodeScanner);
     $("searchOfflineBarcodeButton")?.addEventListener("click",()=>searchCachedValue($("offlineBarcodeValue").value));
+    $("receiveOfflineBarcodeButton")?.addEventListener("click",()=>openReceivingFromScan($("offlineBarcodeValue").value));
+    $("offlineBarcodeValue")?.addEventListener("keydown",e=>{
+      if(e.key==="Enter") { e.preventDefault(); openReceivingFromScan($("offlineBarcodeValue").value); }
+    });
     $("searchOfflinePlateButton")?.addEventListener("click",()=>{
       const number=$("offlinePlateNumber").value.trim();
       const code=$("offlinePlateCode").value.trim();

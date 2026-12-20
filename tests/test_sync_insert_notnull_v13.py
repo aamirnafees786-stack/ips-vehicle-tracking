@@ -9,8 +9,8 @@ SW = (ROOT / "static/service-worker.js").read_text(encoding="utf-8")
 
 
 def test_version_v13():
-    assert "20261219-same-look-v15" in HTML
-    assert "ips-offline-v2-shell-20261219-same-look-v15" in SW
+    assert "20261219-same-look-v18" in HTML
+    assert "ips-offline-v2-shell-20261219-same-look-v18" in SW
     assert "same-look-v12" not in HTML + SW
 
 

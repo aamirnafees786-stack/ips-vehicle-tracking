@@ -80,7 +80,7 @@ def test_online_only_services_visible_but_marked_and_disabled_offline():
 
 
 def test_all_phases_cache_and_asset_versions_bumped_together():
-    assert "ips-offline-v2-shell-20261219-same-look-v15" in SW
-    assert "offline-work-v2.js?v=20261219-same-look-v15" in HTML
-    assert "offline-work-v2-shell.js?v=20261219-same-look-v15" in HTML
-    assert "v=20261219-same-look-v15" in SW
+    assert "ips-offline-v2-shell-20261219-same-look-v18" in SW
+    assert "offline-work-v2.js?v=20261219-same-look-v18" in HTML
+    assert "offline-work-v2-shell.js?v=20261219-same-look-v18" in HTML
+    assert "v=20261219-same-look-v18" in SW
