@@ -95,7 +95,7 @@ def test_reports_page_matches_online_premium_design():
     assert "<h4>Daily Report</h4>" in section
     assert "<h4>Monthly Report</h4>" in section
     # Attendance is a proper purple card button, not a plain blue link.
-    assert 'class="ips-attendance-card" href="/attendance_sheet"' in section
+    assert 'class="ips-attendance-card" id="offlineAttendanceCard" href="/attendance_sheet"' in section
     assert "<b>ATTENDANCE SHEET</b>" in section
     assert "<p><a data-online-only" not in section
     # Export buttons professional gradients, never grey secondary.
@@ -168,8 +168,8 @@ def test_header_welcome_clock_no_overlap_while_scrolling():
 
 
 def test_v20_cache_version():
-    assert "20261221-final-v24" in HTML
-    assert "ips-offline-v2-shell-20261221-final-v24" in SW
+    assert "20261221-v26" in HTML
+    assert "ips-offline-v2-shell-20261221-v26" in SW
     assert "same-look-v19" not in HTML and "same-look-v19" not in SW
     # Real emoji badge preserved, no surrogate escapes.
     assert "🔴 OFFLINE" in HTML

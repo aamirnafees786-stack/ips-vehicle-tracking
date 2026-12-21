@@ -388,6 +388,33 @@ def _attendance_time_value(work_date, raw, shift_code, is_out):
     return value
 
 
+def _attendance_as_date(value):
+    """work_date may come back as date, datetime or ISO text depending on
+    how the table was first created; normalise so lookups never miss."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def _attendance_as_datetime(value):
+    """in_at/out_at are TIMESTAMPTZ in setup(), but a pre-existing table
+    could hold them as text; parse instead of crashing on .astimezone."""
+    if not value:
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=DUBAI_TZ)
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=DUBAI_TZ)
+
+
 @app.route("/attendance_sheet")
 def attendance_sheet():
     if not session.get("user"):
@@ -399,7 +426,7 @@ def attendance_sheet():
     last = date(year, month, calendar.monthrange(year, month)[1])
     con = database()
     try:
-        staff_rows = con.execute("""
+        staff_rows = [dict(s) for s in con.execute("""
             SELECT s.id, s.name, s.focal_id,
                    COALESCE(a.shift_code, '1') AS shift_code,
                    COALESCE(a.is_reliever, 0) AS is_reliever
@@ -407,24 +434,38 @@ def attendance_sheet():
             LEFT JOIN staff_attendance_shifts a ON a.staff_id = s.id
             WHERE s.active=1 AND COALESCE(s.archived,0)=0
             ORDER BY s.name
-        """).fetchall()
-        entries = con.execute("""
+        """).fetchall()]
+        entries = [dict(e) for e in con.execute("""
             SELECT * FROM staff_attendance
             WHERE work_date >= ? AND work_date <= ?
             ORDER BY work_date, staff_name
-        """, (first, last)).fetchall()
+        """, (first, last)).fetchall()]
+    except Exception:
+        # Never a raw Internal Server Error page: log the real cause for
+        # the Render log and show a clear page with a way back.
+        app.logger.exception("Attendance sheet failed to load")
+        return ("""<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Attendance Sheet Unavailable</title></head>
+<body style="font-family:Arial,sans-serif;margin:16px;color:#172033">
+<h2>Attendance Sheet could not be loaded</h2>
+<p>Please try again in a moment. If it keeps happening, tell Admin
+the time it happened so the server log can be checked.</p>
+<p><a href="/">Back to Dashboard</a></p></body></html>""", 500)
     finally:
         con.close()
     by_key = {}
     for e in entries:
-        by_key[(e["staff_id"], e["work_date"])] = e
+        work_date = _attendance_as_date(e.get("work_date"))
+        if work_date is not None:
+            by_key[(e.get("staff_id"), work_date)] = e
     month_label = first.strftime("%B %Y")
     esc = html.escape
     head_cells = "".join(
         "<th colspan='4'>%s<br><small>Focal ID: %s · %s%s</small></th>" % (
-            esc(str(s["name"] or "")), esc(str(s["focal_id"] or "-")),
-            ATTENDANCE_SHIFTS.get(str(s["shift_code"]), ATTENDANCE_SHIFTS["1"])[0],
-            " · RELIEVER" if s["is_reliever"] else "")
+            esc(str(s.get("name") or "")), esc(str(s.get("focal_id") or "-")),
+            ATTENDANCE_SHIFTS.get(str(s.get("shift_code")), ATTENDANCE_SHIFTS["1"])[0],
+            " · RELIEVER" if s.get("is_reliever") else "")
         for s in staff_rows)
     sub_cells = "".join("<th>IN</th><th>OUT</th><th>OT</th><th>Sign</th>"
                          for _s in staff_rows)
@@ -439,20 +480,22 @@ def attendance_sheet():
             if not e:
                 cells.append("<td></td><td></td><td></td><td></td>")
                 continue
-            totals[s["id"]][0] += int(e["ot_minutes"] or 0)
+            totals[s["id"]][0] += int(e.get("ot_minutes") or 0)
             totals[s["id"]][1] = max(totals[s["id"]][1],
-                                     float(e["pending_off"] or 0))
-            fmt = lambda v: v.astimezone(DUBAI_TZ).strftime("%H:%M") if v else ""
-            ot = int(e["ot_minutes"] or 0)
+                                     float(e.get("pending_off") or 0))
+            def fmt(v):
+                moment = _attendance_as_datetime(v)
+                return moment.astimezone(DUBAI_TZ).strftime("%H:%M") if moment else ""
+            ot = int(e.get("ot_minutes") or 0)
             sign = ""
-            if e["in_at"]:
+            if e.get("in_at"):
                 sign = "✓"
-            if e["is_reliever_cover"]:
-                sign = ("R-" + str(e["focal_id"] or "")).strip()
-                if e["covered_staff_name"]:
+            if e.get("is_reliever_cover"):
+                sign = ("R-" + str(e.get("focal_id") or "")).strip()
+                if e.get("covered_staff_name"):
                     sign += " (" + str(e["covered_staff_name"]) + ")"
             cells.append("<td>%s</td><td>%s</td><td>%s</td><td>%s</td>" % (
-                fmt(e["in_at"]), fmt(e["out_at"]),
+                fmt(e.get("in_at")), fmt(e.get("out_at")),
                 ("%d:%02d" % (ot // 60, ot % 60)) if ot else "",
                 esc(sign)))
         body_rows.append("<tr>" + "".join(cells) + "</tr>")
@@ -465,7 +508,7 @@ def attendance_sheet():
                 ("Pending off: %g" % pending) if pending else "Pending off: 0"))
     staff_options = "".join(
         "<option value='%s'>%s - %s</option>" % (
-            s["id"], esc(str(s["name"] or "")), esc(str(s["focal_id"] or "")))
+            s["id"], esc(str(s.get("name") or "")), esc(str(s.get("focal_id") or "")))
         for s in staff_rows)
     shift_options = "".join(
         "<option value='%s'>%s (%02d:00-%02d:00)</option>" % (
@@ -922,12 +965,19 @@ if ("serviceWorker" in navigator) {
         )
 
     html = form_pattern.sub(add_form_token, html)
-    if session.get("user") and "id=\"ips-notification-root\"" not in html:
+    # V25: the offline shell has its own bell in the brand header.
+    # Injecting the online bell into it gave duplicate bells (and a
+    # fixed bell floating over content) in Aamir's final video.
+    if (session.get("user") and "id=\"ips-notification-root\"" not in html
+            and request.path not in ("/offline-work", "/offline-work-v2",
+                                     "/static/offline-work.html",
+                                     "/static/offline-work-v2.html")
+            and 'id="ipsOfflineBrand"' not in html):
         notification_ui = """<div id="ips-notification-root">
 <button id="ips-notification-bell" type="button" aria-label="Notifications">🔔<span id="ips-notification-count" hidden>0</span></button>
 <section id="ips-notification-panel" hidden aria-live="polite"><header><strong>IPS Notifications</strong><span><button id="ips-notification-read-all" type="button">Mark all read</button><button id="ips-notification-close" type="button">×</button></span></header><div id="ips-notification-items"><p>Loading notifications…</p></div></section>
 </div><style>
-#ips-notification-root{position:fixed;z-index:99990;left:16px;right:auto;top:12px;font-family:Arial,sans-serif}
+#ips-notification-root{position:absolute;z-index:900;left:16px;right:auto;top:12px;font-family:Arial,sans-serif}
 #ips-notification-bell{position:relative;border:0;border-radius:22px;background:#102b46;color:#fff;padding:10px 13px;font-size:19px;box-shadow:0 2px 8px #0003;cursor:pointer}
 #ips-notification-count{position:absolute;right:-5px;top:-6px;background:#d62828;color:white;border-radius:12px;min-width:18px;padding:2px 4px;font-size:11px;font-weight:bold}
 #ips-notification-panel{position:absolute;left:0;right:auto;top:48px;width:min(370px,calc(100vw - 24px));max-height:70vh;overflow:auto;background:#fff;color:#172b3a;border:1px solid #d7e0e8;border-radius:12px;box-shadow:0 8px 28px #0003}
@@ -1023,6 +1073,16 @@ def protect_state_changing_requests():
     )
 
     if not supplied or not hmac.compare_digest(str(token), str(supplied)):
+        # JSON callers (passkey login/register, API fetches) parse the
+        # reply as JSON; plain text there surfaced as the confusing
+        # "Unexpected token 'C', CSRF valid... is not valid JSON".
+        if (request.path.startswith(("/webauthn/", "/api/"))
+                or request.is_json
+                or "application/json" in request.headers.get("Accept", "")):
+            return jsonify({
+                "ok": False,
+                "message": "Session check failed. Refresh the page and try again.",
+            }), 403
         return ("CSRF validation failed. Refresh the page and try again.", 403)
 
     return None
@@ -1162,6 +1222,36 @@ def setup():
         """)
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_staff_attendance_staff_date_shift ON staff_attendance (staff_id, work_date, shift_code)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_staff_attendance_month ON staff_attendance (work_date, staff_id)")
+        # If either attendance table pre-existed with fewer columns,
+        # CREATE TABLE IF NOT EXISTS above adds nothing and the sheet
+        # 500s on the missing column; add every column idempotently.
+        for _col in (
+            "staff_id BIGINT", "username TEXT NOT NULL DEFAULT ''",
+            "staff_name TEXT NOT NULL DEFAULT ''",
+            "focal_id TEXT NOT NULL DEFAULT ''", "work_date DATE",
+            "shift_code TEXT NOT NULL DEFAULT '1'",
+            "in_at TIMESTAMPTZ", "out_at TIMESTAMPTZ",
+            "ot_minutes INTEGER NOT NULL DEFAULT 0",
+            "pending_off NUMERIC(6,1) NOT NULL DEFAULT 0",
+            "is_reliever_cover INTEGER NOT NULL DEFAULT 0",
+            "covered_staff_id BIGINT",
+            "covered_staff_name TEXT NOT NULL DEFAULT ''",
+            "source TEXT NOT NULL DEFAULT 'auto-login'",
+            "edited_by TEXT NOT NULL DEFAULT ''",
+            "edit_note TEXT NOT NULL DEFAULT ''",
+            "created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+            "updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+        ):
+            con.execute(
+                "ALTER TABLE staff_attendance ADD COLUMN IF NOT EXISTS " + _col)
+        for _col in (
+            "shift_code TEXT NOT NULL DEFAULT '1'",
+            "is_reliever INTEGER NOT NULL DEFAULT 0",
+            "updated_by TEXT NOT NULL DEFAULT ''",
+            "updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+        ):
+            con.execute(
+                "ALTER TABLE staff_attendance_shifts ADD COLUMN IF NOT EXISTS " + _col)
         con.execute("""
             CREATE TABLE IF NOT EXISTS staff_documents (
                 id BIGSERIAL PRIMARY KEY,
@@ -2885,6 +2975,59 @@ button:focus-visible,a:focus-visible{
  .brand-header{padding-right:58px}
 }
 
+/* ===== V25 clean-up (Aamir final video) =====
+   Bell in header flow (never fixed over content), ROLE pill fully
+   visible clear of the menu button, menu solid/still with the
+   dashboard locked behind it, compact record/staff tables with
+   proper column widths and side-scroll inside the card only. */
+.brand-header{padding-left:76px;padding-right:66px}
+.user-welcome{overflow:visible}
+.user-welcome .welcome-red{flex:1 1 auto;min-width:0}
+.role-green{flex:0 0 auto;white-space:nowrap;overflow:visible}
+.ips-corner-menu,.ips-corner-menu-panel,.ips-corner-menu-panel *{
+ transition:none!important;animation:none!important}
+.ips-corner-menu{z-index:2100}
+.ips-corner-menu-panel{position:fixed;top:64px;right:12px;left:auto;
+ width:min(300px,calc(100vw - 24px));max-height:calc(100dvh - 84px);
+ overflow-y:scroll;overflow-x:hidden;touch-action:pan-y;
+ overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+ contain:layout paint;background:#fff!important;opacity:1!important;
+ transform:none!important;scroll-behavior:auto;z-index:2100;
+ border:1px solid #c9d8e4;box-shadow:0 18px 44px rgba(16,43,70,.32)}
+.ips-corner-menu-panel>a{background:#fff;transform:none!important}
+.ips-corner-menu-panel>a:hover{transform:none!important;background:#edf5fa}
+body:has(.ips-corner-menu[open]){overflow:hidden!important;overscroll-behavior:none}
+html:has(.ips-corner-menu[open]){overflow:hidden!important;overscroll-behavior:none}
+.ips-records-scroll-hint{display:none}
+.ips-vehicle-records-table{overflow-x:auto;overflow-y:hidden;
+ overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+.ips-vehicle-records-table table{width:1120px;min-width:1120px;table-layout:fixed}
+.ips-vehicle-records-table th,.ips-vehicle-records-table td{
+ padding:8px 9px;font-size:12px;line-height:1.45;overflow-wrap:anywhere;
+ vertical-align:top}
+.ips-vehicle-records-table th:nth-child(1),.ips-vehicle-records-table td:nth-child(1){width:110px}
+.ips-vehicle-records-table th:nth-child(2),.ips-vehicle-records-table td:nth-child(2){width:230px}
+.ips-vehicle-records-table th:nth-child(3),.ips-vehicle-records-table td:nth-child(3){width:105px}
+.ips-vehicle-records-table th:nth-child(4),.ips-vehicle-records-table td:nth-child(4){width:120px}
+.ips-vehicle-records-table th:nth-child(5),.ips-vehicle-records-table td:nth-child(5){width:105px}
+.ips-vehicle-records-table th:nth-child(6),.ips-vehicle-records-table td:nth-child(6){width:130px}
+.ips-vehicle-records-table th:nth-child(7),.ips-vehicle-records-table td:nth-child(7){width:120px}
+.ips-vehicle-records-table th:nth-child(8),.ips-vehicle-records-table td:nth-child(8){width:100px}
+.ips-staff-report-table{overflow-x:auto;overflow-y:hidden;
+ overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+.ips-staff-report-table table{width:560px;min-width:560px;table-layout:fixed}
+.ips-staff-report-table th,.ips-staff-report-table td{
+ padding:8px 9px;font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+@media(max-width:650px){
+ .brand-header{padding-left:66px;padding-right:58px}
+ .role-green{font-size:11px;padding:6px 10px}
+ .ips-records-scroll-hint{display:block;margin:0 2px 7px;color:#607086;
+  font-size:12px;font-weight:700;letter-spacing:.4px;text-align:right}
+ .ips-staff-report-table table{width:520px;min-width:520px}
+ .ips-vehicle-records-table table{width:1120px;min-width:1120px}
+ .stat,.stat:hover{transform:none!important;transition:none!important}
+}
+
 
 /* IPS DUBAI CLOCK + APPROVED DASHBOARD SHORTCUTS */
 .ips-dubai-clock{
@@ -3025,7 +3168,7 @@ function ipsOpenDashboardSection(sectionId) {
   if (hiddenSection) hiddenSection.hidden = false;
   const menu = document.querySelector('.ips-corner-menu');
   if (menu) menu.open = false;
-  window.setTimeout(() => target.scrollIntoView({behavior: 'smooth', block: 'start'}), 0);
+  window.setTimeout(() => target.scrollIntoView({block: 'start'}), 0);
   return true;
 }
 </script>
@@ -3554,8 +3697,8 @@ async function readTicketDocument(){
 <button>Save Ticket Number</button>
 </form>
 
-<p><a href="/clear_vehicle_data">ADMIN: CLEAR OLD VEHICLE DATA</a></p>
-<p><a href="/audit_logs">ADMIN: VIEW AUDIT HISTORY</a></p>
+{% if has_permission('clear_old_data') %}<p><a href="/clear_vehicle_data">ADMIN: CLEAR OLD VEHICLE DATA</a></p>{% endif %}
+{% if is_gm() or session.get('role') == 'IPS Area Manager' %}<p><a href="/audit_logs">ADMIN: VIEW AUDIT HISTORY</a></p>{% endif %}
 {% endif %}
 {% if has_permission('manage_staff') %}
 <hr>
@@ -3768,6 +3911,7 @@ async function readTicketDocument(){
 {% if has_permission('view_staff_reports') and has_permission('view_all_vehicles') %}
 <section class="ips-staff-report">
 <h3 id="ips-staff-report">Staff-wise Vehicle Report</h3>
+<p class="ips-records-scroll-hint">&#8592; scroll &#8594;</p>
 <div class="tablewrap ips-staff-report-table">
 <table>
 <tr>
@@ -3827,7 +3971,8 @@ async function readTicketDocument(){
 {% if session.get('role') in ['admin', 'GM', 'IPS Area Manager', 'Security Staff', 'Valet Staff'] %}
 <section class="ips-vehicle-records">
 <h3 id="ips-vehicle-records">Vehicle Records</h3>
-<div class="tablewrap">
+<p class="ips-records-scroll-hint">&#8592; scroll &#8594;</p>
+<div class="tablewrap ips-vehicle-records-table">
 <table>
 <tr>
 <th>Ticket</th><th>Vehicle</th><th>Received</th><th>Received By</th>
@@ -3990,8 +4135,8 @@ async function readTicketDocument(){
           headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},
           body:JSON.stringify({username})
         });
-        const data = await optionsResponse.json();
-        if(!optionsResponse.ok || !data.ok) throw new Error(data.message || "Passkey login unavailable.");
+        const data = await optionsResponse.json().catch(() => ({}));
+        if(!optionsResponse.ok || !data.ok) throw new Error(data.message || (optionsResponse.status === 403 ? "Session check failed. Refresh the page and try again." : "Passkey login unavailable."));
         const publicKey = JSON.parse(data.options);
         publicKey.challenge = decodeB64url(publicKey.challenge);
         (publicKey.allowCredentials || []).forEach(item => item.id = decodeB64url(item.id));
@@ -4012,8 +4157,8 @@ async function readTicketDocument(){
           headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},
           body:JSON.stringify({challenge_id:data.challenge_id,credential})
         });
-        const verified = await verifyResponse.json();
-        if(!verifyResponse.ok || !verified.ok) throw new Error(verified.message || "Passkey verification failed.");
+        const verified = await verifyResponse.json().catch(() => ({}));
+        if(!verifyResponse.ok || !verified.ok) throw new Error(verified.message || (verifyResponse.status === 403 ? "Session check failed. Refresh the page and try again." : "Passkey verification failed."));
         window.location.href = verified.redirect || "/";
       }catch(error){
         status.textContent = error.name === "NotAllowedError" ? "Passkey sign-in was cancelled. You can sign in with your password." : (error.message || "Passkey login failed.");
@@ -5218,7 +5363,7 @@ input::placeholder{color:#7189a3}
         setTimeout(()=>ctx.close(),900);
       }catch(_){}
     }
-    const form=document.getElementById('passkeyRegisterForm');form.addEventListener('submit',async function(e){e.preventDefault();const status=document.getElementById('passkeyRegisterStatus');const csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';if(!window.PublicKeyCredential||!navigator.credentials){status.textContent='This browser does not support passkeys.';return;}const btn=form.querySelector('button');btn.disabled=true;status.textContent='Confirming password…';function dec(v){const p=v.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((v.length+3)%4);return Uint8Array.from(atob(p),c=>c.charCodeAt(0));}function enc(v){let b='';new Uint8Array(v).forEach(x=>b+=String.fromCharCode(x));return btoa(b).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/g,'');}try{const start=await fetch('/webauthn/register/options',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({password:document.getElementById('passkeyPassword').value})});const d=await start.json();if(!start.ok||!d.ok)throw new Error(d.message||'Could not start registration.');const pk=JSON.parse(d.options);pk.challenge=dec(pk.challenge);pk.user.id=dec(pk.user.id);(pk.excludeCredentials||[]).forEach(x=>x.id=dec(x.id));const c=await navigator.credentials.create({publicKey:pk});const credential={id:c.id,rawId:enc(c.rawId),type:c.type,authenticatorAttachment:c.authenticatorAttachment,clientExtensionResults:c.getClientExtensionResults(),response:{attestationObject:enc(c.response.attestationObject),clientDataJSON:enc(c.response.clientDataJSON),transports:c.response.getTransports?c.response.getTransports():[]}};const finish=await fetch('/webauthn/register/verify',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({challenge_id:d.challenge_id,credential,label:document.getElementById('passkeyLabel').value})});const result=await finish.json();if(!finish.ok||!result.ok)throw new Error(result.message||'Passkey verification failed.');status.textContent=result.message;window.location.reload();}catch(err){status.textContent=err.message||'Passkey setup failed.';playPasskeyWarning(/password|incorrect|credential/i.test(err.message||'')?'password':'failure');btn.disabled=false;}});})();
+    const form=document.getElementById('passkeyRegisterForm');form.addEventListener('submit',async function(e){e.preventDefault();const status=document.getElementById('passkeyRegisterStatus');const csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';if(!window.PublicKeyCredential||!navigator.credentials){status.textContent='This browser does not support passkeys.';return;}const btn=form.querySelector('button');btn.disabled=true;status.textContent='Confirming password…';function dec(v){const p=v.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((v.length+3)%4);return Uint8Array.from(atob(p),c=>c.charCodeAt(0));}function enc(v){let b='';new Uint8Array(v).forEach(x=>b+=String.fromCharCode(x));return btoa(b).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/g,'');}try{const start=await fetch('/webauthn/register/options',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({password:document.getElementById('passkeyPassword').value})});const d=await start.json().catch(()=>({}));if(!start.ok||!d.ok)throw new Error(d.message||(start.status===403?'Session check failed. Refresh the page and try again.':'Could not start registration.'));const pk=JSON.parse(d.options);pk.challenge=dec(pk.challenge);pk.user.id=dec(pk.user.id);(pk.excludeCredentials||[]).forEach(x=>x.id=dec(x.id));const c=await navigator.credentials.create({publicKey:pk});const credential={id:c.id,rawId:enc(c.rawId),type:c.type,authenticatorAttachment:c.authenticatorAttachment,clientExtensionResults:c.getClientExtensionResults(),response:{attestationObject:enc(c.response.attestationObject),clientDataJSON:enc(c.response.clientDataJSON),transports:c.response.getTransports?c.response.getTransports():[]}};const finish=await fetch('/webauthn/register/verify',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({challenge_id:d.challenge_id,credential,label:document.getElementById('passkeyLabel').value})});const result=await finish.json().catch(()=>({}));if(!finish.ok||!result.ok)throw new Error(result.message||(finish.status===403?'Session check failed. Refresh the page and try again.':'Passkey verification failed.'));status.textContent=result.message;window.location.reload();}catch(err){status.textContent=err.message||'Passkey setup failed.';playPasskeyWarning(/password|incorrect|credential/i.test(err.message||'')?'password':'failure');btn.disabled=false;}});})();
 </script>
 </body>
 </html>"""
@@ -9669,17 +9814,30 @@ def export_pdf():
     if not session.get("user"):
         return redirect("/")
 
+    if not (has_permission("view_reports") or (has_permission("view_staff_reports") and has_permission("view_all_vehicles"))):
+        return "Access denied. You do not have export permission.", 403
+
     from io import BytesIO
     from xml.sax.saxutils import escape
     from flask import make_response
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import A4, landscape
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.lib.enums import TA_CENTER
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
-
-    if not (has_permission("view_reports") or (has_permission("view_staff_reports") and has_permission("view_all_vehicles"))):
-        return "Access denied. You do not have export permission.", 403
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.enums import TA_CENTER
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    except ImportError:
+        # reportlab must be in requirements.txt; if a deploy ever misses
+        # it, show a clear page instead of a raw Internal Server Error.
+        app.logger.exception("PDF export unavailable: reportlab not installed")
+        return ("""<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PDF Export Unavailable</title></head>
+<body style="font-family:Arial,sans-serif;margin:16px;color:#172033">
+<h2>PDF export is temporarily unavailable</h2>
+<p>The PDF library is missing on the server. Please use EXPORT EXCEL
+for now, or try again after the next update.</p>
+<p><a href="/">Back to Dashboard</a></p></body></html>""", 503)
 
     con = database()
     scope_sql = " WHERE COALESCE(archived,0)=0"

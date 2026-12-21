@@ -42,7 +42,7 @@ def test_every_menu_target_maps_to_existing_section():
     ):
         assert f'jump("{label}", "{target}"' in JS, label
     # Attendance stays an online-only menu item (server login times).
-    assert 'jump("ATTENDANCE SHEET", "phase6ReportsSection"' in JS
+    assert 'jump("ATTENDANCE SHEET", "offlineAttendanceCard"' in JS  # V25 opens attendance card directly
 
 
 def test_menu_tap_closes_menu_and_activates_only_that_section():
@@ -101,7 +101,7 @@ def test_record_action_buttons_white_on_gradient_full_width():
 
 
 def test_v22_cache_version():
-    assert "20261221-final-v24" in HTML
-    assert "ips-offline-v2-shell-20261221-final-v24" in SW
+    assert "20261221-v26" in HTML
+    assert "ips-offline-v2-shell-20261221-v26" in SW
     assert "20261219-same-look-v21" not in HTML
     assert "20261219-same-look-v21" not in SW

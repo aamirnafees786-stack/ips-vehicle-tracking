@@ -7,7 +7,7 @@ SW = (ROOT/"static/service-worker.js").read_text()
 APP = (ROOT/"app_postgres.py").read_text()
 
 def test_version_v24():
-    assert "20261221-final-v24" in HTML and "20261221-final-v24" in SW
+    assert "20261221-v26" in HTML and "20261221-v26" in SW
     assert "20261219-same-look-v23" not in HTML
 
 def test_quick_links_reachable_sections():
@@ -28,7 +28,7 @@ def test_every_menu_target_exists():
 
 def test_search_activates_and_no_auto_results():
     assert 'activateFor($("searchSection"))' in JS
-    assert "const visible = rawQuery ? matches : [];" in JS
+    assert "const visible = rawQuery ? matches : matches.slice(0, 30);" in JS
 
 def test_shell_gates_rerun_and_back_bar():
     assert "__ipsApplyRoleGates" in SHELL

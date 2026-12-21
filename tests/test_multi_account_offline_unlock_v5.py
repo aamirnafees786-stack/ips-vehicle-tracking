@@ -41,7 +41,7 @@ def test_all_roles_can_bootstrap_offline_no_role_block():
 def test_account_switcher_lists_device_vaults():
     assert 'id="offlineAccountSwitcher"' in HTML
     assert 'id="offlineAccountSelect"' in HTML
-    assert "Account on this phone" in HTML
+    assert ">Account</label>" in HTML  # V25 single clean label
     block = _block("function listVaultUsernames()", "function toBase64")
     assert ".getAllKeys()" in block  # IndexedDB keys = device accounts
     refresh = _block("async function refreshLockAccountState()",
@@ -76,7 +76,10 @@ def test_first_time_vs_returning_pin_message():
                      "async function prfOutputFromAssertion")
     assert "First time on this phone: create your offline PIN for " in refresh
     assert "Your data will download automatically." in refresh
-    assert '"Enter your PIN for " + selected + "."' in refresh
+    # V25: returning-user PIN instruction is the single field label,
+    # not a repeated setup message (duplicate labels in final video).
+    assert '"Enter your PIN for " + selected + "."' not in refresh
+    assert '>Offline PIN</label>' in HTML
     assert "Create PIN & Download Data" in refresh
     assert 'id="offlineSetupMessage"' in HTML
     # First-time creation downloads data automatically after unlock.
@@ -162,9 +165,9 @@ def test_auto_sync_and_pending_badge_stay_for_all_accounts():
 
 
 def test_v5_version_and_patch41_preserved():
-    assert "ips-offline-v2-shell-20261221-final-v24" in SW
-    assert "offline-work-v2.js?v=20261221-final-v24" in HTML
-    assert "offline-work-v2-shell.js?v=20261221-final-v24" in HTML
+    assert "ips-offline-v2-shell-20261221-v26" in SW
+    assert "offline-work-v2.js?v=20261221-v26" in HTML
+    assert "offline-work-v2-shell.js?v=20261221-v26" in HTML
     assert "same-look-v4" not in HTML and "same-look-v4" not in SW
     assert 'window.dispatchEvent(new CustomEvent("ips-offline-v2-request-lock"))' in JS
     assert 'window.addEventListener("ips-offline-v2-request-lock"' in JS

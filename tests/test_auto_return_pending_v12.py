@@ -11,8 +11,8 @@ SW = (ROOT / "static/service-worker.js").read_text(encoding="utf-8")
 
 
 def test_version_v12():
-    assert "20261221-final-v24" in HTML
-    assert "ips-offline-v2-shell-20261221-final-v24" in SW
+    assert "20261221-v26" in HTML
+    assert "ips-offline-v2-shell-20261221-v26" in SW
 
 
 def test_auto_return_even_if_sync_fails():
@@ -38,7 +38,7 @@ def test_pending_notice_badge_banner_tap():
 
 def test_faster_switch():
     assert "window.setInterval(recoverWhenOnline, 1000);" in JS
-    assert "}, 300);" in JS  # redirect delay after confirm
+    assert "}, 150);" in JS  # V25 faster redirect after confirm
 
 
 def test_vehicle_search_menu_admin_and_order():

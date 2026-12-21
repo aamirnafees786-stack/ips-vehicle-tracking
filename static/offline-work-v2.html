@@ -911,7 +911,118 @@ body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
    background:#f6f9fc}
 }
 .ips-back-bar{position:sticky;top:0;z-index:50;background:#102b46;color:#fff;border:0;border-radius:10px;padding:10px 14px;font-weight:700;margin:0 0 10px;cursor:pointer}.ips-quick-links button{min-height:52px}
-.ips-back-bar{position:sticky;top:0;z-index:50;background:#102b46;color:#fff;border:0;border-radius:10px;padding:10px 14px;font-weight:700;margin:0 0 10px;cursor:pointer}.ips-quick-links button{min-height:52px}
+
+/* ===== V25 clean-up (Aamir final video, frame by frame) =====
+   Accumulated layers caused: duplicate bells (server-injected bell
+   inside the offline shell), ROLE pill squeezed under the menu
+   button, menu ghost/double text while scrolling, dashboard moving
+   behind the menu, back button on the dashboard, scanner stacked
+   under the dashboard, tall/squeezed record tables. One clean layer
+   wins over every earlier layer; no transitions/animations in the
+   menu, header or section switching. */
+#ips-notification-root{display:none!important}
+#ipsOfflineBrand{padding-right:76px}
+#ipsOfflineBellRoot{position:static;flex:none}
+.user-welcome{padding-right:15px;overflow:visible}
+.user-welcome .welcome-red{flex:1 1 auto;min-width:0}
+.user-welcome .role-green{flex:0 0 auto;white-space:nowrap;overflow:visible}
+@media(max-width:650px){
+ #ipsOfflineBrand{padding-right:66px}
+ .user-welcome{gap:8px}
+ .user-welcome .role-green{font-size:11px;padding:6px 10px}
+}
+/* Menu: solid, still, no ghosting */
+.ips-corner-menu,.ips-corner-menu-panel,.ips-corner-menu-panel *,
+.ips-menu-backdrop{transition:none!important;animation:none!important}
+.ips-corner-menu-panel{contain:layout paint;background:#fff!important;
+ background-color:#fff!important;opacity:1!important;transform:none!important;
+ will-change:auto;scroll-behavior:auto}
+.ips-corner-menu-panel::after{content:none!important;display:none!important}
+#workspace .ips-corner-menu-panel button.menu-link,
+#workspace .ips-corner-menu-panel a{transform:none!important;
+ background:#fff;background-image:none;box-shadow:none}
+#workspace .ips-corner-menu-panel button.menu-link:hover,
+#workspace .ips-corner-menu-panel a:hover{transform:none!important;background:#edf5fa}
+body:has(.ips-corner-menu[open]){overflow:hidden!important;overscroll-behavior:none}
+html:has(.ips-corner-menu[open]){overflow:hidden!important;overscroll-behavior:none}
+/* Section switching: instant, isolated, no overlap frames */
+.ips-v2-page{transition:none!important;animation:none!important}
+.ips-v2-page:not(.active){display:none!important}
+.ips-v2-page.active{display:block!important}
+#workspace .section button{transition:none!important}
+#workspace .section button:hover{transform:none!important}
+#backToScannerButton[hidden]{display:none!important}
+/* PIN page: single clean labels */
+#lockSection .lock-label{display:block;margin:10px 0 4px}
+/* Records/staff: compact, proper widths, side-scroll only inside card */
+#workspace .ips-vehicle-records-table{overflow-x:auto;overflow-y:hidden;
+ overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+#workspace .ips-vehicle-records-table table{width:1120px;min-width:1120px;
+ table-layout:fixed}
+#workspace .ips-vehicle-records-table th,
+#workspace .ips-vehicle-records-table td{padding:8px 9px;font-size:12px;
+ line-height:1.45;overflow-wrap:anywhere;vertical-align:top}
+#workspace .ips-vehicle-records-table th:nth-child(1),
+#workspace .ips-vehicle-records-table td:nth-child(1){width:110px}
+#workspace .ips-vehicle-records-table th:nth-child(2),
+#workspace .ips-vehicle-records-table td:nth-child(2){width:230px}
+#workspace .ips-vehicle-records-table th:nth-child(3),
+#workspace .ips-vehicle-records-table td:nth-child(3){width:105px}
+#workspace .ips-vehicle-records-table th:nth-child(4),
+#workspace .ips-vehicle-records-table td:nth-child(4){width:120px}
+#workspace .ips-vehicle-records-table th:nth-child(5),
+#workspace .ips-vehicle-records-table td:nth-child(5){width:105px}
+#workspace .ips-vehicle-records-table th:nth-child(6),
+#workspace .ips-vehicle-records-table td:nth-child(6){width:130px}
+#workspace .ips-vehicle-records-table th:nth-child(7),
+#workspace .ips-vehicle-records-table td:nth-child(7){width:120px}
+#workspace .ips-vehicle-records-table th:nth-child(8),
+#workspace .ips-vehicle-records-table td:nth-child(8){width:100px}
+#workspace .ips-staff-report-table{overflow-x:auto;overflow-y:hidden;
+ overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+#workspace .ips-staff-report-table table{width:560px;min-width:560px;
+ table-layout:fixed}
+#workspace .ips-staff-report-table th,
+#workspace .ips-staff-report-table td{padding:8px 9px;font-size:12px;
+ line-height:1.4;overflow-wrap:anywhere}
+@media(max-width:650px){
+ #workspace .ips-staff-report-table table{width:520px;min-width:520px}
+}
+
+/* ===== V26 combined (online vs offline video comparison) ===== */
+.ips-menu-group{margin:10px 14px 4px;padding:8px 10px;border-top:2px solid #dce6ee;
+ color:#718398;font-size:10px;font-weight:800;letter-spacing:1.2px}
+/* Quick Links: online white cards, not huge gradient buttons */
+#offlineQuickLinksSection .ips-quick-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#workspace #offlineQuickLinksSection .ips-quick-links button.secondary{
+ min-height:62px;padding:12px 14px;text-align:left;color:#173e5c;font-size:13px;
+ font-weight:800;line-height:1.35;background:linear-gradient(145deg,#fff,#f5f9fc);
+ border:1px solid #dce6ee;border-radius:13px;box-shadow:0 5px 14px rgba(16,43,70,.045)}
+#workspace #offlineQuickLinksSection .ips-quick-links button.secondary::after{
+ content:" ›";color:#28669b;font-size:17px}
+@media(max-width:650px){#offlineQuickLinksSection .ips-quick-links{grid-template-columns:1fr 1fr;gap:8px}
+ #workspace #offlineQuickLinksSection .ips-quick-links button.secondary{min-height:56px;padding:10px;font-size:12px}}
+/* Reports monthly details: compact side-scroll table like online, not stacked cards */
+@media(max-width:650px){
+ .ips-report-tablewrap{overflow-x:auto!important;overflow-y:hidden;border:1px solid #dce6ee!important;
+  background:#fff!important;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+ .ips-report-tablewrap table{display:table;width:760px;min-width:760px;table-layout:fixed}
+ .ips-report-tablewrap thead{display:table-header-group!important}
+ .ips-report-tablewrap tbody{display:table-row-group!important}
+ .ips-report-tablewrap tr{display:table-row!important;margin:0;padding:0;background:none;border:0}
+ .ips-report-tablewrap th,.ips-report-tablewrap td{display:table-cell!important;width:auto;
+  padding:8px 9px!important;font-size:12px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .ips-report-tablewrap td::before{content:none!important;display:none!important}
+ .ips-report-scroll-hint{display:block!important}
+}
+/* Account & Online Services: compact, short text */
+#onlineOnlyBoundariesSection p,#onlineOnlyBoundariesSection li{font-size:13px;line-height:1.5}
+#onlineOnlyBoundariesSection .ips-online-services{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#onlineOnlyBoundariesSection .ips-online-services a{min-height:44px;padding:9px;font-size:12px;
+ background:linear-gradient(145deg,#fff,#f5f9fc);color:#173e5c;border:1px solid #dce6ee;box-shadow:none}
+#onlineOnlyBoundariesSection .ips-online-services a[aria-disabled="true"]{opacity:.75;filter:none;color:#718398}
+/* Notifications Mark Read: small button */
+#workspace button.ips-mark-read{width:auto;min-height:36px;padding:7px 16px;font-size:12px;border-radius:9px;margin-top:8px}
 </style>
 </head>
 <body>
@@ -940,7 +1051,7 @@ body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
 
 <section id="lockSection">
 <div id="offlineAccountSwitcher" hidden>
-<label class="lock-label" for="offlineAccountSelect">Account on this phone</label>
+<label class="lock-label" for="offlineAccountSelect">Account</label>
 <select id="offlineAccountSelect" aria-label="Choose the account saved on this phone"></select>
 
 </div>
@@ -950,9 +1061,8 @@ body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
 </div>
 <p id="offlineSetupMessage" class="lock-hint" role="status"></p>
 
-<label class="lock-label" for="offlinePin">Offline PIN (minimum 6 characters)</label>
-<input id="offlinePin" name="ips-offline-pin" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" inputmode="text" data-lpignore="true" data-1p-ignore data-form-type="other" placeholder="Offline PIN">
-<div id="offlinePinConfirmWrap" hidden><label class="lock-label" for="offlinePinConfirm">Confirm Offline PIN</label><input id="offlinePinConfirm" name="ips-offline-pin-confirm" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="Type the same PIN again"></div>
+<label class="lock-label" for="offlinePin">Offline PIN</label>
+<input id="offlinePin" name="ips-offline-pin" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" inputmode="text" data-lpignore="true" data-1p-ignore data-form-type="other" placeholder="Minimum 6 characters">
 <div id="offlinePinConfirmWrap" hidden><label class="lock-label" for="offlinePinConfirm">Confirm Offline PIN</label><input id="offlinePinConfirm" name="ips-offline-pin-confirm" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="Type the same PIN again"></div>
 <p id="offlinePinHint" class="lock-hint">Your PIN is your offline password for this phone only — not your IPS password.</p>
 
@@ -969,7 +1079,7 @@ body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
       <!-- populated by JS based on permissions -->
       <button type="button" class="menu-link" data-jump="offlineSummary">DASHBOARD</button>
       <button type="button" class="menu-link" data-jump="searchSection">VEHICLE SEARCH</button>
-      <hr>
+      <div class="ips-menu-group" aria-hidden="true">OFFLINE WORKSPACE</div>
       <button type="button" class="menu-link" id="menuRefreshBtn">DOWNLOAD / REFRESH DATA</button>
       <button type="button" class="menu-link" id="menuSyncBtn">SYNC PENDING OPERATIONS</button>
       <button type="button" class="menu-link" id="menuFingerprintBtn" hidden>ENABLE FINGERPRINT UNLOCK</button>
@@ -1051,7 +1161,7 @@ body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
 <label for="searchInput" id="searchInputLabel">Search Value</label>
 <input id="searchInput" autocomplete="off" placeholder="Enter plate, ticket, guest name or room">
 <button id="searchButton">Search Vehicles</button>
-<button type="button" id="backToScannerButton" class="secondary">← Back to Scanner / Dashboard</button>
+<button type="button" id="backToScannerButton" class="secondary" hidden>← Back to Scanner / Dashboard</button>
 <div id="searchResults" aria-live="polite"></div>
 
 <section class="section ips-vehicle-records" id="offlineVehicleRecords" hidden>
@@ -1134,7 +1244,7 @@ body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
 </div>
 <button type="button" id="runOfflineReportButton">Generate Report</button>
 <div id="offlineReportResults" class="ips-report-results" aria-live="polite"></div>
-<a data-online-only class="ips-attendance-card" href="/attendance_sheet"><span><b>ATTENDANCE SHEET</b><small>Attendance Sheet online khulti hai — login/logout time, shifts aur reliever cover server par save hote hain.</small></span><span class="ips-attendance-arrow">›</span></a>
+<a data-online-only class="ips-attendance-card" id="offlineAttendanceCard" href="/attendance_sheet"><span><b>ATTENDANCE SHEET</b><small>Attendance Sheet online khulti hai — login/logout time, shifts aur reliever cover server par save hote hain.</small></span><span class="ips-attendance-arrow">›</span></a>
 <div class="ips-report-exports"><button type="button" id="exportOfflineReportButton">Export Daily Vehicle Report CSV</button><button type="button" id="exportOfflineMonthlyReportButton">Export Monthly Vehicle Report CSV</button><button type="button" id="printOfflineReportButton">Print / Save Report as PDF</button></div>
 </section>
 
@@ -1568,7 +1678,7 @@ body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
 <section class="section" id="onlineOnlyBoundariesSection">
 <h3>Account &amp; Online Services</h3>
 <p><span id="onlineOnlyState" class="ips-online-only-note" role="status">Available when online</span></p>
-<p>These services stay in the same IPS application. They need the server to confirm who you are and check current records, so they open only when internet is on. Everything else on this screen keeps working offline and syncs later.</p>
+<p>These need internet. Everything else here works offline and syncs later.</p>
 <div class="ips-online-services">
 <a data-online-only href="/security/passkeys">Passkeys / Device Security</a>
 <a data-online-only href="/account_approvals">Account Approvals</a>
@@ -1638,8 +1748,8 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261221-final-v24"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261221-final-v24"></script>
+<script src="/static/offline-work-v2.js?v=20261221-v26"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261221-v26"></script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>

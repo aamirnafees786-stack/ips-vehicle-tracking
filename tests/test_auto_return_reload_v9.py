@@ -46,7 +46,7 @@ def test_auto_return_timer_trusts_ping_not_navigator_online():
     block = JS[JS.index("function scheduleAutoReturnOnline"):JS.index("async function recoverWhenOnline()")]
     assert "if(!navigator.onLine)" not in block
     assert 'fetch("/api/offline-ping"' in block
-    assert "}, 300);" in block
+    assert "}, 150);" in block  # V25 faster return
     # A real offline event still cancels a pending return.
     assert "clearTimeout(ipsAutoReturnTimer)" in JS
 
@@ -80,7 +80,7 @@ def test_success_message_still_auto_hides():
 
 
 def test_v9_version_and_safeguards_preserved():
-    assert "20261221-final-v24" in HTML and "20261221-final-v24" in SW
+    assert "20261221-v26" in HTML and "20261221-v26" in SW
     assert "same-look-v8" not in HTML and "same-look-v8" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "resetOfflineStorage" in JS  # PIN reset

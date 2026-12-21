@@ -62,23 +62,23 @@ function buildOfflineCornerMenu(canPermission, cfg) {
   jump("DAILY &amp; MONTHLY REPORTS", "phase6ReportsSection", staffReport);
   jump("EXPORT EXCEL", "phase6ReportsSection", staffReport);
   jump("EXPORT PDF", "phase6ReportsSection", staffReport);
-  jump("ATTENDANCE SHEET", "phase6ReportsSection", staffReport);
+  jump("ATTENDANCE SHEET", "offlineAttendanceCard", staffReport);
   jump("VEHICLE SEARCH", "searchSection",
     ["admin", "GM"].includes(role) || can("search_vehicles") ||
     can("view_all_vehicles") || can("view_vehicle_records"));
   jump("VEHICLE RECORDS", "offlineVehicleRecords",
     ["admin", "GM", "IPS Area Manager", "Security Staff", "Valet Staff"].includes(role));
   jump("IPS WORKSPACE", "offlineSummary", true);
-  items.push("<hr>");
-  // Offline extras, same white menu style.
-  jump("DASHBOARD", "offlineSummary", true);
+  // Offline-only extras grouped at the bottom under a clear heading,
+  // so the top of the menu matches the online menu order.
+  items.push('<div class="ips-menu-group" aria-hidden="true">OFFLINE WORKSPACE</div>');
   jump("RECEIVE VEHICLE", "receiveSection", can("operate"));
   jump("DELIVER VEHICLE", "deliverySection", can("operate"));
   jump("PAYMENT STATUS", "paymentUpdateSection", can("edit_payments"));
   jump("GUEST CHECK-OUT", "guestCheckoutSection", can("guest_checkout"));
   jump("PARKING MONITORING", "parkingManualOfflineSection", can("record_parking_observation")||can("view_wrong_parking")||can("view_without_ticket"));
   jump("NOTIFICATIONS", "phase5NotificationsSection", can("view_notifications"));
-  jump("APPROVALS", "phase5ApprovalsSection", can("approve_second_vehicle") || isGm);
+  jump("APPROVALS", "phase5ApprovalsSection", can("approve_second_vehicle") && !isGm);
   jump("ACCOUNT &amp; ONLINE SERVICES", "onlineOnlyBoundariesSection", true);
   jump("PENDING SYNC", "queueSection", true);
   items.push('<button type="button" class="menu-link" id="menuRefreshBtn">DOWNLOAD / REFRESH DATA</button>');
@@ -472,7 +472,7 @@ function openPendingSync() {
   if(window.IPSOfflineShell && window.IPSOfflineShell.activateFor) {
     window.IPSOfflineShell.activateFor(target);
   }
-  target.scrollIntoView({behavior:"smooth",block:"start"});
+  target.scrollIntoView({block:"start"});
 }
 
 const IPS_PENDING_NOTICE_KEY="ips_pending_sync_notice_v1";
@@ -732,7 +732,8 @@ async function refreshLockAccountState() {
       setup.textContent = "First time on this phone: create your offline PIN for " +
         selected + ". Your data will download automatically.";
     } else if (selected && record) {
-      setup.textContent = "Enter your PIN for " + selected + ".";
+      // V25: single clean PIN label below; no repeated instruction.
+      setup.textContent = "";
     } else if (selected) {
       setup.textContent = "Log in online first as " + selected +
         ", then create your offline PIN on this phone.";
@@ -1375,7 +1376,7 @@ function renderOfflineVehicleRecords(filtered) {
       const detail = $("offlineVehicleRecordDetail");
       if (!detail) return;
       renderer(detail);
-      detail.scrollIntoView({behavior: "smooth", block: "start"});
+      detail.scrollIntoView({block: "start"});
     };
     if (permission("view_all_vehicles")) {
       actionButton("Vehicle History", () =>
@@ -1395,7 +1396,7 @@ function renderOfflineVehicleRecords(filtered) {
         if (window.IPSOfflineShell && window.IPSOfflineShell.activateFor && target) {
           window.IPSOfflineShell.activateFor(target);
         }
-        if (target) target.scrollIntoView({behavior: "smooth", block: "start"});
+        if (target) target.scrollIntoView({block: "start"});
       });
       deliver.className = "ips-deliver-action";
     } else if (delivered) {
@@ -1673,7 +1674,7 @@ function printCachedVehicleTicket(vehicle) {
 function renderVehicles(list) {
   const container=$("searchResults");
   container.innerHTML="";
-  if(!list.length) { container.textContent="No matching saved vehicles."; return; }
+  if(!list.length) { container.textContent="No saved vehicles on this device yet. Download / Refresh Data while online."; return; }
   list.forEach(vehicle=>{
     const div=document.createElement("div"); div.className="vehicle";
     const heading=document.createElement("strong");
@@ -1708,7 +1709,7 @@ function renderVehicles(list) {
         if(window.IPSOfflineShell && window.IPSOfflineShell.activateFor && deliveryTarget) {
           window.IPSOfflineShell.activateFor(deliveryTarget);
         }
-        if(deliveryTarget) deliveryTarget.scrollIntoView({behavior:"smooth",block:"start"});
+        if(deliveryTarget) deliveryTarget.scrollIntoView({block:"start"});
       }); div.appendChild(button);
     }
     if (permission("view_condition_reports") || permission("guest_valuables")) {
@@ -1791,7 +1792,7 @@ function searchVehicles() {
       vehicle.emirate_arabic, vehicle.parking_location];
     return fields.some(value => normalizedSearchValue(value).includes(query));
   });
-  const visible = rawQuery ? matches : [];
+  const visible = rawQuery ? matches : matches.slice(0, 30);
   renderVehicles(visible);
   renderOfflineVehicleRecords(rawQuery ? matches : null);
   if (rawQuery && !matches.length) {
@@ -1801,7 +1802,7 @@ function searchVehicles() {
   }
   if (!rawQuery && matches.length > visible.length) {
     const note = document.createElement("p");
-    note.textContent = "Showing the latest 30 saved vehicles. Enter a search value to narrow the results.";
+    note.textContent = "Showing the latest " + visible.length + " of " + matches.length + " saved vehicles. Enter a search value to narrow the results.";
     $("searchResults").append(note);
   }
 }
@@ -1822,6 +1823,7 @@ function searchCachedValue(value) {
     return fields.some(field=>normalizedSearchValue(field).includes(q));
   });
   renderVehicles(matches);
+  const backScanner=$("backToScannerButton"); if(backScanner) backScanner.hidden=false;
   if(window.IPSOfflineShell&&window.IPSOfflineShell.activateFor)window.IPSOfflineShell.activateFor($("searchSection"));
   if(!matches.length) showMessage("No matching vehicle in the saved offline snapshot. Refresh vehicle data while online.");
   else showMessage(matches.length+" saved vehicle record(s) found.");
@@ -2144,7 +2146,7 @@ function showScannerChoices(rawValue) {
       : "Nayi gaari add karne ke liye ADD NEW VEHICLE dabao. Delivery/search ke options alag hain.";
     $("scanAddNewButton").hidden=!permission("operate");
     $("scanDeliveryButton").hidden=!permission("operate");
-    card.scrollIntoView({behavior:"smooth",block:"start"});
+    card.scrollIntoView({block:"start"});
   }
   const status=$("offlineBarcodeStatus");
   if(status) status.textContent="Code scanned. Choose ADD NEW VEHICLE, DELIVERY VEHICLE or SEARCH VEHICLE.";
@@ -2165,7 +2167,7 @@ function openDeliveryFromScan(rawValue) {
     if(window.IPSOfflineShell && window.IPSOfflineShell.activateFor && target) {
       window.IPSOfflineShell.activateFor(target);
     }
-    if(target) target.scrollIntoView({behavior:"smooth",block:"start"});
+    if(target) target.scrollIntoView({block:"start"});
     showMessage("Delivery vehicle selected. Complete the delivery form.");
     return;
   }
@@ -2196,7 +2198,7 @@ function openReceivingFromScan(rawValue) {
     if(window.IPSOfflineShell && window.IPSOfflineShell.activateFor) {
       window.IPSOfflineShell.activateFor(target);
     }
-    target.scrollIntoView({behavior:"smooth",block:"start"});
+    target.scrollIntoView({block:"start"});
   }
   const status=$("offlineBarcodeStatus");
   if(status) status.textContent="Code scanned. Complete the Vehicle Receiving form.";
@@ -3294,7 +3296,7 @@ function renderPhase5Snapshot() {
       card.append(title, message, meta);
       if (!row.is_read) {
         const button = document.createElement("button"); button.type = "button";
-        button.textContent = "Mark Read";
+        button.textContent = "Mark Read"; button.className = "ips-mark-read";
         button.addEventListener("click", async () => {
           await queuePhase5Operation("notification_read", {notification_id: row.id});
           row.is_read = true; renderPhase5Snapshot();
@@ -4146,7 +4148,7 @@ function scheduleAutoReturnOnline(message) {
     // event clears this timer; otherwise confirm with one last ping.
     try {
       const controller = ("AbortController" in window) ? new AbortController() : null;
-      const t = controller ? setTimeout(()=>controller.abort(), 2500) : null;
+      const t = controller ? setTimeout(()=>controller.abort(), 1500) : null;
       const res = await fetch("/api/offline-ping", {
         credentials: "same-origin", cache: "no-store",
         signal: controller ? controller.signal : undefined
@@ -4173,7 +4175,7 @@ function scheduleAutoReturnOnline(message) {
     try { localStorage.setItem("ips_just_returned_online_v1", String(Date.now())); } catch (_) {}
     try { sessionStorage.setItem("ips_just_returned_online_v1", String(Date.now())); } catch (_) {}
     window.location.replace("/?ips_online=1");
-  }, 300);
+  }, 150);
 }
 
 async function recoverWhenOnline() {
@@ -4191,7 +4193,7 @@ async function recoverWhenOnline() {
   }
   recoveryBusy = true;
   const controller = ("AbortController" in window) ? new AbortController() : null;
-  const pingTimeout = controller ? setTimeout(()=>controller.abort(), 2500) : null;
+  const pingTimeout = controller ? setTimeout(()=>controller.abort(), 1500) : null;
   try {
     const pingResponse = await fetch("/api/offline-ping", {
       credentials: "same-origin",
@@ -4251,7 +4253,10 @@ async function recoverWhenOnline() {
           }
           return;
         }
-        const serverConfig = await fetchBootstrap();
+        const serverConfig = await Promise.race([
+          fetchBootstrap(),
+          new Promise(resolve=>setTimeout(()=>resolve(null), 2500))
+        ]);
         if (!serverConfig || serverConfig.username !== currentUsername) {
           if (ipsWasOffline) {
             ipsStorePendingNotice();
@@ -4294,9 +4299,10 @@ async function recoverWhenOnline() {
         }
         ipsClearPendingNotice();
       } else if (ipsWasOffline) {
-        // Ping already confirmed online and the queue is empty: a data
-        // refresh failure must not block the automatic return.
-        try { await refreshOfflineData(true); } catch (_) {}
+        // V25: ping confirmed online and queue is empty -- return
+        // immediately. The old heavy data refresh here kept the badge
+        // OFFLINE / shell on screen for ~11s in Aamir's video; the
+        // online dashboard loads fresh data itself.
       }
     }
     updateConnection(true);
@@ -4322,6 +4328,13 @@ async function recoverWhenOnline() {
 }
 
 function start() {
+  // V25 dedupe guard for shells cached before this fix: remove the
+  // server-injected online bell and any duplicate PIN-confirm block
+  // so labels/buttons never appear twice.
+  document.querySelectorAll("#ips-notification-root").forEach(node=>node.remove());
+  document.querySelectorAll("#offlinePinConfirmWrap").forEach((node,index)=>{
+    if(index>0) node.remove();
+  });
   const splash=$("ipsSplash");
   if(splash) splash.hidden=true;
   updateConnection();
@@ -4456,7 +4469,7 @@ function start() {
       if(window.IPSOfflineShell && window.IPSOfflineShell.activateFor) {
         window.IPSOfflineShell.activateFor(target);
       }
-      target.scrollIntoView({behavior:"smooth",block:"start"});
+      target.scrollIntoView({block:"start"});
     });
     $("resetOfflineStorageButton")?.addEventListener("click",resetOfflineStorage);
     $("fingerprintUnlockButton")?.addEventListener("click",unlockWithFingerprint);
@@ -4507,7 +4520,7 @@ function start() {
       if(window.IPSOfflineShell && window.IPSOfflineShell.activateFor && target) {
         window.IPSOfflineShell.activateFor(target);
       }
-      if(target) target.scrollIntoView({behavior:"smooth",block:"start"});
+      if(target) target.scrollIntoView({block:"start"});
     });
     $("receiveOfflineBarcodeButton")?.addEventListener("click",()=>openReceivingFromScan($("offlineBarcodeValue").value));
     $("offlineBarcodeValue")?.addEventListener("keydown",e=>{

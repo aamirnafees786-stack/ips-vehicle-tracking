@@ -6,7 +6,20 @@ const direct = node => node && node.parentElement === $("workspace");
 function setupShell() {
   const workspace=$("workspace");
   if(!workspace) return;
-  if(workspace.dataset.v2Ready==="1"){ if(window.__ipsApplyRoleGates)window.__ipsApplyRoleGates(); return; }
+  // V25: a cached older shell may contain the server-injected online
+  // bell inside the offline page (duplicate bells in Aamir's video).
+  document.querySelectorAll("#ips-notification-root").forEach(node=>node.remove());
+  if(workspace.dataset.v2Ready==="1"){
+    if(window.__ipsApplyRoleGates)window.__ipsApplyRoleGates();
+    // Every unlock starts on the dashboard (Pending Sync only when
+    // explicitly requested), never on a stacked leftover section.
+    const pending=new URLSearchParams(window.location.search).get("pending")==="1";
+    if(window.IPSOfflineShell && window.IPSOfflineShell.activate){
+      window.IPSOfflineShell.activate(pending ? "sync" : "dashboard",
+        pending ? document.getElementById("queueSection") : null);
+    }
+    return;
+  }
   workspace.dataset.v2Ready="1";
   // Same look as the online app: no extra header, tab bar or shared
   // Download/Sync block. The brand header, single ONLINE/OFFLINE badge,
@@ -190,6 +203,11 @@ function setupShell() {
     // Valet quick-action buttons belong to the dashboard only, like online.
     const quick=$("offlineQuickActions");
     if(quick) quick.style.display = id==="dashboard" ? "" : "none";
+    document.body.dataset.ipsPage=id;
+    // Back-to-Scanner belongs only to a scanner-started search; it
+    // must never sit on the dashboard itself.
+    const backScanner=$("backToScannerButton");
+    if(backScanner && id==="dashboard") backScanner.hidden=true;
     try{sessionStorage.setItem("ips_offline_v2_page",id)}catch(_){}
     if(id!=="dashboard"){try{history.pushState({ipsPage:id},"")}catch(_){}}
     window.scrollTo(0,0);
@@ -302,9 +320,12 @@ function setupShell() {
   window.addEventListener("online",updateOnlineOnly);
   window.addEventListener("offline",updateOnlineOnly);
   updateOnlineOnly();
-  let initial="dashboard";try{const saved=sessionStorage.getItem("ips_offline_v2_page");if(saved&&pages[saved]&&pageAccess[saved])initial=saved}catch(_){}
-  if(!pageAccess[initial]) initial="dashboard";
-  activate(initial);
+  // V25: unlock always lands on the dashboard (or Pending Sync when
+  // ?pending=1). Restoring a saved section stacked the scanner under
+  // the dashboard header in Aamir's final video.
+  const wantPending=new URLSearchParams(window.location.search).get("pending")==="1";
+  activate(wantPending ? "sync" : "dashboard",
+    wantPending ? $("queueSection") : null);
 }
 window.addEventListener("ips-offline-v2-unlocked",setupShell);
 // If the client restored an already-unlocked view, initialize after script load.

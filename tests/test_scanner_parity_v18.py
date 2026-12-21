@@ -102,7 +102,7 @@ def test_scanner_function_unchanged_and_v18_cache():
         assert f'id="{element_id}"' in HTML, element_id
     assert "function openReceivingFromScan" in JS
     assert 'openReceivingFromScan($("offlineBarcodeValue").value)' in JS
-    assert "20261221-final-v24" in HTML
-    assert "20261221-final-v24" in SW
+    assert "20261221-v26" in HTML
+    assert "20261221-v26" in SW
     assert "same-look-v18" not in HTML
     assert "same-look-v18" not in SW
