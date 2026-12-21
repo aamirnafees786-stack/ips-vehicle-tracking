@@ -14,7 +14,7 @@ def test_queue_attempts_and_timestamps_are_recorded():
     assert 'item.last_attempt_at=new Date().toISOString()' in JS
 
 def test_network_failure_keeps_operation_queued_for_retry():
-    assert 'Network connection interrupted. The operation remains safely queued.' in JS
+    assert 'Network connection interrupted. The operation remains safely queued; tap Retry Sync.' in JS
     assert 'item.status="Retry"' in JS
 
 def test_sync_state_is_explicitly_reported():
@@ -24,5 +24,5 @@ def test_sync_state_is_explicitly_reported():
 
 def test_existing_secure_storage_and_endpoint_are_preserved():
     assert 'const DB_NAME = "ips_offline_secure_v2"' in JS
-    assert 'fetch("/api/offline-sync"' in JS
+    assert 'ipsFetchWithTimeout("/api/offline-sync"' in JS
     assert 'credentials:"same-origin"' in JS

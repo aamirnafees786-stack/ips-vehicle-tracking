@@ -23,10 +23,10 @@ const OFFLINE_ASSETS = [
   "/static/icons/ips-512.png"
 ];
 
-const V2_CACHE_NAME = "ips-offline-v2-shell-20261221-v38";
+const V2_CACHE_NAME = "ips-offline-v2-shell-20261221-v40";
 const V2_SHELL_URLS = [
-  "/static/offline-work-v2.js?v=20261221-v38",
-  "/static/offline-work-v2-shell.js?v=20261221-v38"
+  "/static/offline-work-v2.js?v=20261221-v40",
+  "/static/offline-work-v2-shell.js?v=20261221-v40"
 ];
 
 async function cacheLegacyOfflineAssets() {
@@ -164,7 +164,13 @@ self.addEventListener("fetch", event => {
       // PIN shell for it, however slow Wi-Fi/server are settling —
       // that was landing the user back on the PIN page while ONLINE.
       if (url.searchParams.get("ips_online") === "1") {
-        try { const r = await fetch(req, { cache: "no-store" });
+        try {
+          // V40: never hang on a slow server (splash stuck 30s+).
+          // 6s timeout, then the navy shell paints and recovery retries.
+          const ctl = new AbortController();
+          const ctlTimer = setTimeout(() => ctl.abort(), 6000);
+          const r = await fetch(req, { cache: "no-store", signal: ctl.signal })
+            .finally(() => clearTimeout(ctlTimer));
           if (![502,503,504].includes(r.status)) return r;
           const v2Cache2 = await caches.open(V2_CACHE_NAME);
           const shell2 = await v2Cache2.match("/offline-work-v2");
@@ -183,7 +189,7 @@ self.addEventListener("fetch", event => {
       // rejected fetch falls back to the shell).
       const network = fetch(req, { cache: "no-store" }).then(r => ({response: r})).catch(() => ({response: null}));
       if (self.navigator && self.navigator.onLine) {
-        const timeout = new Promise(resolve => setTimeout(() => resolve({response: null, timedOut: true}), 8000));
+        const timeout = new Promise(resolve => setTimeout(() => resolve({response: null, timedOut: true}), 4000));
         const onlineResult = await Promise.race([network, timeout]);
         if (onlineResult.response && ![502,503,504].includes(onlineResult.response.status))
           return onlineResult.response;

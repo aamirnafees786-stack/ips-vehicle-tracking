@@ -42,8 +42,8 @@ def test_pending_operation_identity_is_not_reset_by_authorization_gate():
 
 
 def test_patch38_asset_versions_are_bumped():
-    assert 'offline-work-v2.js?v=20261221-v38' in HTML
-    assert 'offline-work-v2-shell.js?v=20261221-v38' in HTML
+    assert 'offline-work-v2.js?v=20261221-v40' in HTML
+    assert 'offline-work-v2-shell.js?v=20261221-v40' in HTML
 
 
 def test_background_recovery_records_bootstrap_authorization_failure():

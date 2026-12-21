@@ -168,8 +168,8 @@ def test_header_welcome_clock_no_overlap_while_scrolling():
 
 
 def test_v20_cache_version():
-    assert "20261221-v38" in HTML
-    assert "ips-offline-v2-shell-20261221-v38" in SW
+    assert "20261221-v40" in HTML
+    assert "ips-offline-v2-shell-20261221-v40" in SW
     assert "same-look-v19" not in HTML and "same-look-v19" not in SW
     # Real emoji badge preserved, no surrogate escapes.
     assert "🔴 OFFLINE" in HTML

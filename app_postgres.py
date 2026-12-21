@@ -974,8 +974,75 @@ def automatic_daily_backup(response):
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="/static/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/static/icons/ips-180.png">
+<style id="ips-spinner-css">
+/* ===== V39 circular processing spinner (Aamir): jo bhi feature/option
+   select karo, ek circular daira ghoome. ONLY the small spinner element
+   rotates (transform on 18px, contain:strict) — the button itself keeps
+   the static light blue/green tap colour, no shimmer/gradient repaint,
+   so no ghost/double text. This layer is after the V34 phone
+   animation:none layer and wins by specificity + !important. ===== */
+@keyframes ips-spin{to{transform:rotate(360deg)}}
+.ips-spinner{display:inline-block!important;width:18px;height:18px;flex:none;
+ box-sizing:border-box;border-radius:50%;vertical-align:-3px;margin-right:8px;
+ border:3px solid rgba(148,184,214,.55);border-top-color:#173e5c;
+ border-right-color:#2fae5f;border-bottom-color:#fff;contain:strict;will-change:transform;
+ animation:ips-spin .7s linear infinite!important;transition:none!important}
+.ips-spinner-large{width:44px;height:44px;border-width:5px;margin:0;
+ border-color:rgba(255,255,255,.35);border-top-color:#fff;border-right-color:#7fd6a4}
+.ips-tap-processing{position:relative!important}
+.ips-corner-menu>summary .ips-spinner{position:absolute;inset:0;margin:auto;
+ border-color:rgba(255,255,255,.4);border-top-color:#fff;border-right-color:#7fd6a4}
+#ipsProcessingOverlay{position:fixed;inset:0;z-index:2999;display:none;
+ align-items:center;justify-content:center;background:rgba(16,43,70,.45)}
+#ipsProcessingOverlay.ips-show{display:flex}
+#ipsProcessingOverlay .ips-processing-card{background:#173e5c;color:#fff;
+ border-radius:16px;padding:22px 30px;display:flex;flex-direction:column;
+ align-items:center;gap:12px;font-family:Arial,sans-serif;font-weight:800;
+ font-size:15px;box-shadow:0 10px 30px rgba(16,43,70,.35)}
+@media(prefers-reduced-motion:reduce){.ips-spinner{animation-duration:1.6s!important}}
+</style>
 """
         pwa_script = """<script>
+/* V39 circular spinner on every online subpage too (attendance, reports,
+   scanner...). Guarded so the main PAGE handler never double-installs. */
+(function(){
+  if(window.__ipsSpinnerInstalled)return;
+  window.__ipsSpinnerInstalled=true;
+  function overlay(){var o=document.getElementById('ipsProcessingOverlay');
+    if(!o){o=document.createElement('div');o.id='ipsProcessingOverlay';
+      o.setAttribute('role','status');o.setAttribute('aria-label','Processing');
+      o.innerHTML='<div class="ips-processing-card"><div class="ips-spinner ips-spinner-large" aria-hidden="true"></div><div>Processing…</div></div>';
+      document.body.appendChild(o);}return o;}
+  function show(){overlay().classList.add('ips-show');
+    window.clearTimeout(window.__ipsOverlayTimer);
+    window.__ipsOverlayTimer=window.setTimeout(function(){
+      var o=document.getElementById('ipsProcessingOverlay');
+      if(o)o.classList.remove('ips-show');},8000);}
+  window.ipsShowProcessing=show;
+  window.addEventListener('pageshow',function(){
+    var o=document.getElementById('ipsProcessingOverlay');
+    if(o)o.classList.remove('ips-show');});
+  document.addEventListener('click',function(event){
+    var el=event.target.closest &&
+      event.target.closest('button,a,summary,.ips-dashboard-shortcut');
+    if(!el||el.disabled)return;
+    el.classList.add('ips-tap-processing');el.setAttribute('aria-busy','true');
+    var sp=null;
+    if(!(el.querySelector&&el.querySelector(':scope > .ips-spinner'))){
+      sp=document.createElement('span');sp.className='ips-spinner';
+      sp.setAttribute('aria-hidden','true');el.insertBefore(sp,el.firstChild);}
+    var link=el.closest('a[href]');var href=link?(link.getAttribute('href')||''):'';
+    var navigates=link&&href&&href.charAt(0)!=='#'&&
+      href.indexOf('javascript:')!==0&&link.target!=='_blank'&&
+      !link.hasAttribute('download');
+    var submits=el.tagName==='BUTTON'&&el.type==='submit'&&el.form;
+    if(navigates||submits)show();
+    if(!navigates&&!submits)window.setTimeout(function(){
+      el.classList.remove('ips-tap-processing');el.removeAttribute('aria-busy');
+      if(sp)sp.remove();},900);
+  },true);
+  document.addEventListener('submit',function(){show();},true);
+})();
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
     navigator.serviceWorker.register("/service-worker.js")
@@ -1054,7 +1121,14 @@ if ("serviceWorker" in navigator) {
           window.location.href = "/offline-work-v2?pending=1";
         });
       }
-      banner.textContent = "Pending work could not sync: " + (notice.reason || "waiting to sync") +
+      var reason = notice.reason || "waiting to sync";
+      // V39: a notice stored while an item said "Syncing" must not stay
+      // stuck on that word forever. If it is older than the sync timeout,
+      // the attempt was interrupted/timed out; say so and offer retry.
+      if (/: Syncing$/.test(reason) && notice.at && Date.now() - notice.at > 20000) {
+        reason = reason.replace(/: Syncing$/, ": previous sync timed out or was interrupted");
+      }
+      banner.textContent = "Pending work could not sync: " + reason +
         ". Tap here to fix, retry or delete it.";
       banner.hidden = false;
     } else if (banner) {
@@ -1630,7 +1704,7 @@ def setup():
         con.execute("""
             CREATE TABLE IF NOT EXISTS parking_observations (
                 id BIGSERIAL PRIMARY KEY,
-                observation_type TEXT NOT NULL CHECK (observation_type IN ('without_ticket', 'wrong_parking')),
+                observation_type TEXT NOT NULL CHECK (observation_type IN ('without_ticket', 'wrong_parking', 'wrong_unknown_vehicle')),
                 plate_number TEXT NOT NULL,
                 plate_code TEXT NOT NULL DEFAULT '',
                 emirate TEXT NOT NULL DEFAULT '',
@@ -1659,6 +1733,16 @@ def setup():
         con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS photo_bytes BYTEA")
         con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS photo_mime TEXT")
         con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS photo_filename TEXT")
+        # V39: Wrong / Unknown Vehicle Parked (non-guest vehicle left in the
+        # hotel parking). Own observation type + brand/colour/found columns;
+        # no ticket or guest is ever required for it.
+        con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS car_brand TEXT NOT NULL DEFAULT ''")
+        con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS car_color TEXT NOT NULL DEFAULT ''")
+        con.execute("ALTER TABLE parking_observations ADD COLUMN IF NOT EXISTS found_at TIMESTAMPTZ")
+        con.execute("ALTER TABLE parking_observations DROP CONSTRAINT IF EXISTS parking_observations_observation_type_check")
+        con.execute("""ALTER TABLE parking_observations
+            ADD CONSTRAINT parking_observations_observation_type_check
+            CHECK (observation_type IN ('without_ticket', 'wrong_parking', 'wrong_unknown_vehicle'))""")
         # Staging's pre-existing table has NOT NULL photo columns with no
         # default, so a no-photo observation insert failed sync with
         # NotNullViolation on photo_filename. Give safe defaults and drop
@@ -2226,7 +2310,7 @@ html.ips-auth-blocked #ipsSplash{display:flex!important}</style>
         headers:{"Content-Type":"application/x-www-form-urlencoded"},
         body: body.toString()}).catch(function(){}).then(finish);
     } catch (_) { finish(); }
-    setTimeout(finish, 2500);
+    setTimeout(finish, 1800);
   }
   /* BFCache restore (back/reopen snapshot) after logout: the
      logged-out flag is set by the logout tap and by the login
@@ -3659,6 +3743,40 @@ button:disabled{opacity:.55}
 details.ips-corner-menu{background:transparent!important;background-image:none!important;box-shadow:none!important;padding:0!important}
 .ips-corner-menu>summary{background-color:#173e5c!important;color:#fff!important;border:3px solid #fff!important}
 /* END IPS PROFESSIONAL DEPTH + CLEAR SELECTION LAYER V2 */
+/* ===== V39 circular processing spinner (Aamir): jo bhi feature/option
+   select karo, ek circular daira ghoome. ONLY the small spinner element
+   rotates (transform on 18px, contain:strict) — the button itself keeps
+   the static light blue/green tap colour, no shimmer/gradient repaint,
+   so no ghost/double text. This layer is after the V34 phone
+   animation:none layer and wins by specificity + !important. ===== */
+@keyframes ips-spin{to{transform:rotate(360deg)}}
+.ips-spinner{display:inline-block!important;width:18px;height:18px;flex:none;
+ box-sizing:border-box;border-radius:50%;vertical-align:-3px;margin-right:8px;
+ border:3px solid rgba(148,184,214,.55);border-top-color:#173e5c;
+ border-right-color:#2fae5f;border-bottom-color:#fff;contain:strict;will-change:transform;
+ animation:ips-spin .7s linear infinite!important;transition:none!important}
+.ips-spinner-large{width:44px;height:44px;border-width:5px;margin:0;
+ border-color:rgba(255,255,255,.35);border-top-color:#fff;border-right-color:#7fd6a4}
+.ips-tap-processing{position:relative!important}
+.ips-corner-menu>summary .ips-spinner{position:absolute;inset:0;margin:auto;
+ border-color:rgba(255,255,255,.4);border-top-color:#fff;border-right-color:#7fd6a4}
+#ipsProcessingOverlay{position:fixed;inset:0;z-index:2999;display:none;
+ align-items:center;justify-content:center;background:rgba(16,43,70,.45)}
+#ipsProcessingOverlay.ips-show{display:flex}
+#ipsProcessingOverlay .ips-processing-card{background:#173e5c;color:#fff;
+ border-radius:16px;padding:22px 30px;display:flex;flex-direction:column;
+ align-items:center;gap:12px;font-family:Arial,sans-serif;font-weight:800;
+ font-size:15px;box-shadow:0 10px 30px rgba(16,43,70,.35)}
+@media(prefers-reduced-motion:reduce){.ips-spinner{animation-duration:1.6s!important}}
+/* V40 clock/scroll ghost: clock is a static solid card, repaint contained,
+   no shadow/transform/text-shadow; JS skips ticking while scrolling. */
+.ips-dubai-clock{background-color:#173e5c!important;background-image:none!important;
+ box-shadow:none!important;transform:none!important;contain:layout paint}
+.ips-dubai-clock-time,.ips-dubai-clock-date{text-shadow:none!important;
+ font-variant-numeric:tabular-nums}
+@media(max-width:800px){*{text-shadow:none!important}
+ .box,.stat,.user-welcome,.ips-dubai-clock{contain:layout paint}}
+
 
 </style>
 
@@ -3672,16 +3790,24 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
  style="width:92px;height:92px;object-fit:contain;background:#fff;border-radius:18px;padding:8px">
 <div style="font-size:22px;font-weight:800">Vehicle Tracking System</div>
 <div style="font-size:12px;letter-spacing:1.6px;opacity:.85">INTEGRATED PARKING SERVICES · UAE</div>
+<div class="ips-spinner ips-spinner-large" aria-hidden="true"></div>
 <div style="font-size:15px;font-weight:700">Loading…</div>
 </div>
 <script>
-(function(){function hide(){var s=document.getElementById("ipsSplash");
- if(window.__ipsAuthBlocked)return;
- if(s)s.style.display="none";document.body.style.background="";document.documentElement.style.background="";}
+(function(){/* V40: splash hard-hides within 2s even if the server is
+ slow or the auth guard is redirecting. Auth-blocked CSS keeps every
+ dashboard element hidden, so hiding the splash shows navy only,
+ never the dashboard. */
+ function hide(force){var s=document.getElementById("ipsSplash");
+  if(window.__ipsAuthBlocked && !force)return;
+  if(s){s.style.display="none";s.remove();}
+  document.body.style.background="";document.documentElement.style.background="";}
  if(document.readyState==="loading")
-  document.addEventListener("DOMContentLoaded",hide);else hide();
- if(window.requestAnimationFrame)requestAnimationFrame(function(){requestAnimationFrame(hide);});
- setTimeout(hide,900);})();
+  document.addEventListener("DOMContentLoaded",function(){hide(false);});
+ else hide(false);
+ if(window.requestAnimationFrame)requestAnimationFrame(function(){requestAnimationFrame(function(){hide(false);});});
+ setTimeout(function(){hide(false);},900);
+ setTimeout(function(){hide(true);},2000);})();
 </script>
 <div class="box">
 <header class="brand-header">
@@ -3766,7 +3892,13 @@ Remember me on this device</label>
   if(!timeNode||!dateNode)return;
   const timeFormat=new Intl.DateTimeFormat('en-AE',{timeZone:'Asia/Dubai',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:true});
   const dateFormat=new Intl.DateTimeFormat('en-AE',{timeZone:'Asia/Dubai',weekday:'long',day:'2-digit',month:'long',year:'numeric'});
-  function updateDubaiClock(){const now=new Date();timeNode.textContent=timeFormat.format(now);dateNode.textContent=dateFormat.format(now);}
+  let ipsLastScroll=0;window.addEventListener('scroll',function(){ipsLastScroll=Date.now();},{passive:true});
+  function updateDubaiClock(){if(document.hidden)return;
+   if(Date.now()-ipsLastScroll<350)return; /* no repaint ghost mid-scroll */
+   const now=new Date();const t=timeFormat.format(now);
+   if(timeNode.textContent!==t)timeNode.textContent=t;
+   const d=dateFormat.format(now);
+   if(dateNode.textContent!==d)dateNode.textContent=d;}
   updateDubaiClock();window.setInterval(updateDubaiClock,1000);
 })();
 </script>
@@ -4982,19 +5114,55 @@ function ipsToggleRecordRow(button, rowClass){
   document.addEventListener('input',function(event){
     if(event.target && event.target.matches('input:not([type=checkbox]):not([type=radio]),textarea')) markField(event.target);
   });
+  window.__ipsSpinnerInstalled=true;
+  function ipsSpinnerOverlay(){
+    var o=document.getElementById('ipsProcessingOverlay');
+    if(!o){o=document.createElement('div');o.id='ipsProcessingOverlay';
+      o.setAttribute('role','status');o.setAttribute('aria-label','Processing');
+      o.innerHTML='<div class="ips-processing-card"><div class="ips-spinner ips-spinner-large" aria-hidden="true"></div><div>Processing…</div></div>';
+      document.body.appendChild(o);}
+    return o;
+  }
+  function ipsShowProcessing(){ipsSpinnerOverlay().classList.add('ips-show');
+    window.clearTimeout(window.__ipsOverlayTimer);
+    window.__ipsOverlayTimer=window.setTimeout(function(){
+      var o=document.getElementById('ipsProcessingOverlay');
+      if(o)o.classList.remove('ips-show');},8000);}
+  window.ipsShowProcessing=ipsShowProcessing;
+  window.addEventListener('pageshow',function(){
+    var o=document.getElementById('ipsProcessingOverlay');
+    if(o)o.classList.remove('ips-show');});
+  function ipsAddSpinner(el){
+    if(el.querySelector && el.querySelector(':scope > .ips-spinner'))return null;
+    var sp=document.createElement('span');
+    sp.className='ips-spinner';sp.setAttribute('aria-hidden','true');
+    el.insertBefore(sp,el.firstChild);return sp;
+  }
+  window.ipsAddSpinner=ipsAddSpinner;
   document.addEventListener('click',function(event){
     const el=event.target.closest &&
       event.target.closest('button,a,summary,.ips-dashboard-shortcut');
     if(!el || el.disabled) return;
     el.classList.add('ips-tap-processing');
     el.setAttribute('aria-busy','true');
-    window.setTimeout(function(){
+    const spinner=ipsAddSpinner(el);
+    // Page-load navigation: circular overlay until the next page paints.
+    const link=el.closest('a[href]');
+    const href=link ? (link.getAttribute('href')||'') : '';
+    const navigates=link && href && href.charAt(0)!=='#' &&
+      !href.startsWith('javascript:') && link.target!=='_blank' &&
+      !link.hasAttribute('download');
+    const submits=el.tagName==='BUTTON' && el.type==='submit' && el.form;
+    if(navigates || submits) ipsShowProcessing();
+    if(!navigates && !submits) window.setTimeout(function(){
       el.classList.remove('ips-tap-processing');
       el.removeAttribute('aria-busy');
+      if(spinner)spinner.remove();
     },900);
   },true);
   document.addEventListener('submit',function(event){
     const form=event.target;
+    if(form && form.dataset.noProcessing!=='true') ipsShowProcessing();
     if(!form || form.id==='loginForm' || form.dataset.noProcessing==='true') return;
     if(form.method && form.method.toLowerCase()==='get') return;
     const button=event.submitter || form.querySelector('button[type=submit],button:not([type])');
@@ -5003,6 +5171,7 @@ function ipsToggleRecordRow(button, rowClass){
     button.dataset.ipsBusy='true';
     button.dataset.ipsOriginalText=button.textContent.trim();
     button.textContent='Processing...';
+    ipsAddSpinner(button);
     button.classList.add('ips-processing');
     button.setAttribute('aria-busy','true');
     button.disabled=true;
@@ -13055,7 +13224,7 @@ def parking_monitoring():
                 return "Access denied. Manual parking observation permission required.", 403
             observation_type = request.form.get("observation_type", "").strip()
             plate = request.form.get("plate_number", "").strip()[:40]
-            if observation_type not in ("without_ticket", "wrong_parking") or not plate:
+            if observation_type not in ("without_ticket", "wrong_parking", "wrong_unknown_vehicle") or not plate:
                 return "Select an observation type and enter the vehicle plate number.", 400
             fields = {
                 "plate_code": request.form.get("plate_code", "").strip()[:20],
@@ -13109,7 +13278,7 @@ def parking_monitoring():
                 without_ticket.append(row)
         wrong_observations = con.execute("""
             SELECT * FROM parking_observations
-            WHERE status='active' AND observation_type='wrong_parking'
+            WHERE status='active' AND observation_type IN ('wrong_parking','wrong_unknown_vehicle')
             ORDER BY observed_at DESC LIMIT 300
         """).fetchall() if has_permission("view_wrong_parking") else []
         manual_without_ticket = con.execute("""
@@ -13129,14 +13298,14 @@ def parking_monitoring():
         <p><a href='/'>← Dashboard</a></p><h2>Long Parking &amp; Vehicle Observation</h2>
         <p class=muted>Verified receiving records and manually observed vehicles are shown separately. A manual observation does not create a hotel vehicle receiving record.</p>
         {% if can_record %}<div class=panel><h3>Record manually observed vehicle</h3><form method=post><div class=grid>
-        <select name=observation_type required><option value=''>Observation Type</option><option value=without_ticket>Without Ticket</option><option value=wrong_parking>Wrong Parking</option></select>
+        <select name=observation_type required><option value=''>Observation Type</option><option value=without_ticket>Without Ticket</option><option value=wrong_parking>Wrong Parking</option><option value=wrong_unknown_vehicle>Wrong / Unknown Vehicle Parked (Non-Guest)</option></select>
         <input name=plate_number placeholder='Plate number' required maxlength=40><input name=plate_code placeholder='Plate code'><input name=emirate placeholder='Emirate'>
         <input name=vehicle_description placeholder='Vehicle make / colour'><input name=room_number placeholder='Room number'><input name=guest_name placeholder='Guest name'><input name=contact_number placeholder='Contact number'><input name=parking_location placeholder='Parking location'>
         </div><textarea name=notes placeholder='Observation details / remarks' maxlength=1000></textarea><button type=submit>Save Manual Observation</button></form></div>{% endif %}
         {% if can_long %}<div class=panel><h3>Long Parking — 7 / 15 Days</h3><div class=tablewrap><table><tr><th>Age</th><th>Ticket</th><th>Plate</th><th>Room / Guest</th><th>Location</th><th>Received</th><th>Receiving Staff</th><th>Alert</th></tr>
         {% for v in long_parking %}<tr><td class={{'alert15' if v['parking_age_days']>=15 else 'alert7'}}>{{v['parking_age_days']}} days</td><td>{{v['ticket_number']}}</td><td>{{v['plate_number']}} {{v['plate_code']}}<br>{{v['emirate']}}</td><td>{{v['room_number'] or '-'}} / {{v['guest_name'] or '-'}}</td><td>{{v['parking_location'] or '-'}}</td><td>{{v['received_time']}}</td><td>{{v['received_staff_name'] or '-'}}</td><td>{% if v['parking_age_days']>=15 %}<span class='tag danger'>15-DAY ALERT</span>{% else %}<span class=tag>7-DAY ALERT</span>{% endif %}</td></tr>{% else %}<tr><td colspan=8>No long-parking vehicles.</td></tr>{% endfor %}</table></div></div>{% endif %}
         {% if can_without %}<div class=panel><h3>Verified Receiving — Without Ticket</h3><div class=tablewrap><table><tr><th>Ticket Ref</th><th>Plate</th><th>Guest / Room</th><th>Received</th><th>Staff</th><th>Status</th></tr>{% for v in without_ticket %}<tr><td>{{v['ticket_number']}}</td><td>{{v['plate_number']}} {{v['plate_code']}}</td><td>{{v['guest_name'] or '-'}} / {{v['room_number'] or '-'}}</td><td>{{v['received_time']}}</td><td>{{v['received_staff_name'] or '-'}}</td><td>{{'Delivered' if v['delivery_time'] else 'Pending'}}</td></tr>{% else %}<tr><td colspan=6>No verified without-ticket receiving records.</td></tr>{% endfor %}</table></div></div>{% endif %}
-        {% if can_wrong %}<div class=panel><h3>Manual Wrong Parking Observations</h3><div class=tablewrap><table><tr><th>Plate</th><th>Room / Guest / Contact</th><th>Location / Notes</th><th>Observed</th><th>Entered By</th><th>Action</th></tr>{% for o in wrong_observations %}<tr><td>{{o['plate_number']}} {{o['plate_code']}}<br>{{o['emirate']}}<br>{{o['vehicle_description']}}</td><td>{{o['room_number'] or '-'}} / {{o['guest_name'] or '-'}} / {{o['contact_number'] or '-'}}</td><td>{{o['parking_location'] or '-'}}<br>{{o['notes'] or '-'}}{% if o.get('police_reported') %}<br><b>DUBAI POLICE REPORTED</b><br>Police Ref: {{o.get('police_report_reference') or '-'}}{% endif %}</td><td>{{o['observed_at']}}</td><td>{{o['created_by']}} ({{o['created_role']}})</td><td>{% if can_resolve %}<form method=post action='/resolve_parking_observation/{{o['id']}}'><input name=resolution_note placeholder='Resolution note' required minlength=3><button type=submit>Resolve</button></form>{% else %}-{% endif %}</td></tr>{% else %}<tr><td colspan=6>No active wrong-parking observations.</td></tr>{% endfor %}</table></div></div>{% endif %}
+        {% if can_wrong %}<div class=panel><h3>Wrong Parking / Wrong-Unknown Vehicle Observations</h3><div class=tablewrap><table><tr><th>Plate</th><th>Room / Guest / Contact</th><th>Location / Notes</th><th>Observed</th><th>Entered By</th><th>Action</th></tr>{% for o in wrong_observations %}<tr><td>{{o['plate_number']}} {{o['plate_code']}}<br>{{o['emirate']}}<br>{{o['vehicle_description']}}</td><td>{{o['room_number'] or '-'}} / {{o['guest_name'] or '-'}} / {{o['contact_number'] or '-'}}</td><td>{{o['parking_location'] or '-'}}<br>{{o['notes'] or '-'}}{% if o.get('police_reported') %}<br><b>DUBAI POLICE REPORTED</b><br>Police Ref: {{o.get('police_report_reference') or '-'}}{% endif %}</td><td>{{o['observed_at']}}</td><td>{{o['created_by']}} ({{o['created_role']}})</td><td>{% if can_resolve %}<form method=post action='/resolve_parking_observation/{{o['id']}}'><input name=resolution_note placeholder='Resolution note' required minlength=3><button type=submit>Resolve</button></form>{% else %}-{% endif %}</td></tr>{% else %}<tr><td colspan=6>No active wrong-parking observations.</td></tr>{% endfor %}</table></div></div>{% endif %}
         {% if can_without %}<div class=panel><h3>Manual Without Ticket Observations</h3><div class=tablewrap><table><tr><th>Plate</th><th>Room / Guest / Contact</th><th>Location / Notes</th><th>Observed</th><th>Entered By</th><th>Action</th></tr>{% for o in manual_without_ticket %}<tr><td>{{o['plate_number']}} {{o['plate_code']}}<br>{{o['emirate']}}<br>{{o['vehicle_description']}}</td><td>{{o['room_number'] or '-'}} / {{o['guest_name'] or '-'}} / {{o['contact_number'] or '-'}}</td><td>{{o['parking_location'] or '-'}}<br>{{o['notes'] or '-'}}</td><td>{{o['observed_at']}}</td><td>{{o['created_by']}} ({{o['created_role']}})</td><td>{% if can_resolve %}<form method=post action='/resolve_parking_observation/{{o['id']}}'><input name=resolution_note placeholder='Resolution note' required minlength=3><button type=submit>Resolve</button></form>{% else %}-{% endif %}</td></tr>{% else %}<tr><td colspan=6>No active without-ticket observations.</td></tr>{% endfor %}</table></div></div>{% endif %}
         <div class=panel><h3>Alert History</h3><div class=tablewrap><table><tr><th>Alert</th><th>Ticket / Plate</th><th>Room</th><th>Age at alert</th><th>Created</th></tr>{% for a in alert_history %}<tr><td>{{a['alert_type'].replace('_',' ').upper()}}</td><td>{{a['ticket_number']}} / {{a['plate_number']}}</td><td>{{a['room_number'] or '-'}}</td><td>{{a['age_days']}} days</td><td>{{a['created_at']}}</td></tr>{% else %}<tr><td colspan=5>No alerts generated yet.</td></tr>{% endfor %}</table></div></div>
         </div></body></html>"""
@@ -13179,7 +13348,8 @@ def resolve_parking_observation(observation_id):
                         observation_id, {"observation_type": row["observation_type"],
                                          "plate_number": row["plate_number"], "resolution_note": note})
         con.commit()
-        return redirect("/parking_monitoring")
+        target = request.referrer or ""
+        return redirect("/vehicle_observation" if "/vehicle_observation" in target else "/parking_monitoring")
     except Exception:
         con.rollback()
         raise
@@ -13291,7 +13461,7 @@ def short_time_waiting():
         <style>body{margin:0;padding:14px;background:#eef3f7;color:#183047;font-family:Arial,sans-serif}.wrap{max-width:1050px;margin:auto}.panel{background:#fff;padding:17px;margin:13px 0;border:1px solid #dce6ee;border-radius:14px;box-shadow:0 6px 18px #102b4610}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:9px}input,select,textarea,button{box-sizing:border-box;width:100%;padding:11px;margin:5px 0;border:1px solid #cbd5e1;border-radius:8px}button{background:#173e5c;color:#fff;border:0;font-weight:bold}table{width:100%;border-collapse:collapse;min-width:760px}th,td{padding:9px;border-bottom:1px solid #e5edf3;text-align:left;font-size:13px;vertical-align:top}th{background:#173e5c;color:#fff}.tablewrap{overflow:auto}.muted{color:#64748b;font-size:13px}.tag{font-weight:bold;color:#0f766e}.depart{max-width:130px}a{color:#245d89}</style></head><body><main class='wrap'>
         <p><a href='/'>← Dashboard</a></p><h2>SHORT-TIME WAITING</h2><p class='muted'>Separate from normal vehicle receiving and delivery. Departed entries remain in permanent history.</p>
         {% if can_write %}<section class='panel'><h3>New Short-Time Waiting Entry</h3><form method='post'><div class='grid'>
-        <input name='plate_number' placeholder='Plate number' maxlength='40' required><input name='plate_code' placeholder='Plate code' maxlength='20'><input name='emirate' placeholder='Emirate' maxlength='40'>
+        <input name='plate_number' placeholder='Plate number' maxlength='40' required><input name='plate_code' placeholder='Plate code' maxlength='20'><select name='emirate' aria-label='Emirate'><option value=''>Select Emirate</option>{% for e in emirates %}<option value='{{e}}'>{{e}}</option>{% endfor %}</select>
         <input name='vehicle_description' placeholder='Vehicle make / model / colour' maxlength='120'><input name='guest_name' placeholder='Guest name' maxlength='120'><input name='room_number' placeholder='Room number' maxlength='40'><input name='contact_number' placeholder='Contact number' maxlength='40'><input name='parking_location' placeholder='Parking location' maxlength='120'>
         <select name='wait_minutes' required><option value=''>Waiting duration</option>{% for d in durations %}<option value='{{d}}'>{{d}} minutes</option>{% endfor %}</select></div><textarea name='notes' placeholder='Notes (optional)' maxlength='1000'></textarea><button type='submit'>SAVE SHORT-TIME WAITING</button></form></section>{% endif %}
         <section class='panel'><h3>Active Waiting List ({{active_rows|length}})</h3><div class='tablewrap'><table><tr><th>Plate / Vehicle</th><th>Guest / Room / Contact</th><th>Location</th><th>Started</th><th>Expected Departure</th><th>Duration</th><th>Action</th></tr>
@@ -13368,7 +13538,10 @@ def vehicle_observation():
                 return "Vehicle plate number is required.", 400
             plate_code = request.form.get("plate_code", "").strip()[:20]
             emirate = request.form.get("emirate", "").strip()[:40]
-            ticket_number = request.form.get("ticket_number", "").strip()[:80]
+            # V39: Wrong / Unknown Vehicle Parked — non-guest vehicle left in
+            # the hotel parking. No ticket, guest or police reference needed.
+            is_wrong_unknown = request.form.get("observation_kind", "") == "wrong_unknown_vehicle"
+            ticket_number = "" if is_wrong_unknown else request.form.get("ticket_number", "").strip()[:80]
             vehicle_id = None
             if ticket_number:
                 matched = con.execute("""
@@ -13385,27 +13558,59 @@ def vehicle_observation():
                 photo_bytes, photo_mime, photo_filename = photo_bytes or None, photo_mime or None, photo_filename or ""
             except ValueError as exc:
                 return str(exc), 400
+            car_brand = request.form.get("car_brand", "").strip()[:80]
+            car_color = request.form.get("car_color", "").strip()[:60]
+            found_at = request.form.get("found_at", "").strip()[:40] or None
+            description = request.form.get("vehicle_description", "").strip()[:120]
+            if is_wrong_unknown and (car_brand or car_color):
+                description = " — ".join(x for x in (car_brand, car_color) if x)[:120]
             fields = {
-                "vehicle_description": request.form.get("vehicle_description", "").strip()[:120],
-                "room_number": request.form.get("room_number", "").strip()[:40],
-                "guest_name": request.form.get("guest_name", "").strip()[:120],
+                "vehicle_description": description,
+                "room_number": "" if is_wrong_unknown else request.form.get("room_number", "").strip()[:40],
+                "guest_name": "" if is_wrong_unknown else request.form.get("guest_name", "").strip()[:120],
                 "contact_number": request.form.get("contact_number", "").strip()[:40],
                 "parking_location": request.form.get("parking_location", "").strip()[:120],
                 "notes": request.form.get("notes", "").strip()[:1000],
-                "police_report_reference": request.form.get("police_report_reference", "").strip()[:120],
+                "police_report_reference": "" if is_wrong_unknown else request.form.get("police_report_reference", "").strip()[:120],
             }
-            row = con.execute("""
-                INSERT INTO parking_observations
-                    (observation_type, plate_number, plate_code, emirate, vehicle_description,
-                     room_number, guest_name, contact_number, parking_location, notes,
-                     created_by, created_role, police_reported, police_report_reference,
-                     vehicle_id, photo_bytes, photo_mime, photo_filename)
-                VALUES ('wrong_parking', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?, ?, ?, ?)
-                RETURNING id
-            """, (plate, plate_code, emirate, fields["vehicle_description"], fields["room_number"],
-                  fields["guest_name"], fields["contact_number"], fields["parking_location"],
-                  fields["notes"], session.get("user", ""), session.get("role", ""),
-                  fields["police_report_reference"], vehicle_id, photo_bytes, photo_mime, photo_filename)).fetchone()
+            # car_brand/car_color/found_at columns are added by setup(); if a
+            # legacy schema lacks them, keep the values in description/notes.
+            extra_cols = con.execute("""
+                SELECT COUNT(*) AS n FROM information_schema.columns
+                WHERE table_schema='public' AND table_name='parking_observations'
+                  AND column_name IN ('car_brand','car_color','found_at')
+            """).fetchone()
+            has_extra = bool(extra_cols and extra_cols["n"] == 3)
+            obs_type = "wrong_unknown_vehicle" if is_wrong_unknown else "wrong_parking"
+            police_flag = "FALSE" if is_wrong_unknown else "TRUE"
+            if has_extra:
+                row = con.execute(f"""
+                    INSERT INTO parking_observations
+                        (observation_type, plate_number, plate_code, emirate, vehicle_description,
+                         room_number, guest_name, contact_number, parking_location, notes,
+                         created_by, created_role, police_reported, police_report_reference,
+                         vehicle_id, photo_bytes, photo_mime, photo_filename,
+                         car_brand, car_color, found_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {police_flag}, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz)
+                    RETURNING id
+                """, (obs_type, plate, plate_code, emirate, fields["vehicle_description"], fields["room_number"],
+                      fields["guest_name"], fields["contact_number"], fields["parking_location"],
+                      fields["notes"], session.get("user", ""), session.get("role", ""),
+                      fields["police_report_reference"], vehicle_id, photo_bytes, photo_mime, photo_filename,
+                      car_brand, car_color, found_at)).fetchone()
+            else:
+                row = con.execute(f"""
+                    INSERT INTO parking_observations
+                        (observation_type, plate_number, plate_code, emirate, vehicle_description,
+                         room_number, guest_name, contact_number, parking_location, notes,
+                         created_by, created_role, police_reported, police_report_reference,
+                         vehicle_id, photo_bytes, photo_mime, photo_filename)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {police_flag}, ?, ?, ?, ?, ?)
+                    RETURNING id
+                """, (obs_type, plate, plate_code, emirate, fields["vehicle_description"], fields["room_number"],
+                      fields["guest_name"], fields["contact_number"], fields["parking_location"],
+                      fields["notes"], session.get("user", ""), session.get("role", ""),
+                      fields["police_report_reference"], vehicle_id, photo_bytes, photo_mime, photo_filename)).fetchone()
 
             if vehicle_id:
                 event_details = {
@@ -13427,34 +13632,42 @@ def vehicle_observation():
             write_audit_log(con, "vehicle_observation_police_report_recorded", "success",
                             "parking_observation", row["id"],
                             {"plate_number": plate, "vehicle_id": vehicle_id,
+                             "observation_type": obs_type,
                              "police_report_reference_present": bool(fields["police_report_reference"]),
                              "photo_attached": bool(photo_bytes)})
             con.commit()
             return redirect("/vehicle_observation")
 
         rows = con.execute("""
-            SELECT id, vehicle_id, plate_number, plate_code, emirate, vehicle_description,
+            SELECT id, vehicle_id, observation_type, status, plate_number, plate_code, emirate, vehicle_description,
                    room_number, guest_name, contact_number, parking_location, notes,
                    observed_at, created_by, created_role, police_report_reference,
                    (photo_bytes IS NOT NULL) AS photo_available
             FROM parking_observations
-            WHERE police_reported=TRUE
+            WHERE police_reported=TRUE OR observation_type='wrong_unknown_vehicle'
             ORDER BY observed_at DESC, id DESC LIMIT 200
         """).fetchall()
         page = """<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Vehicle Observation | IPS</title>
         <style>body{margin:0;padding:14px;background:#eef3f7;color:#183047;font-family:Arial,sans-serif}.wrap{max-width:1050px;margin:auto}.panel{background:#fff;padding:17px;margin:13px 0;border:1px solid #dce6ee;border-radius:14px;box-shadow:0 6px 18px #102b4610}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:9px}input,textarea,button{box-sizing:border-box;width:100%;padding:11px;margin:5px 0;border:1px solid #cbd5e1;border-radius:8px}button,.police-link{display:block;text-align:center;padding:13px;background:#173e5c;color:#fff;border:0;border-radius:8px;text-decoration:none;font-weight:bold}.police-link{background:#0b6b4b;margin:10px 0}table{width:100%;border-collapse:collapse;min-width:850px}th,td{padding:9px;border-bottom:1px solid #e5edf3;text-align:left;font-size:13px;vertical-align:top}th{background:#173e5c;color:#fff}.tablewrap{overflow:auto}.muted{color:#64748b;font-size:13px}label{display:block;font-size:13px;font-weight:bold;margin-top:8px}</style></head><body><main class='wrap'>
         <p><a href='/'>← Dashboard</a> · <a href='/parking_monitoring'>Parking Monitoring</a></p><h2>VEHICLE OBSERVATION</h2>
+        {% if can_record %}<section class='panel'><h3>Wrong / Unknown Vehicle Parked (Non-Guest)</h3><p class='muted'>For a vehicle that is not a hotel guest vehicle — someone parked it in the hotel parking and left. No ticket and no guest details are required. Resolve it when the vehicle is removed.</p><form method='post' enctype='multipart/form-data'><input type='hidden' name='observation_kind' value='wrong_unknown_vehicle'><div class='grid'>
+        <input name='plate_number' placeholder='Vehicle plate number' maxlength='40' required><input name='plate_code' placeholder='Plate code' maxlength='20'><select name='emirate' aria-label='Emirate'><option value=''>Select Emirate</option>{% for e in emirates %}<option value='{{e}}'>{{e}}</option>{% endfor %}</select>
+        <input name='car_brand' placeholder='Car brand / type' maxlength='80'><input name='car_color' placeholder='Car colour' maxlength='60'><input name='parking_location' placeholder='Parking location where found' maxlength='120'>
+        <label>Date / time found<input type='datetime-local' name='found_at'></label>
+        </div><label>Photo evidence (optional, JPG / PNG / WebP, max 5 MB)</label><input type='file' name='observation_photo' accept='image/jpeg,image/png,image/webp'><textarea name='notes' placeholder='Notes — where found, condition, any detail' maxlength='1000'></textarea><button type='submit'>SAVE WRONG / UNKNOWN VEHICLE</button></form></section>{% endif %}
         <section class='panel'><h3>Step 1 — Report to Dubai Police</h3><p class='muted'>Open the official Dubai Police services page. Choose “Report a Vehicle or Driver” and then the vehicle obstruction service. Submit the report in Dubai Police first, then return here to save the IPS record.</p><a class='police-link' href='{{police_url}}' target='_blank' rel='noopener noreferrer'>OPEN OFFICIAL DUBAI POLICE SERVICES ↗</a><p class='muted'>The official website currently lists “Report a Vehicle or Driver”; a direct public deep link for the exact in-app obstruction form could not be verified.</p></section>
         {% if can_record %}<section class='panel'><h3>Step 2 — Record the Police Report in IPS</h3><form method='post' enctype='multipart/form-data'><div class='grid'>
         <input name='plate_number' placeholder='Vehicle plate number' maxlength='40' required><input name='plate_code' placeholder='Plate code' maxlength='20'><input name='emirate' placeholder='Emirate' maxlength='40'><input name='ticket_number' placeholder='IPS ticket number (optional; links vehicle history)' maxlength='80'>
         <input name='vehicle_description' placeholder='Vehicle make / colour' maxlength='120'><input name='room_number' placeholder='Room number' maxlength='40'><input name='guest_name' placeholder='Guest name' maxlength='120'><input name='contact_number' placeholder='Contact number' maxlength='40'><input name='parking_location' placeholder='Observation location' maxlength='120'><input name='police_report_reference' placeholder='Dubai Police reference number (if provided)' maxlength='120'>
         </div><label>Photo evidence (optional, JPG / PNG / WebP, max 5 MB)</label><input type='file' name='observation_photo' accept='image/jpeg,image/png,image/webp'><textarea name='notes' placeholder='Observation / police report notes' maxlength='1000'></textarea><button type='submit'>SAVE VEHICLE OBSERVATION</button></form></section>{% endif %}
-        <section class='panel'><h3>Saved Police Vehicle Observations</h3><div class='tablewrap'><table><tr><th>Observed</th><th>Vehicle / Guest</th><th>Location / Notes</th><th>Police Reference</th><th>Staff</th><th>History / Photo</th></tr>
-        {% for r in rows %}<tr><td>{{r['observed_at']}}</td><td>{{r['plate_number']}} {{r['plate_code'] or ''}}<br>{{r['emirate'] or ''}}<br>{{r['vehicle_description'] or ''}}<br>{{r['guest_name'] or '-'}} / {{r['room_number'] or '-'}}</td><td>{{r['parking_location'] or '-'}}<br>{{r['notes'] or '-'}}</td><td>{{r['police_report_reference'] or '-'}}</td><td>{{r['created_by']}} ({{r['created_role']}})</td><td>{% if r['vehicle_id'] and has_history %}<a href='/vehicle_history/{{r['vehicle_id']}}'>Vehicle History</a>{% endif %}{% if r['photo_available'] and can_view_photos %}<br><a href='/vehicle_observation_photo/{{r['id']}}'>View Photo</a>{% elif r['photo_available'] %}<br><span class='muted'>Photo restricted</span>{% endif %}</td></tr>{% else %}<tr><td colspan='6'>No police vehicle observations saved yet.</td></tr>{% endfor %}</table></div></section>
+        <section class='panel'><h3>Saved Vehicle Observations</h3><div class='tablewrap'><table><tr><th>Observed</th><th>Type / Status</th><th>Vehicle / Guest</th><th>Location / Notes</th><th>Police Reference</th><th>Staff</th><th>History / Photo / Resolve</th></tr>
+        {% for r in rows %}<tr><td>{{r['observed_at']}}</td><td>{% if r['observation_type']=='wrong_unknown_vehicle' %}<b>Wrong / Unknown Vehicle</b>{% else %}Police Observation{% endif %}<br>{{r['status'] or 'active'}}</td><td>{{r['plate_number']}} {{r['plate_code'] or ''}}<br>{{r['emirate'] or ''}}<br>{{r['vehicle_description'] or ''}}<br>{{r['guest_name'] or '-'}} / {{r['room_number'] or '-'}}</td><td>{{r['parking_location'] or '-'}}<br>{{r['notes'] or '-'}}</td><td>{{r['police_report_reference'] or '-'}}</td><td>{{r['created_by']}} ({{r['created_role']}})</td><td>{% if r['vehicle_id'] and has_history %}<a href='/vehicle_history/{{r['vehicle_id']}}'>Vehicle History</a>{% endif %}{% if r['photo_available'] and can_view_photos %}<br><a href='/vehicle_observation_photo/{{r['id']}}'>View Photo</a>{% elif r['photo_available'] %}<br><span class='muted'>Photo restricted</span>{% endif %}{% if r['status']=='active' and can_resolve %}<form method='post' action='/resolve_parking_observation/{{r['id']}}'><input name='resolution_note' placeholder='Removed / resolved note' required minlength='3'><button type='submit'>Resolve — Vehicle Removed</button></form>{% endif %}</td></tr>{% else %}<tr><td colspan='7'>No vehicle observations saved yet.</td></tr>{% endfor %}</table></div></section>
         <p><a href='/'>Back to Dashboard</a></p></main></body></html>"""
         return render_template_string(page, rows=rows, can_record=can_record,
                                       has_history=has_permission("view_all_vehicles"),
                                       can_view_photos=has_permission("view_vehicle_photos"),
+                                      can_resolve=has_permission("resolve_parking_observation"),
+                                      emirates=["Dubai","Abu Dhabi","Sharjah","Ajman","Umm Al Quwain","Ras Al Khaimah","Fujairah","Saudi Arabia","Qatar","Oman","Bahrain","Kuwait"],
                                       police_url=DUBAI_POLICE_VEHICLE_OBSTRUCTION_URL)
     except Exception:
         con.rollback()
@@ -13473,7 +13686,7 @@ def vehicle_observation_photo(observation_id):
     try:
         row = con.execute("""
             SELECT photo_bytes, photo_mime FROM parking_observations
-            WHERE id=? AND police_reported=TRUE AND photo_bytes IS NOT NULL
+            WHERE id=? AND (police_reported=TRUE OR observation_type='wrong_unknown_vehicle') AND photo_bytes IS NOT NULL
         """, (observation_id,)).fetchone()
         if not row:
             return "Observation photo not found.", 404
@@ -14663,7 +14876,8 @@ def offline_sync_api():
                 return save_conflict("Vehicle plate number is required.")
             plate_code = str(data.get("plate_code", "")).strip()[:20]
             emirate = str(data.get("emirate", "")).strip()[:40]
-            ticket_number = str(data.get("ticket_number", "")).strip()[:80]
+            is_wrong_unknown = str(data.get("observation_type", "")).strip() == "wrong_unknown_vehicle"
+            ticket_number = "" if is_wrong_unknown else str(data.get("ticket_number", "")).strip()[:80]
             vehicle_id = None
             if ticket_number:
                 matched = con.execute("""
@@ -14673,14 +14887,20 @@ def offline_sync_api():
                 if not matched:
                     return save_conflict("Ticket number and plate do not match an active IPS vehicle record.")
                 vehicle_id = matched["id"]
+            car_brand = str(data.get("car_brand", "")).strip()[:80]
+            car_color = str(data.get("car_color", "")).strip()[:60]
+            found_at = str(data.get("found_at", "")).strip()[:40] or None
+            description = str(data.get("vehicle_description", "")).strip()[:120]
+            if is_wrong_unknown and (car_brand or car_color):
+                description = " — ".join(x for x in (car_brand, car_color) if x)[:120]
             fields = {
-                "vehicle_description": str(data.get("vehicle_description", "")).strip()[:120],
-                "room_number": str(data.get("room_number", "")).strip()[:40],
-                "guest_name": str(data.get("guest_name", "")).strip()[:120],
+                "vehicle_description": description,
+                "room_number": "" if is_wrong_unknown else str(data.get("room_number", "")).strip()[:40],
+                "guest_name": "" if is_wrong_unknown else str(data.get("guest_name", "")).strip()[:120],
                 "contact_number": str(data.get("contact_number", "")).strip()[:40],
                 "parking_location": str(data.get("parking_location", "")).strip()[:120],
                 "notes": str(data.get("notes", "")).strip()[:1000],
-                "police_report_reference": str(data.get("police_report_reference", "")).strip()[:120],
+                "police_report_reference": "" if is_wrong_unknown else str(data.get("police_report_reference", "")).strip()[:120],
             }
             photo_bytes, photo_mime, photo_filename = None, None, ""
             photo = data.get("photo")
@@ -14713,11 +14933,13 @@ def offline_sync_api():
                          room_number, guest_name, contact_number, parking_location, notes,
                          created_by, created_role, police_reported, police_report_reference,
                          vehicle_id, photo_bytes, photo_mime, photo_filename)
-                    VALUES ('wrong_parking', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     RETURNING id
-                """, (plate, plate_code, emirate, fields["vehicle_description"], fields["room_number"],
+                """, ("wrong_unknown_vehicle" if is_wrong_unknown else "wrong_parking",
+                      plate, plate_code, emirate, fields["vehicle_description"], fields["room_number"],
                       fields["guest_name"], fields["contact_number"], fields["parking_location"],
                       fields["notes"], username, str(session.get("role", "")),
+                      not is_wrong_unknown,
                       fields["police_report_reference"], vehicle_id, photo_bytes, photo_mime, photo_filename)).fetchone()
             else:
                 degraded_notes = fields["notes"]
@@ -14732,9 +14954,10 @@ def offline_sync_api():
                         (observation_type, plate_number, plate_code, emirate, vehicle_description,
                          room_number, guest_name, contact_number, parking_location, notes,
                          created_by, created_role)
-                    VALUES ('wrong_parking', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     RETURNING id
-                """, (plate, plate_code, emirate, fields["vehicle_description"], fields["room_number"],
+                """, ("wrong_unknown_vehicle" if is_wrong_unknown else "wrong_parking",
+                      plate, plate_code, emirate, fields["vehicle_description"], fields["room_number"],
                       fields["guest_name"], fields["contact_number"], fields["parking_location"],
                       degraded_notes[:1000], username, str(session.get("role", "")))).fetchone()
             if vehicle_id:
@@ -14764,7 +14987,7 @@ def offline_sync_api():
                 return save_conflict("Parking Observation storage is unavailable.")
             observation_type = str(data.get("observation_type", "")).strip()
             plate = str(data.get("plate_number", "")).strip()[:40]
-            if observation_type not in ("without_ticket", "wrong_parking") or not plate:
+            if observation_type not in ("without_ticket", "wrong_parking", "wrong_unknown_vehicle") or not plate:
                 return save_conflict("Select an observation type and enter a vehicle plate number.")
             fields = {
                 "plate_code": str(data.get("plate_code", "")).strip()[:20],
@@ -15467,6 +15690,7 @@ def offline_feature_snapshot_api():
             manual_types = []
             if has_permission("view_wrong_parking"):
                 manual_types.append("wrong_parking")
+                manual_types.append("wrong_unknown_vehicle")
             if has_permission("view_without_ticket"):
                 manual_types.append("without_ticket")
             if manual_types:
@@ -15482,11 +15706,12 @@ def offline_feature_snapshot_api():
                 """, tuple(manual_types)).fetchall()]
             if extension and extension["n"] == 6:
                 payload["vehicle_observations"] = [dict(r) for r in con.execute("""
-                    SELECT id, vehicle_id, plate_number, plate_code, emirate, vehicle_description,
+                    SELECT id, vehicle_id, observation_type, status, plate_number, plate_code, emirate, vehicle_description,
                            room_number, guest_name, contact_number, parking_location, notes,
                            observed_at, created_by, created_role, police_report_reference,
                            (photo_bytes IS NOT NULL) AS photo_available
-                    FROM parking_observations WHERE police_reported=TRUE
+                    FROM parking_observations
+                    WHERE police_reported=TRUE OR observation_type='wrong_unknown_vehicle'
                     ORDER BY observed_at DESC, id DESC LIMIT 200
                 """).fetchall()]
         # Notifications are cached only for the signed-in role and never include other roles.

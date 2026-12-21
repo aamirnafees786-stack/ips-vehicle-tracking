@@ -1,7 +1,11 @@
 
 /* ===== Online-like Offline Dashboard helpers ===== */
+let ipsLastScrollAt = 0;
+window.addEventListener("scroll", () => { ipsLastScrollAt = Date.now(); }, { passive: true });
 function updateDubaiClock() {
   try {
+    if (document.hidden) return;
+    if (Date.now() - ipsLastScrollAt < 350) return; // no repaint ghost mid-scroll
     const now = new Date();
     const timeFmt = new Intl.DateTimeFormat("en-AE", {
       timeZone: "Asia/Dubai", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true
@@ -11,8 +15,9 @@ function updateDubaiClock() {
     });
     const t = document.getElementById("ipsDubaiClockTime");
     const d = document.getElementById("ipsDubaiClockDate");
-    if (t) t.textContent = timeFmt.format(now);
-    if (d) d.textContent = dateFmt.format(now);
+    const tv = timeFmt.format(now), dv = dateFmt.format(now);
+    if (t && t.textContent !== tv) t.textContent = tv;
+    if (d && d.textContent !== dv) d.textContent = dv;
   } catch (e) {}
 }
 
@@ -460,8 +465,43 @@ function syncItemLabel(item) {
     .filter(Boolean).join(", ");
   return detail ? label+" ("+detail+")" : label;
 }
+const IPS_SYNC_TIMEOUT_MS=15000;
+const IPS_SYNC_STALE_MS=20000;
+async function ipsFetchWithTimeout(url, options={}, timeoutMs=IPS_SYNC_TIMEOUT_MS) {
+  const controller=("AbortController" in window) ? new AbortController() : null;
+  const timer=controller ? setTimeout(()=>controller.abort(), timeoutMs) : null;
+  try {
+    return await fetch(url, controller ? {...options, signal:controller.signal} : options);
+  } catch(error) {
+    if(error && error.name==="AbortError") {
+      const timeoutError=new Error("Sync timed out after "+Math.round(timeoutMs/1000)+" seconds. The item stays saved on this phone; tap Retry Sync.");
+      timeoutError.code="sync_timeout";
+      throw timeoutError;
+    }
+    throw error;
+  } finally { if(timer) clearTimeout(timer); }
+}
+function ipsRecoverStaleSyncing() {
+  // V39: an item left in "Syncing" (app closed, fetch hung, phone slept)
+  // must never stay stuck on that word. Past the stale limit it becomes
+  // Retry with an exact reason; the same operation ID is kept, so the
+  // server idempotency check prevents any duplicate if it did save.
+  let recovered=0;
+  ((vaultData && vaultData.queue) || []).forEach(item=>{
+    if(item.status!=="Syncing") return;
+    const last=item.last_attempt_at ? Date.parse(item.last_attempt_at) : 0;
+    if(!last || Date.now()-last>IPS_SYNC_STALE_MS) {
+      item.status="Retry";
+      item.error="Previous sync timed out or was interrupted. Tap Retry Sync; IPS will check if it already saved, so it will not duplicate.";
+      item.last_error=item.error;
+      recovered++;
+    }
+  });
+  return recovered;
+}
 function syncItemReason(item) {
-  const reason=item ? (item.error || item.last_error || item.status || "") : "";
+  let reason=item ? (item.error || item.last_error || item.status || "") : "";
+  if(reason==="Syncing") reason="sync in progress — if it does not finish, open Pending Sync and tap Retry Sync";
   return syncItemLabel(item)+(reason ? ": "+reason : "");
 }
 function openPendingSync() {
@@ -635,7 +675,7 @@ async function decryptVault(record,pin) {
 }
 
 async function fetchBootstrap() {
-  const response=await fetch("/api/offline-bootstrap",{
+  const response=await ipsFetchWithTimeout("/api/offline-bootstrap",{
     credentials:"same-origin",cache:"no-store"
   });
   if(response.status===401 || response.status===403) {
@@ -1516,6 +1556,7 @@ function showVaultStatus() {
 }
 
 function showQueue() {
+  ipsRecoverStaleSyncing();
   const queue=vaultData.queue || [];
   if(queue.length) ipsStorePendingNotice(); else ipsClearPendingNotice();
   updateConnection();
@@ -1588,6 +1629,7 @@ function showQueue() {
 }
 
 async function retryConflictedOperation(operationId) {
+  ipsRecoverStaleSyncing();
   const item=(vaultData.queue || []).find(row=>row.operation_id===operationId);
   if(!item || (item.status!=="Conflict" && !item.error && !item.last_error)) return;
   if(item.status==="Syncing") return;
@@ -1646,6 +1688,7 @@ async function editPendingObservation(operationId) {
 }
 
 async function deletePendingOperation(operationId) {
+  ipsRecoverStaleSyncing();
   const item=(vaultData.queue || []).find(row=>row.operation_id===operationId);
   if(!item || item.status==="Syncing") return;
   const label=String(item.operation_type || "operation").replace(/_/g," ");
@@ -2497,6 +2540,29 @@ async function saveReceiving() {
     showMessage("Please enter the ticket number.");
     return;
   }
+  // V39: no ticket and no guest usually means it is NOT a hotel guest
+  // vehicle. Suggest Vehicle Observation instead of receiving it; the
+  // valet can still receive it if it really is a guest vehicle.
+  if(ticketType!=="with_ticket" && !ticket &&
+     !$("guest_name").value.trim() && !$("room_number").value.trim()) {
+    const receiveAnyway=window.confirm(
+      "No ticket and no guest details. If this is not a hotel guest vehicle (someone parked it in the hotel parking and left), add it in Vehicle Observation as Wrong / Unknown Vehicle instead.\n\nOK = receive it anyway. Cancel = open Vehicle Observation with these details filled.");
+    if(!receiveAnyway) {
+      if($("vo_observation_type"))$("vo_observation_type").value="wrong_unknown_vehicle";
+      ipsToggleObservationType();
+      if($("vo_plate_number"))$("vo_plate_number").value=plate;
+      if($("vo_plate_code"))$("vo_plate_code").value=$("plate_code").value.trim();
+      if($("vo_emirate"))$("vo_emirate").value=emirate;
+      if($("vo_car_brand"))$("vo_car_brand").value=carType;
+      if($("vo_car_color"))$("vo_car_color").value=$("color").value;
+      if($("vo_parking_location"))$("vo_parking_location").value=$("parking_location").value.trim();
+      const target=$("vehicleObservationOfflineSection");
+      if(window.IPSOfflineShell && window.IPSOfflineShell.activateFor && target) window.IPSOfflineShell.activateFor(target);
+      if(target)target.scrollIntoView({block:"start"});
+      showMessage("Add this vehicle as Wrong / Unknown Vehicle Parked. No ticket or guest is required.");
+      return;
+    }
+  }
   // Room number and the other Optional Details never block saving.
   // Guest Valuables declaration is optional, like the online form.
   const receivePaymentAmount=$("payment_amount").value.trim();
@@ -2906,6 +2972,15 @@ function featurePermission(name) {
   return !!(vaultData && vaultData.config && vaultData.config.permissions && vaultData.config.permissions[name]);
 }
 
+function ipsToggleObservationType() {
+  const wrong=($("vo_observation_type")?.value || "police")==="wrong_unknown_vehicle";
+  ["vo_ticket_number","vo_room_number","vo_guest_name","vo_police_reference","vo_vehicle_description"].forEach(id=>{if($(id))$(id).hidden=wrong;});
+  ["vo_car_brand","vo_car_color"].forEach(id=>{if($(id))$(id).hidden=!wrong;});
+  if($("vo_found_wrap"))$("vo_found_wrap").hidden=!wrong;
+  if($("vo_wrong_help"))$("vo_wrong_help").hidden=!wrong;
+  if($("vo_help"))$("vo_help").hidden=wrong;
+  if($("saveVehicleObservationButton"))$("saveVehicleObservationButton").textContent=wrong?"Save Wrong / Unknown Vehicle":"Save Vehicle Observation";
+}
 function renderFeatureSnapshot() {
   const waitingHost = $("shortWaitingList");
   const observationHost = $("vehicleObservationList");
@@ -2968,12 +3043,31 @@ function renderFeatureSnapshot() {
       const card = document.createElement("div"); card.className = "vehicle";
       const p = document.createElement("p");
       const isPending = String(row.id || row.local_observation_id || "").startsWith("local-") || row.status === "pending_sync";
-      p.textContent = [row.observed_at, row.plate_number, row.plate_code, row.emirate,
+      const isWrongUnknown = row.observation_type === "wrong_unknown_vehicle";
+      p.textContent = [isWrongUnknown ? "WRONG / UNKNOWN VEHICLE (NON-GUEST)" : "POLICE OBSERVATION",
+        row.found_at || row.observed_at, row.plate_number, row.plate_code, row.emirate,
         row.vehicle_description, row.guest_name, row.room_number, row.parking_location,
         row.police_report_reference ? "Police reference: " + row.police_report_reference : "",
         row.created_by, (row.photo || row.photo_available) ? "Photo attached" : "",
-        isPending ? "SYNC PENDING — NOT SUBMITTED TO DUBAI POLICE" : "Saved in IPS"].filter(Boolean).join(" — ");
+        row.status === "resolved" ? "Resolved — vehicle removed" : "Active",
+        isPending ? (isWrongUnknown ? "SYNC PENDING" : "SYNC PENDING — NOT SUBMITTED TO DUBAI POLICE") : "Saved in IPS"].filter(Boolean).join(" — ");
       card.append(p);
+      if (isWrongUnknown && !isPending && row.status !== "resolved" && featurePermission("resolve_parking_observation")) {
+        const wrap=document.createElement("div"); const input=document.createElement("input");
+        input.placeholder="Removed / resolved note (min 3 characters)";
+        const button=document.createElement("button"); button.type="button";
+        button.textContent="Resolve — Vehicle Removed";
+        button.addEventListener("click",async()=>{
+          const note=input.value.trim();
+          if(note.length<3){showMessage("Enter a resolution note of at least 3 characters.");return;}
+          if((vaultData.queue||[]).some(q=>q.operation_type==="parking_observation_resolve" && String(q.data.observation_id)===String(row.id))){showMessage("This resolution is already waiting to sync.");return;}
+          addQueue("parking_observation_resolve",{observation_id:row.id,resolution_note:note});
+          row.status="resolved_pending_sync";
+          await encryptAndSave();showQueue();renderFeatureSnapshot();
+          showMessage("Resolution saved securely. Server update is pending sync.");
+        });
+        wrap.append(input,button); card.append(wrap);
+      }
       const photoUrl = row.photo && typeof row.photo.data_url === "string" ? row.photo.data_url : "";
       if (/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(photoUrl)) {
         const toggle = document.createElement("button"); toggle.type = "button";
@@ -3017,7 +3111,7 @@ async function saveShortWaitingOffline() {
 async function saveManualParkingObservationOffline() {
   if(!featurePermission("record_parking_observation")){showMessage("Manual parking observation permission required.");return;}
   const type=$("pm_observation_type").value, plate=$("pm_plate_number").value.trim();
-  if(!["without_ticket","wrong_parking"].includes(type) || !plate){showMessage("Select an observation type and enter a plate number.");return;}
+  if(!["without_ticket","wrong_parking","wrong_unknown_vehicle"].includes(type) || !plate){showMessage("Select an observation type and enter a plate number.");return;}
   const data={observation_type:type,plate_number:plate,plate_code:$("pm_plate_code").value.trim(),emirate:$("pm_emirate").value.trim(),vehicle_description:$("pm_vehicle_description").value.trim(),room_number:$("pm_room_number").value.trim(),guest_name:$("pm_guest_name").value.trim(),contact_number:$("pm_contact_number").value.trim(),parking_location:$("pm_parking_location").value.trim(),notes:$("pm_notes").value.trim()};
   const localId="local-"+uid();
   addQueue("parking_observation_create",data,{local_observation_id:localId});
@@ -3032,7 +3126,8 @@ async function saveVehicleObservationOffline() {
   if (!featurePermission("record_parking_observation")) { showMessage("Vehicle Observation permission required."); return; }
   const plate = $("vo_plate_number").value.trim();
   if (!plate) { showMessage("Vehicle plate number is required."); return; }
-  const voTicket = $("vo_ticket_number").value.trim();
+  const isWrongUnknown = ($("vo_observation_type")?.value || "police") === "wrong_unknown_vehicle";
+  const voTicket = isWrongUnknown ? "" : $("vo_ticket_number").value.trim();
   if (voTicket) {
     const matched = (vaultData.vehicles || []).some(v =>
       String(v.ticket_number || "") === voTicket &&
@@ -3052,22 +3147,31 @@ async function saveVehicleObservationOffline() {
     const dataUrl = await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error("Photo could not be read."));reader.readAsDataURL(file);});
     photo = {data_url:dataUrl, filename:file.name};
   }
+  const carBrand=$("vo_car_brand")?.value.trim() || "";
+  const carColor=$("vo_car_color")?.value.trim() || "";
   const data = {
+    observation_type:isWrongUnknown ? "wrong_unknown_vehicle" : "wrong_parking",
     plate_number:plate, plate_code:$("vo_plate_code").value.trim(), emirate:$("vo_emirate").value.trim(),
-    ticket_number:$("vo_ticket_number").value.trim(), vehicle_description:$("vo_vehicle_description").value.trim(),
-    room_number:$("vo_room_number").value.trim(), guest_name:$("vo_guest_name").value.trim(),
+    ticket_number:voTicket,
+    vehicle_description:isWrongUnknown && (carBrand||carColor) ? [carBrand,carColor].filter(Boolean).join(" — ") : $("vo_vehicle_description").value.trim(),
+    car_brand:carBrand, car_color:carColor, found_at:$("vo_found_at")?.value || "",
+    room_number:isWrongUnknown ? "" : $("vo_room_number").value.trim(),
+    guest_name:isWrongUnknown ? "" : $("vo_guest_name").value.trim(),
     contact_number:$("vo_contact_number").value.trim(), parking_location:$("vo_parking_location").value.trim(),
-    police_report_reference:$("vo_police_reference").value.trim(), notes:$("vo_notes").value.trim(), photo
+    police_report_reference:isWrongUnknown ? "" : $("vo_police_reference").value.trim(),
+    notes:$("vo_notes").value.trim(), photo
   };
   const localObservationId="local-"+uid();
   addQueue("vehicle_observation_create", data, {local_observation_id:localObservationId});
   vaultData.feature_snapshot = vaultData.feature_snapshot || {};
   vaultData.feature_snapshot.pending_vehicle_observations = vaultData.feature_snapshot.pending_vehicle_observations || [];
   vaultData.feature_snapshot.pending_vehicle_observations.unshift({id:localObservationId, local_observation_id:localObservationId, ...data, observed_at:new Date().toISOString(), created_by:currentUsername, status:"pending_sync"});
-  ["vo_plate_number","vo_plate_code","vo_emirate","vo_ticket_number","vo_vehicle_description","vo_room_number","vo_guest_name","vo_contact_number","vo_parking_location","vo_police_reference","vo_notes"].forEach(id=>$(id).value="");
+  ["vo_plate_number","vo_plate_code","vo_emirate","vo_ticket_number","vo_vehicle_description","vo_car_brand","vo_car_color","vo_found_at","vo_room_number","vo_guest_name","vo_contact_number","vo_parking_location","vo_police_reference","vo_notes"].forEach(id=>{if($(id))$(id).value="";});
   $("vo_photo").value="";
   await encryptAndSave(); showQueue(); renderFeatureSnapshot();
-  showMessage("Vehicle Observation saved securely on this device. It will sync to IPS when online.");
+  showMessage(isWrongUnknown
+    ? "Wrong / Unknown Vehicle saved securely on this device. It will sync to IPS when online; resolve it when the vehicle is removed."
+    : "Vehicle Observation saved securely on this device. It will sync to IPS when online.");
 }
 
 async function queuePhase5Operation(operationType, data) {
@@ -3536,6 +3640,7 @@ async function refreshFeatureSnapshot() {
 
 async function syncQueueCore(manual=false) {
   if(busy) return;
+  ipsRecoverStaleSyncing();
   if(!currentKey || !vaultData) {
     showMessage("Please unlock the Offline Workspace first.");
     return;
@@ -3642,12 +3747,12 @@ async function syncQueueCore(manual=false) {
       let response;
       try {
         // Fresh CSRF before every sync POST (cached shell has none).
-        try{ const ping=await fetch("/api/offline-ping",{credentials:"same-origin",cache:"no-store"});
+        try{ const ping=await ipsFetchWithTimeout("/api/offline-ping",{credentials:"same-origin",cache:"no-store"},5000);
           if(ping.ok){ const pj=await ping.json().catch(()=>({}));
             if(pj.csrf_token){ let m=document.querySelector('meta[name="csrf-token"]');
               if(!m){m=document.createElement("meta");m.name="csrf-token";document.head.append(m);} m.content=pj.csrf_token; } }
         }catch(_){}
-        const doPost=()=>fetch("/api/offline-sync",{
+        const doPost=()=>ipsFetchWithTimeout("/api/offline-sync",{
           method:"POST",
           credentials:"same-origin",
           headers:{
@@ -3664,7 +3769,7 @@ async function syncQueueCore(manual=false) {
         if(response.status===403){
           const peek=await response.clone().json().catch(()=>({}));
           if(String(peek.code||peek.message||"").toLowerCase().includes("csrf")){
-            const ping=await fetch("/api/offline-ping",{credentials:"same-origin",cache:"no-store"}).catch(()=>null);
+            const ping=await ipsFetchWithTimeout("/api/offline-ping",{credentials:"same-origin",cache:"no-store"},5000).catch(()=>null);
             if(ping&&ping.ok){const pj=await ping.json().catch(()=>({}));
               if(pj.csrf_token){let m=document.querySelector('meta[name="csrf-token"]');if(m)m.content=pj.csrf_token;}}
             response=await doPost();
@@ -3672,7 +3777,9 @@ async function syncQueueCore(manual=false) {
         }
       } catch(networkError) {
         item.status="Retry";
-        item.error="Network connection interrupted. The operation remains safely queued.";
+        item.error=(networkError && networkError.code==="sync_timeout")
+          ? networkError.message
+          : "Network connection interrupted. The operation remains safely queued; tap Retry Sync.";
         item.last_error=item.error;
         await encryptAndSave();
         showQueue();
@@ -4211,6 +4318,23 @@ function scheduleAutoReturnOnline(message) {
       return;
     }
     ipsAutoReturning=true;
+    // V40: show navy splash for the return, but if the server/navigation
+    // hangs (splash stuck 30s+ in Aamir's video) recover in 8s: hide the
+    // splash, unlock auto-return and let the recovery ping retry.
+    try {
+      let sp=document.getElementById("ipsReturnSplash");
+      if(!sp){sp=document.createElement("div");sp.id="ipsReturnSplash";
+        sp.setAttribute("role","status");
+        sp.style.cssText="position:fixed;inset:0;z-index:3000;background:#123b63;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font-family:Arial,sans-serif;text-align:center;padding:20px";
+        sp.innerHTML='<div style="font-size:22px;font-weight:800">Vehicle Tracking System</div><div class="ips-spinner ips-spinner-large" aria-hidden="true"></div><div style="font-size:15px;font-weight:700">Opening online IPS…</div>';
+        document.body.appendChild(sp);}
+      sp.style.display="flex";
+      setTimeout(()=>{ if(document.getElementById("ipsReturnSplash")){
+        sp.remove(); ipsAutoReturning=false; ipsWasOffline=true;
+        ipsRememberOfflinePeriod();
+        showMessage("Server is slow. Still opening online IPS, or tap Back to Online IPS to retry.","error");
+      }},8000);
+    } catch(_){}
     ipsWasOffline=false;
     ipsForgetOfflinePeriod();
     // Grace flag: the online dashboard must not bounce straight back to
@@ -4382,7 +4506,16 @@ function start() {
     if(index>0) node.remove();
   });
   const splash=$("ipsSplash");
-  if(splash) splash.hidden=true;document.body.style.background="";document.documentElement.style.background="";
+  if(splash){splash.hidden=true;splash.remove();}
+  document.body.style.background="";document.documentElement.style.background="";
+  // V40: PIN fields start readonly so Chrome autofill/password
+  // suggestion never attaches; first tap makes them editable.
+  ["offlinePin","offlinePinConfirm"].forEach(id=>{
+    const el=$(id); if(!el) return;
+    const unlock=()=>{el.removeAttribute("readonly");};
+    el.addEventListener("pointerdown",unlock);
+    el.addEventListener("focus",unlock);
+  });
   updateConnection();
   prefillLockUsername();
 
@@ -4593,6 +4726,7 @@ function start() {
     $("savePaymentUpdateButton").addEventListener("click",savePaymentUpdate);
     $("saveShortWaitingButton").addEventListener("click",saveShortWaitingOffline);
     $("saveVehicleObservationButton").addEventListener("click",saveVehicleObservationOffline);
+    if($("vo_observation_type")){$("vo_observation_type").addEventListener("change",ipsToggleObservationType);ipsToggleObservationType();}
     $("saveManualParkingObservationButton").addEventListener("click",saveManualParkingObservationOffline);
     $("markAllNotificationsReadButton")?.addEventListener("click", async () => {
       const rows = vaultData?.feature_snapshot?.notifications || [];

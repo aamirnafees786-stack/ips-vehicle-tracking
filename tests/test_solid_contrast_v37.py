@@ -5,7 +5,7 @@ HTML=(ROOT/"static/offline-work-v2.html").read_text(encoding="utf-8")
 SW=(ROOT/"static/service-worker.js").read_text(encoding="utf-8")
 
 def test_version_v37():
-    assert "20261221-v38" in HTML and "20261221-v38" in SW
+    assert "20261221-v40" in HTML and "20261221-v40" in SW
 
 def test_online_solid_buttons_badge_menu_quick():
     layer=APP[APP.index("V37 solid contrast"):]
@@ -48,7 +48,7 @@ def test_no_white_on_white_gradient_removal():
         assert "animation:none!important" in text
 
 def test_splash_max_one_second_and_navy_first_paint():
-    assert "setTimeout(hide,900)" in APP
+    assert "setTimeout(function(){hide(false);},900)" in APP  # v40 + hard 2000
     assert "setTimeout(h,900)" in HTML
     assert "setTimeout(hide,4000)" not in APP
     assert 'html,body{background:#102b46!important}' in APP

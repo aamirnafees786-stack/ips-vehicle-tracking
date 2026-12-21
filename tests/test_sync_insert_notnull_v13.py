@@ -9,8 +9,8 @@ SW = (ROOT / "static/service-worker.js").read_text(encoding="utf-8")
 
 
 def test_version_v13():
-    assert "20261221-v38" in HTML
-    assert "ips-offline-v2-shell-20261221-v38" in SW
+    assert "20261221-v40" in HTML
+    assert "ips-offline-v2-shell-20261221-v40" in SW
     assert "same-look-v12" not in HTML + SW
 
 
@@ -36,4 +36,4 @@ def test_setup_migration_defaults_and_drop_not_null():
 
 def test_observation_insert_paths_present():
     # Online manual, online police, offline sync police + degraded, offline manual.
-    assert APP.count("INSERT INTO parking_observations") == 5
+    assert APP.count("INSERT INTO parking_observations") == 6  # V39: +brand/colour/found insert path

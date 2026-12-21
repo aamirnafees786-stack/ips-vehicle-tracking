@@ -56,7 +56,7 @@ def test_sync_bootstrap_account_mismatch_locks_before_any_queue_post():
     block = block_between("async function syncQueueCore(manual=false)", "// Serialize sync across tabs")
     mismatch = block.index("serverConfig.username!==currentUsername")
     lock = block.index("lockForAccountSwitch()", mismatch)
-    post = block.index('fetch("/api/offline-sync"')
+    post = block.index('ipsFetchWithTimeout("/api/offline-sync"')
     assert mismatch < lock < post
 
 
@@ -76,5 +76,5 @@ def test_account_lock_preserves_encrypted_queue_and_database_records():
 
 
 def test_offline_v2_asset_versions_bumped_for_lock_lifecycle_fix():
-    assert 'offline-work-v2.js?v=20261221-v38' in HTML
-    assert 'offline-work-v2-shell.js?v=20261221-v38' in HTML
+    assert 'offline-work-v2.js?v=20261221-v40' in HTML
+    assert 'offline-work-v2-shell.js?v=20261221-v40' in HTML

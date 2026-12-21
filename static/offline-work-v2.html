@@ -1231,6 +1231,39 @@ button:disabled{opacity:.55}
  background-color:#fff0f0!important;color:#a32626!important}
 details.ips-corner-menu{background:transparent!important;background-image:none!important;box-shadow:none!important;padding:0!important}
 .ips-corner-menu>summary{background-color:#173e5c!important;color:#fff!important;border:3px solid #fff!important}
+/* ===== V39 circular processing spinner (Aamir): jo bhi feature/option
+   select karo, ek circular daira ghoome. ONLY the small spinner element
+   rotates (transform on 18px, contain:strict) — the button itself keeps
+   the static light blue/green tap colour, no shimmer/gradient repaint,
+   so no ghost/double text. This layer is after the V34 phone
+   animation:none layer and wins by specificity + !important. ===== */
+@keyframes ips-spin{to{transform:rotate(360deg)}}
+.ips-spinner{display:inline-block!important;width:18px;height:18px;flex:none;
+ box-sizing:border-box;border-radius:50%;vertical-align:-3px;margin-right:8px;
+ border:3px solid rgba(148,184,214,.55);border-top-color:#173e5c;
+ border-right-color:#2fae5f;border-bottom-color:#fff;contain:strict;will-change:transform;
+ animation:ips-spin .7s linear infinite!important;transition:none!important}
+.ips-spinner-large{width:44px;height:44px;border-width:5px;margin:0;
+ border-color:rgba(255,255,255,.35);border-top-color:#fff;border-right-color:#7fd6a4}
+.ips-tap-processing{position:relative!important}
+.ips-corner-menu>summary .ips-spinner{position:absolute;inset:0;margin:auto;
+ border-color:rgba(255,255,255,.4);border-top-color:#fff;border-right-color:#7fd6a4}
+#ipsProcessingOverlay{position:fixed;inset:0;z-index:2999;display:none;
+ align-items:center;justify-content:center;background:rgba(16,43,70,.45)}
+#ipsProcessingOverlay.ips-show{display:flex}
+#ipsProcessingOverlay .ips-processing-card{background:#173e5c;color:#fff;
+ border-radius:16px;padding:22px 30px;display:flex;flex-direction:column;
+ align-items:center;gap:12px;font-family:Arial,sans-serif;font-weight:800;
+ font-size:15px;box-shadow:0 10px 30px rgba(16,43,70,.35)}
+@media(prefers-reduced-motion:reduce){.ips-spinner{animation-duration:1.6s!important}}
+/* V40: PIN masked without type=password, so Chrome shows no saved-
+   password suggestion above the keyboard. */
+.ips-pin-mask{-webkit-text-security:disc;text-security:disc}
+.ips-dubai-clock{background-color:#173e5c!important;background-image:none!important;
+ box-shadow:none!important;transform:none!important;contain:layout paint}
+.ips-dubai-clock-time,.ips-dubai-clock-date{text-shadow:none!important;
+ font-variant-numeric:tabular-nums}
+@media(max-width:800px){*{text-shadow:none!important}}
 </style>
 </head>
 <body style="background:#102b46">
@@ -1238,9 +1271,10 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
   <img src="/static/ips_logo.png" alt="IPS logo">
   <div class="splash-title">Vehicle Tracking System</div>
   <div class="splash-sub">INTEGRATED PARKING SERVICES · UAE</div>
+  <div class="ips-spinner ips-spinner-large" aria-hidden="true"></div>
   <div class="splash-loading">Loading…</div>
 </div>
-<script>(function(){function h(){var s=document.getElementById("ipsSplash");if(s)s.hidden=true;document.body.style.background="";document.documentElement.style.background="";}if(window.requestAnimationFrame)requestAnimationFrame(function(){requestAnimationFrame(h);});setTimeout(h,900);})();</script>
+<script>(function(){function h(){var s=document.getElementById("ipsSplash");if(s){s.hidden=true;s.style.display="none";s.remove();}document.body.style.background="";document.documentElement.style.background="";}if(window.requestAnimationFrame)requestAnimationFrame(function(){requestAnimationFrame(h);});setTimeout(h,900);setTimeout(h,2000);})();</script>
 <main>
 
 <header id="ipsOfflineBrand">
@@ -1271,8 +1305,8 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 <p id="offlineSetupMessage" class="lock-hint" role="status"></p>
 
 <label class="lock-label" for="offlinePin">Offline PIN</label>
-<input id="offlinePin" name="ips-offline-pin" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" inputmode="text" data-lpignore="true" data-1p-ignore data-form-type="other" placeholder="Minimum 6 characters">
-<div id="offlinePinConfirmWrap" hidden><label class="lock-label" for="offlinePinConfirm">Confirm Offline PIN</label><input id="offlinePinConfirm" name="ips-offline-pin-confirm" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="Type the same PIN again"></div>
+<input id="offlinePin" name="ips-offline-pin-v40" type="text" class="ips-pin-mask" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" inputmode="text" enterkeyhint="done" readonly data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" aria-autocomplete="none" placeholder="Minimum 6 characters">
+<div id="offlinePinConfirmWrap" hidden><label class="lock-label" for="offlinePinConfirm">Confirm Offline PIN</label><input id="offlinePinConfirm" name="ips-offline-pin-confirm-v40" type="text" class="ips-pin-mask" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" readonly data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" aria-autocomplete="none" placeholder="Type the same PIN again"></div>
 <p id="offlinePinHint" class="lock-hint">Your PIN is your offline password for this phone only — not your IPS password.</p>
 
 <button id="unlockButton">Unlock Offline Workspace</button>
@@ -1729,7 +1763,7 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 <section class="section" id="parkingManualOfflineSection" hidden>
 <h3>Parking Monitoring</h3>
 <p>Manual observations are separate from verified hotel vehicle receiving records.</p>
-<div id="parkingManualForm"><label>Observation Type</label><select id="pm_observation_type"><option value="">Select type</option><option value="without_ticket">Without Ticket</option><option value="wrong_parking">Wrong Parking</option></select>
+<div id="parkingManualForm"><label>Observation Type</label><select id="pm_observation_type"><option value="">Select type</option><option value="without_ticket">Without Ticket</option><option value="wrong_parking">Wrong Parking</option><option value="wrong_unknown_vehicle">Wrong / Unknown Vehicle Parked (Non-Guest)</option></select>
 <div class="grid"><input id="pm_plate_number" maxlength="40" placeholder="Plate number"><input id="pm_plate_code" maxlength="20" placeholder="Plate code"><select id="pm_emirate" aria-label="Emirate"><option value="">Select Emirate</option></select><input id="pm_vehicle_description" maxlength="120" placeholder="Vehicle make / colour"><input id="pm_room_number" maxlength="40" placeholder="Room number"><input id="pm_guest_name" maxlength="120" placeholder="Guest name"><input id="pm_contact_number" maxlength="40" placeholder="Contact number"><input id="pm_parking_location" maxlength="120" placeholder="Parking location"></div>
 <textarea id="pm_notes" maxlength="1000" placeholder="Observation details / remarks"></textarea><button type="button" id="saveManualParkingObservationButton">Save Observation</button></div>
 <h4>Active Parking Observations</h4><div id="manualParkingObservationList"></div>
@@ -1737,8 +1771,10 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 
 <section class="section" id="vehicleObservationOfflineSection" hidden>
 <h3>Vehicle Observation</h3>
-<p>Complete the Dubai Police report separately when connected. This form saves the IPS record locally; it does not submit a report to Dubai Police.</p>
-<div id="vehicleObservationForm"><div class="grid"><input id="vo_plate_number" maxlength="40" placeholder="Vehicle plate number"><input id="vo_plate_code" maxlength="20" placeholder="Plate code"><select id="vo_emirate" aria-label="Emirate"><option value="">Select Emirate</option></select><input id="vo_ticket_number" maxlength="80" placeholder="IPS ticket number (optional)"><input id="vo_vehicle_description" maxlength="120" placeholder="Vehicle make / colour"><input id="vo_room_number" maxlength="40" placeholder="Room number"><input id="vo_guest_name" maxlength="120" placeholder="Guest name"><input id="vo_contact_number" maxlength="40" placeholder="Contact number"><input id="vo_parking_location" maxlength="120" placeholder="Observation location"><input id="vo_police_reference" maxlength="120" placeholder="Dubai Police reference number"></div>
+<p id="vo_help">Complete the Dubai Police report separately when connected. This form saves the IPS record locally; it does not submit a report to Dubai Police.</p>
+<div id="vehicleObservationForm"><label>Observation Type</label><select id="vo_observation_type"><option value="police">Dubai Police Vehicle Observation</option><option value="wrong_unknown_vehicle">Wrong / Unknown Vehicle Parked (Non-Guest)</option></select>
+<p id="vo_wrong_help" hidden>For a vehicle that is not a hotel guest vehicle — someone parked it in the hotel parking and left. No ticket and no guest details are required. Resolve it when the vehicle is removed.</p>
+<div class="grid"><input id="vo_plate_number" maxlength="40" placeholder="Vehicle plate number"><input id="vo_plate_code" maxlength="20" placeholder="Plate code"><select id="vo_emirate" aria-label="Emirate"><option value="">Select Emirate</option></select><input id="vo_ticket_number" maxlength="80" placeholder="IPS ticket number (optional)"><input id="vo_vehicle_description" maxlength="120" placeholder="Vehicle make / colour"><input id="vo_car_brand" maxlength="80" placeholder="Car brand / type" hidden><input id="vo_car_color" maxlength="60" placeholder="Car colour" hidden><input id="vo_room_number" maxlength="40" placeholder="Room number"><input id="vo_guest_name" maxlength="120" placeholder="Guest name"><input id="vo_contact_number" maxlength="40" placeholder="Contact number"><input id="vo_parking_location" maxlength="120" placeholder="Observation location"><input id="vo_police_reference" maxlength="120" placeholder="Dubai Police reference number"><label id="vo_found_wrap" hidden>Date / time found<input id="vo_found_at" type="datetime-local"></label></div>
 <label>Observation / police report notes</label><textarea id="vo_notes" maxlength="1000"></textarea>
 <label>Photo evidence (optional, JPG / PNG / WebP, max 5 MB)</label><input id="vo_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
 <button type="button" id="saveVehicleObservationButton">Save Vehicle Observation</button></div>
@@ -1952,8 +1988,8 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261221-v38"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261221-v38"></script>
+<script src="/static/offline-work-v2.js?v=20261221-v40"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261221-v40"></script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>

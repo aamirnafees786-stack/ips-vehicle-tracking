@@ -88,7 +88,7 @@ def test_client_keeps_same_operation_id_until_successful_acknowledgement():
     assert 'item.status="Retry"' in block
     assert "vaultData.queue=vaultData.queue.filter(row=>row.operation_id!==item.operation_id)" in block
     assert block.index("if(!response.ok || !result.ok)") < block.index("vaultData.queue=vaultData.queue.filter")
-    assert 'item.error="Network connection interrupted.' in block
+    assert 'Network connection interrupted.' in block  # V39: timeout-aware error
 
 
 def test_conflict_retry_is_explicit_and_uses_new_operation_id():

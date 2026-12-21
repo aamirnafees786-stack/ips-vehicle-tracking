@@ -11,8 +11,8 @@ SW = (ROOT / "static/service-worker.js").read_text(encoding="utf-8")
 
 
 def test_version_v12():
-    assert "20261221-v38" in HTML
-    assert "ips-offline-v2-shell-20261221-v38" in SW
+    assert "20261221-v40" in HTML
+    assert "ips-offline-v2-shell-20261221-v40" in SW
 
 
 def test_auto_return_even_if_sync_fails():
@@ -69,4 +69,4 @@ def test_observation_insert_payload_valid():
     # Valid observation: plate required, extension insert columns/values align
     assert 'return save_conflict("Vehicle plate number is required.")' in APP
     assert "police_reported, police_report_reference" in APP
-    assert "TRUE, ?, ?, ?, ?, ?" in APP
+    assert "not is_wrong_unknown" in APP  # V39: police flag is a parameter

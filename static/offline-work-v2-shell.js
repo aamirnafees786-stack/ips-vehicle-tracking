@@ -331,17 +331,55 @@ window.addEventListener("ips-offline-v2-unlocked",setupShell);
 // If the client restored an already-unlocked view, initialize after script load.
 if(window.IPSOfflineV2?.isReady()) setupShell();
 
-// V32 tap processing: light blue/green shimmer on any tapped option,
-// same feel as online. No text change, no transform (ghost-safe).
+// V39 tap processing: static light blue/green colour + a small circular
+// spinner (daira) that rotates on the tapped option, same feel online and
+// offline. Only the 18px spinner rotates; the button does not repaint or
+// transform, so no ghost/double text. Page-load links also get the
+// circular overlay until the next page paints.
+function ipsSpinnerOverlay(){
+  let o=document.getElementById("ipsProcessingOverlay");
+  if(!o){o=document.createElement("div");o.id="ipsProcessingOverlay";
+    o.setAttribute("role","status");o.setAttribute("aria-label","Processing");
+    o.innerHTML='<div class="ips-processing-card"><div class="ips-spinner ips-spinner-large" aria-hidden="true"></div><div>Processing…</div></div>';
+    document.body.appendChild(o);}
+  return o;
+}
+function ipsShowProcessing(){
+  ipsSpinnerOverlay().classList.add("ips-show");
+  window.clearTimeout(window.__ipsOverlayTimer);
+  window.__ipsOverlayTimer=window.setTimeout(()=>{
+    const o=document.getElementById("ipsProcessingOverlay");
+    if(o)o.classList.remove("ips-show");
+  },15000);
+}
+window.ipsShowProcessing=ipsShowProcessing;
+window.addEventListener("pageshow",()=>{
+  const o=document.getElementById("ipsProcessingOverlay");
+  if(o)o.classList.remove("ips-show");
+});
 document.addEventListener("click",event=>{
   const el=event.target.closest &&
     event.target.closest("button,a,summary,.menu-link");
   if(!el || el.disabled) return;
   el.classList.add("ips-tap-processing");
   el.setAttribute("aria-busy","true");
-  window.setTimeout(()=>{
+  let spinner=null;
+  if(!(el.querySelector && el.querySelector(":scope > .ips-spinner"))){
+    spinner=document.createElement("span");
+    spinner.className="ips-spinner";
+    spinner.setAttribute("aria-hidden","true");
+    el.insertBefore(spinner,el.firstChild);
+  }
+  const link=el.closest("a[href]");
+  const href=link ? (link.getAttribute("href")||"") : "";
+  const navigates=link && href && href.charAt(0)!=="#" &&
+    !href.startsWith("javascript:") && link.target!=="_blank" &&
+    !link.hasAttribute("download");
+  if(navigates) ipsShowProcessing();
+  if(!navigates) window.setTimeout(()=>{
     el.classList.remove("ips-tap-processing");
     el.removeAttribute("aria-busy");
+    if(spinner)spinner.remove();
   },900);
 },true);
 })();
