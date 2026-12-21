@@ -27,7 +27,8 @@ def test_auto_return_uses_explicit_online_target_and_grace_flag():
 
 def test_service_worker_never_serves_shell_for_online_return():
     assert 'url.searchParams.get("ips_online") === "1"' in SW
-    assert 'fetch(req, { cache: "no-store", signal: ctl.signal })' in SW  # v40 6s timeout
+    # V42: direct network, no abort/splash re-entry (56s loop fix).
+    assert 'return await fetch(req, { cache: "no-store" });' in SW
     # Online navigations wait for the real response; only a rejected
     # fetch falls back to the shell (slow server != offline).
     assert "self.navigator.onLine" in SW
@@ -48,6 +49,6 @@ def test_badge_flips_online_immediately_on_online_event():
 
 
 def test_version_v15():
-    assert "20261221-v41" in SW
-    assert "20261221-v41" in HTML
+    assert "20261221-v42" in SW
+    assert "20261221-v42" in HTML
     assert "same-look-v14" not in SW + HTML

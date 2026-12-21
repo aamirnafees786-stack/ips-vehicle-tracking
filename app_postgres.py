@@ -2306,6 +2306,9 @@ html.ips-auth-blocked #ipsSplash{display:flex!important}</style>
    ran; BFCache could also restore the dashboard snapshot. This
    head guard hides everything behind the navy splash first. */
 (function(){
+  /* V42: real online page reached -- reset startup splash
+     attempt count so the next app open starts fresh. */
+  try { sessionStorage.removeItem("ips_start_attempts_v42"); } catch (_) {}
   function block(){
     window.__ipsAuthBlocked = true;
     document.documentElement.classList.add("ips-auth-blocked");

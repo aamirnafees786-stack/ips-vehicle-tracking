@@ -12,7 +12,7 @@ V32 = HTML.split("V32 Aamir pictures")[1].split("</style>")[0]
 
 
 def test_version_v32():
-    assert "20261221-v41" in HTML and "20261221-v41" in SW
+    assert "20261221-v42" in HTML and "20261221-v42" in SW
     assert "20261221-v31" not in HTML and "20261221-v31" not in SW
 
 

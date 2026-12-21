@@ -21,8 +21,8 @@ MANIFEST = json.loads((ROOT / "static/manifest.webmanifest").read_text())
 
 
 def test_version_v41_and_real_emoji():
-    assert "20261221-v41" in HTML and "20261221-v41" in SW
-    assert "20261221-v40" not in HTML and "20261221-v40" not in SW
+    assert "20261221-v42" in HTML and "20261221-v42" in SW
+    assert "20261221-v41" not in HTML and "20261221-v41" not in SW
     assert "🟢" in APP and "🔴" in APP
 
 
@@ -56,9 +56,10 @@ def test_startup_splash_polls_then_online_page():
 
 
 def test_ips_start_and_online_return_wait_for_network():
+    # V42: direct network, never splash again (56s loop fix).
     assert 'url.searchParams.get("ips_start") === "1"' in SW
     assert 'url.searchParams.get("ips_online") === "1"' in SW
-    assert "ctl.abort(), 15000" in SW
+    assert "ctl.abort(), 15000" not in SW
 
 
 def test_offline_device_still_gets_pin_shell_fast():
