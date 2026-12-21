@@ -1,6 +1,6 @@
 # IPS v0.11.0 route-to-permission data map
 
-Source: cumulative Offline Workspace v2 Patch 24 `app_postgres.py`; AST/static scan of **89 route decorators**. This is a navigation aid, not a substitute for manual authorization review.
+Source: cumulative Offline Workspace v2 Patch 24 `app_postgres.py`; AST/static scan of **92 route decorators**. This is a navigation aid, not a substitute for manual authorization review.
 
 | Route | Methods | Handler | Explicit permission checks | Guard indicators |
 |---|---|---|---|---|
@@ -36,7 +36,10 @@ Source: cumulative Offline Workspace v2 Patch 24 `app_postgres.py`; AST/static s
 | /edit_vehicle/<int:vehicle_id> | GET,POST | `edit_vehicle` | edit_other_staff_guest_payment_details, edit_vehicle_records | login/session, permission-check, GM-check |
 | /export_excel | GET | `export_excel` | view_all_vehicles, view_reports | login/session, permission-check |
 | /export_pdf | GET | `export_pdf` | view_all_vehicles, view_reports | login/session, permission-check |
-| /forgot_password | GET | `public_forgot_password` | — | none |
+| /forgot_password | GET,POST | `public_forgot_password` | — | rate-limited recovery code / reset request |
+| /account/recovery-codes | POST | `generate_recovery_codes` | — | login/session, GM-check, admin password |
+| /account/change-password | POST | `change_own_password` | — | login/session, current password or passkey session |
+| /account_approvals/password-reset/<int:request_id> | POST | `review_password_reset_request` | — | login/session, GM-check, admin password |
 | /guest_checkout | GET,POST | `guest_checkout` | guest_checkout | login/session, permission-check |
 | /guest_checkout_history | GET | `guest_checkout_history` | — | login/session |
 | /logout | POST | `logout` | — | login/session |
@@ -90,7 +93,7 @@ Source: cumulative Offline Workspace v2 Patch 24 `app_postgres.py`; AST/static s
 | /webauthn/register/verify | POST | `webauthn_registration_verify` | — | login/session |
 
 ## Patch 25 finding
-- The prior 82-route inventory was stale: the current cumulative source contains 89 route decorators.
+- The prior 82-route inventory was stale: the current cumulative source contains 92 route decorators.
 - Added `/offline-work-v2` (authenticated Offline Workspace v2 page) and `/api/offline-archives` (authenticated, separately permission-gated read-only archive snapshot).
 - `/api/offline-archives` denies access when neither archive permission is present and excludes Valet Staff even if a permission flag is unexpectedly true.
 - No application code or permissions were changed; only the route inventory and regression coverage were updated.

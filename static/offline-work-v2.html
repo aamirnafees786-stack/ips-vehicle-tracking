@@ -1,8 +1,9 @@
 
 <!doctype html>
-<html lang="en">
+<html lang="en" style="background:#102b46">
 <head>
 <meta charset="utf-8">
+<style>html,body{background:#102b46!important}</style>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#123b63">
 <title>IPS Vehicle Tracking System</title>
@@ -1169,9 +1170,21 @@ button:active,a:active,.ips-corner-menu>summary:active,
 .status,#lockMessage,#message{white-space:normal!important;
  overflow-wrap:break-word!important;word-break:normal!important;
  overflow:visible!important;text-overflow:clip!important;line-height:1.45}
+
+/* ===== V34 ghost-free transitions (phone) ===== */
+@media(max-width:800px){
+ *,*::before,*::after{animation:none!important;transition:none!important}
+ .ips-corner-menu-panel{box-shadow:none!important;transform:none!important;
+  background:#fff!important;background-image:none!important}
+ .ips-corner-menu>summary,#ipsOfflineBrand,button,
+ #lockSection button{background-image:none!important}
+ main,#lockSection{box-shadow:none!important}
+ .ips-v2-page{display:none}
+ .ips-v2-page.active{display:block}
+}
 </style>
 </head>
-<body>
+<body style="background:#102b46">
 <div id="ipsSplash" role="status" aria-label="IPS loading">
   <img src="/static/ips_logo.png" alt="IPS logo">
   <div class="splash-title">Vehicle Tracking System</div>
@@ -1889,8 +1902,8 @@ button:active,a:active,.ips-corner-menu>summary:active,
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261221-v33"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261221-v33"></script>
+<script src="/static/offline-work-v2.js?v=20261221-v36"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261221-v36"></script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>

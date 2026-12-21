@@ -23,10 +23,10 @@ const OFFLINE_ASSETS = [
   "/static/icons/ips-512.png"
 ];
 
-const V2_CACHE_NAME = "ips-offline-v2-shell-20261221-v33";
+const V2_CACHE_NAME = "ips-offline-v2-shell-20261221-v36";
 const V2_SHELL_URLS = [
-  "/static/offline-work-v2.js?v=20261221-v33",
-  "/static/offline-work-v2-shell.js?v=20261221-v33"
+  "/static/offline-work-v2.js?v=20261221-v36",
+  "/static/offline-work-v2-shell.js?v=20261221-v36"
 ];
 
 async function cacheLegacyOfflineAssets() {
@@ -164,7 +164,7 @@ self.addEventListener("fetch", event => {
       // PIN shell for it, however slow Wi-Fi/server are settling —
       // that was landing the user back on the PIN page while ONLINE.
       if (url.searchParams.get("ips_online") === "1") {
-        try { const r = await fetch(req);
+        try { const r = await fetch(req, { cache: "no-store" });
           if (![502,503,504].includes(r.status)) return r;
           const v2Cache2 = await caches.open(V2_CACHE_NAME);
           const shell2 = await v2Cache2.match("/offline-work-v2");
@@ -181,7 +181,7 @@ self.addEventListener("fetch", event => {
       // But when the device says it is online, a slow server must not
       // be mistaken for offline: wait for the real response (only a
       // rejected fetch falls back to the shell).
-      const network = fetch(req).then(r => ({response: r})).catch(() => ({response: null}));
+      const network = fetch(req, { cache: "no-store" }).then(r => ({response: r})).catch(() => ({response: null}));
       if (self.navigator && self.navigator.onLine) {
         const timeout = new Promise(resolve => setTimeout(() => resolve({response: null, timedOut: true}), 8000));
         const onlineResult = await Promise.race([network, timeout]);

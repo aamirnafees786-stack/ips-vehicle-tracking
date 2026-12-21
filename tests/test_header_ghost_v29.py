@@ -10,7 +10,7 @@ SW = (ROOT / "static/service-worker.js").read_text(encoding="utf-8")
 
 
 def test_version_v30_supersedes_v29():
-    assert "20261221-v33" in HTML and "20261221-v33" in SW
+    assert "20261221-v36" in HTML and "20261221-v36" in SW
     assert "20261221-v29" not in HTML and "20261221-v29" not in SW
 
 
@@ -71,6 +71,8 @@ def test_staff_table_fits_phone():
     # V29 layer wins over the old 520px side-scroll width (later in file).
     assert HTML.rindex("#workspace .ips-staff-report-table{overflow-x:hidden}") > \
         HTML.rindex("width:520px")
-    dash = APP.split('<header class="brand-header">')[0]
+    # V36: professional auth pages also use brand-header before PAGE;
+    # scope the dashboard CSS check to the PAGE template itself.
+    dash = APP.split('PAGE = """',1)[1].split('<header class="brand-header">')[0]
     assert dash.rindex(".ips-staff-report-table{overflow-x:hidden}") > \
         dash.rindex("width:520px")

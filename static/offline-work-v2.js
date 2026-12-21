@@ -4382,7 +4382,7 @@ function start() {
     if(index>0) node.remove();
   });
   const splash=$("ipsSplash");
-  if(splash) splash.hidden=true;
+  if(splash) splash.hidden=true;document.body.style.background="";document.documentElement.style.background="";
   updateConnection();
   prefillLockUsername();
 

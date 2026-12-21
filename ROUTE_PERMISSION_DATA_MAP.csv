@@ -36,7 +36,10 @@ route,methods,handler,has_permission checks (static scan),guard indicators,SQL t
 /edit_vehicle/<int:vehicle_id>,"GET,POST",edit_vehicle,"edit_other_staff_guest_payment_details, edit_vehicle_records","login/session, permission-check, GM-check",vehicles,—
 /export_excel,GET,export_excel,"view_all_vehicles, view_reports","login/session, permission-check","flask, vehicles",—
 /export_pdf,GET,export_pdf,"view_all_vehicles, view_reports","login/session, permission-check","flask, io, reportlab, vehicles, xml",—
-/forgot_password,GET,public_forgot_password,—,none,—,—
+/forgot_password,"GET,POST",public_forgot_password,—,"rate-limited recovery code / reset request","password_recovery_codes, password_reset_requests, users",—
+/account/recovery-codes,POST,generate_recovery_codes,—,"login/session, GM-check, admin password","password_recovery_codes, users",—
+/account/change-password,POST,change_own_password,—,"login/session, current password or passkey session","password_reset_requests, users",—
+/account_approvals/password-reset/<int:request_id>,POST,review_password_reset_request,—,"login/session, GM-check, admin password","password_reset_requests, users",—
 /guest_checkout,"GET,POST",guest_checkout,guest_checkout,"login/session, permission-check","IPS, hotel_guest_checkouts, staff, vehicles",—
 /guest_checkout_history,GET,guest_checkout_history,—,login/session,"hotel_guest_checkouts, vehicles",—
 /logout,POST,logout,—,login/session,—,—
