@@ -45,7 +45,27 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_PERMANENT=False,
     SESSION_REFRESH_EACH_REQUEST=False,
+    # Only used when the user ticks "Remember me on this device";
+    # the 8-hour login limit below applies either way.
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
 )
+
+def _password_fingerprint(password_hash):
+    """Short fingerprint of the stored password hash, kept in the
+    session so changing/resetting a password invalidates every other
+    already-logged-in session for that account on its next request."""
+    return hashlib.sha256(str(password_hash or "").encode()).hexdigest()[:24]
+
+
+def _start_login_session(username, role, password_hash, remember=False):
+    session.clear()
+    session.permanent = bool(remember)
+    session["_login_at"] = int(time.time())
+    session["user"] = username
+    session["role"] = role
+    session["_pw_fp"] = _password_fingerprint(password_hash)
+    session["_remember"] = bool(remember)
+
 
 # Fail-closed configuration: there are no embedded connection defaults.
 # Staging must be explicitly selected and its project ref/user must match.
@@ -1165,7 +1185,14 @@ if ("serviceWorker" in navigator) {
 
 @app.after_request
 def run_automatic_backup(response):
-    return automatic_daily_backup(response)
+    response = automatic_daily_backup(response)
+    # Login/dashboard/account HTML is session-specific: browsers and
+    # the service worker must never serve a cached copy as if the
+    # user were still (or already) logged in.
+    if response.mimetype == "text/html":
+        response.headers["Cache-Control"] = "no-store, private"
+        response.headers["Pragma"] = "no-cache"
+    return response
 
 
 
@@ -1307,7 +1334,7 @@ def verify_logged_in_account():
     con = database()
     try:
         user = con.execute(
-            "SELECT active, role, permissions FROM users WHERE username=?",
+            "SELECT active, role, permissions, password FROM users WHERE username=?",
             (username,)
         ).fetchone()
     finally:
@@ -1316,6 +1343,16 @@ def verify_logged_in_account():
     if not user or not user["active"]:
         session.clear()
         return redirect("/")
+
+    # Password changed/reset since this session logged in (or a
+    # pre-v30 session with no fingerprint): force a fresh login so
+    # the old password/session cannot keep working anywhere.
+    if session.get("_pw_fp") != _password_fingerprint(user["password"]):
+        session.clear()
+        if request.path.startswith(("/api/", "/webauthn/")):
+            return jsonify({"ok": False,
+                            "message": "Session ended. Please login again."}), 401
+        return redirect("/?session=changed")
 
     session["role"] = user["role"]
     try:
@@ -3270,6 +3307,57 @@ table.ips-records-one-row .ips-deliver-action{white-space:nowrap;padding:8px 12p
 @media(max-width:600px){.ips-dubai-clock{align-items:flex-start}.ips-dubai-clock-time{font-size:27px}}
 /* END IPS DUBAI CLOCK + APPROVED DASHBOARD SHORTCUTS */
 
+
+/* ===== V29 header space + anti-ghost + staff fit (Aamir video) =====
+   Menu button and bell each own reserved space; title/ROLE can never
+   slide under them (flex min-width:0 + smaller logo/title on phone).
+   Ghost/double text while scrolling: flat solid surfaces on phone,
+   no shadows/transforms/filters/backdrop-filter/gradients on the
+   scrolling cards, no sticky back bar repaint. */
+.brand-header{gap:10px}
+.brand-header .brand-text{flex:1 1 auto;min-width:0}
+.brand-header img{flex:none}
+.brand-title{overflow-wrap:break-word}
+.user-welcome{flex-wrap:nowrap}
+.user-welcome .welcome-red{flex:1 1 auto;min-width:0;overflow:hidden;
+ text-overflow:ellipsis;white-space:nowrap}
+.user-welcome .role-green{flex:none;white-space:nowrap;overflow:visible}
+.ips-staff-report-table{overflow-x:hidden}
+.ips-staff-report-table table{width:100%;min-width:0;table-layout:fixed}
+.ips-staff-report-table th,.ips-staff-report-table td{padding:8px 5px;
+ font-size:11.5px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
+.ips-staff-report-table th:nth-child(1),.ips-staff-report-table td:nth-child(1){width:30%}
+.ips-staff-report-table th:nth-child(2),.ips-staff-report-table td:nth-child(2){width:22%}
+.ips-staff-report-table th:nth-child(3),.ips-staff-report-table td:nth-child(3){width:16%}
+.ips-staff-report-table th:nth-child(4),.ips-staff-report-table td:nth-child(4){width:17%}
+.ips-staff-report-table th:nth-child(5),.ips-staff-report-table td:nth-child(5){width:15%}
+.ips-recently-parked-table table.ips-records-one-row{width:620px;min-width:620px}
+@media(max-width:650px){
+ .brand-header{padding:14px 62px 14px 64px;gap:8px;min-height:84px}
+ .brand-header img{max-width:86px;max-height:44px}
+ .brand-title{font-size:15px;line-height:1.25}
+ .brand-subtitle{font-size:7px;letter-spacing:.6px;white-space:nowrap}
+ .ips-corner-menu{top:12px;right:12px}
+ .ips-corner-menu>summary{width:44px;height:42px}
+ .role-green{font-size:11px;padding:6px 10px}
+ body{background:#eef2f6}
+ .box{box-shadow:none;background:#fff}
+ .brand-header{background:#173e5c;box-shadow:none}
+ .brand-header:after{content:none;display:none}
+ .brand-header img{filter:none}
+ .user-welcome{background:#eef5f9;box-shadow:none}
+ .ips-dubai-clock{background:#173e5c;box-shadow:none}
+ .stat,.stat:hover{background:#fff;box-shadow:none;transform:none!important;
+  contain:layout paint}
+ .stat:before,.stat:after{content:none;display:none}
+ h3{background:#f2f7fa;box-shadow:none}
+ button,button:hover,button:active{box-shadow:none;transform:none!important;
+  filter:none!important}
+ .tablewrap{box-shadow:none}
+ *,*::before,*::after{backdrop-filter:none!important;text-shadow:none!important;
+  will-change:auto}
+}
+
 /* END IPS PROFESSIONAL DEPTH + CLEAR SELECTION LAYER V2 */
 
 </style>
@@ -3279,7 +3367,7 @@ table.ips-records-one-row .ips-deliver-action{white-space:nowrap;padding:8px 12p
 <div class="box">
 <header class="brand-header">
 <img src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo">
-<div>
+<div class="brand-text">
 <div class="brand-title">Vehicle Tracking System</div>
 <div class="brand-subtitle">INTEGRATED PARKING SERVICES · UAE</div>
 </div>
@@ -3290,8 +3378,14 @@ table.ips-records-one-row .ips-deliver-action{white-space:nowrap;padding:8px 12p
 
 {% if not session.get('user') %}
 <form method="POST" action="/" id="loginForm">
-<input name="username" placeholder="Username" autocomplete="username" required>
-<input name="password" type="password" placeholder="Password" autocomplete="current-password" required>
+<label for="loginUsername">Username</label>
+<input id="loginUsername" name="username" placeholder="Username (example: Amir)" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+<label for="loginPassword">Password</label>
+<input id="loginPassword" name="password" type="password" placeholder="Password" autocomplete="current-password" required>
+<label style="display:flex;gap:8px;align-items:center;font-weight:600">
+<input type="checkbox" name="remember" value="1" id="loginRemember" style="width:auto">
+Remember me on this device (stay logged in when app is reopened)</label>
+<p class="small">If the password was changed, the phone may still fill the OLD saved password. Clear it and type the new password manually once, then let the phone update the saved password.</p>
 <button type="submit">Login with Password</button>
 <button type="button" id="passkeyLoginButton" class="ips-passkey-login">Login with Fingerprint / Passkey</button>
 <p id="passkeyLoginStatus" class="small" aria-live="polite"></p>
@@ -3307,6 +3401,29 @@ table.ips-records-one-row .ips-deliver-action{white-space:nowrap;padding:8px 12p
 <span class="welcome-red">Welcome, <b class="username-blue">{{session['user']}}</b></span>
 <span class="role-green">ROLE: {{'Admin' if session['role'] in ['admin', 'GM'] else session['role']}}</span>
 </div>
+<script>
+/* Reopen = login page, unless "Remember me" was ticked.
+   Android/Chrome restores session cookies when the app is closed
+   and reopened, so the cookie alone cannot tell a reopen from a
+   refresh. sessionStorage survives refresh/auto-return in the same
+   tab but is cleared when the tab/app is closed; the login page
+   sets it on successful password/passkey login. */
+(function(){
+  var remember = {{ 'true' if session.get('_remember') else 'false' }};
+  if (remember) return;
+  try {
+    if (sessionStorage.getItem("ips_tab_session") === "1") return;
+  } catch (_) { return; }
+  var meta = document.querySelector('meta[name="csrf-token"]');
+  var body = new URLSearchParams();
+  if (meta && meta.content) body.set("_csrf_token", meta.content);
+  fetch("/logout", {method:"POST", credentials:"same-origin",
+    headers:{"Content-Type":"application/x-www-form-urlencoded"},
+    body: body.toString()})
+    .catch(function(){})
+    .then(function(){ window.location.replace("/"); });
+})();
+</script>
 <div class="ips-dubai-clock" aria-label="Dubai local date and time">
   <div><div class="ips-dubai-clock-label">Dubai Local Time</div><div class="ips-dubai-clock-time" id="ipsDubaiClockTime">--:--:--</div><div class="ips-dubai-clock-date" id="ipsDubaiClockDate">Loading date…</div></div>
   <div class="ips-dubai-clock-zone">UAE · UTC+4 · Asia/Dubai</div>
@@ -3414,12 +3531,11 @@ function ipsOpenDashboardSection(sectionId) {
   {% if recent_parked_vehicles %}
   <div class="tablewrap ips-recently-parked-table">
     <table class="ips-records-one-row">
-      <tr><th>Ticket</th><th>Vehicle</th><th>Plate Number</th><th>Emirate</th><th>Received</th></tr>
+      <tr><th>Ticket</th><th>Vehicle</th><th>Emirate</th><th>Received</th></tr>
       {% for vehicle in recent_parked_vehicles %}
       <tr>
         <td>{{vehicle['ticket_number'] or '-'}}</td>
-        <td>{{vehicle['vehicle_model'] or vehicle['car_type'] or '-'}}</td>
-        <td>{{vehicle['plate_code'] or ''}} {{vehicle['plate_number'] or '-'}}</td>
+        <td>{{vehicle['plate_number'] or '-'}}</td>
         <td>{{vehicle['emirate'] or '-'}}</td>
         <td>{{vehicle['received_time'].replace('T', ' ')[:16] if vehicle['received_time'] else '-'}}</td>
       </tr>
@@ -3960,7 +4076,7 @@ async function readTicketDocument(){
 <option value="Security Staff" {{'selected' if s['account_role'] == 'Security Staff' else ''}}>Security Staff</option>
 <option value="Valet Staff" {{'selected' if s['account_role'] == 'Valet Staff' else ''}}>Valet Staff</option>
 </select>
-<input type="password" name="admin_password" placeholder="Your account password" required>
+<input type="password" name="admin_password" autocomplete="current-password" placeholder="Your account password" required>
 <button type="submit">Save Staff Role</button>
 </form>
 <hr>
@@ -3969,7 +4085,7 @@ async function readTicketDocument(){
 <strong>Edit Staff Details</strong>
 <input name="name" value="{{s['name']}}" placeholder="Staff Full Name" required>
 <input name="focal_id" value="{{s['focal_id']}}" placeholder="Focal ID" required>
-<input type="password" name="admin_password" placeholder="Your account password" required>
+<input type="password" name="admin_password" autocomplete="current-password" placeholder="Your account password" required>
 <button type="submit">Save Name / Focal ID</button>
 </form>
 
@@ -3978,16 +4094,16 @@ async function readTicketDocument(){
 <form method="POST" action="/update_staff_username/{{s['id']}}">
 <strong>Change Username</strong>
 <input name="username" placeholder="New username" required>
-<input type="password" name="admin_password" placeholder="Your account password" required>
+<input type="password" name="admin_password" autocomplete="current-password" placeholder="Your account password" required>
 <button type="submit">Update Username</button>
 </form>
 
 <hr>
 
 <form method="POST" action="/reset_staff_password/{{s['id']}}">
-<strong>Reset Password</strong>
-<input type="password" name="password" placeholder="New password (min 8)" minlength="8" required>
-<input type="password" name="admin_password" placeholder="Your account password" required>
+<strong>Reset Password for {{s['username'] or s['name']}}</strong>
+<input type="password" name="password" placeholder="New password (min 8)" minlength="8" autocomplete="new-password" required>
+<input type="password" name="admin_password" autocomplete="current-password" placeholder="Your account password" autocomplete="current-password" required>
 <button type="submit">Reset Password</button>
 </form>
 
@@ -3995,7 +4111,7 @@ async function readTicketDocument(){
 
 <form method="POST" action="/toggle_staff/{{s['id']}}">
 <strong>Change Staff Status</strong>
-<input type="password" name="admin_password" placeholder="Your account password" required>
+<input type="password" name="admin_password" autocomplete="current-password" placeholder="Your account password" required>
 <button type="submit">{{'Deactivate Staff' if s['active'] else 'Activate Staff'}}</button>
 </form>
 
@@ -4003,7 +4119,7 @@ async function readTicketDocument(){
 
 <form method="POST" action="/remove_staff/{{s['id']}}" data-confirm="Archive this staff? Vehicle history will be kept.">
 <strong>Archive Staff</strong>
-<input type="password" name="admin_password" placeholder="Your account password" required>
+<input type="password" name="admin_password" autocomplete="current-password" placeholder="Your account password" required>
 <button type="submit" style="background:#a52b2b">Archive Staff (keep history)</button>
 </form>
 
@@ -4029,7 +4145,7 @@ async function readTicketDocument(){
 <details>
 <summary style="cursor:pointer">Restore</summary>
 <form method="POST" action="/restore_staff/{{s['id']}}">
-<input type="password" name="admin_password" placeholder="Your account password" required>
+<input type="password" name="admin_password" autocomplete="current-password" placeholder="Your account password" required>
 <button type="submit">Restore Staff</button>
 </form>
 </details>
@@ -4054,13 +4170,13 @@ async function readTicketDocument(){
 
 <form method="POST" action="/add_manager">
     <input name="username" placeholder="Manager Username" required minlength="3">
-    <input name="password" type="password" placeholder="Manager Password (min 8 characters)" required minlength="8">
+    <input name="password" type="password" placeholder="Manager Password (min 8 characters)" autocomplete="new-password" required minlength="8">
     <select name="role" required>
         <option value="">Select Manager Role</option>
         <option value="IPS Area Manager">IPS Area Manager</option>
         <option value="Supervisor / Team Leader">Supervisor / Team Leader</option>
     </select>
-    <input type="password" name="admin_password" placeholder="Admin Password" required>
+    <input type="password" name="admin_password" autocomplete="current-password" placeholder="Admin Password" required>
     <button type="submit">Create Manager Account</button>
 </form>
 
@@ -4079,37 +4195,37 @@ async function readTicketDocument(){
 <div style="padding:10px;min-width:210px">
 
 <form method="POST" action="/reset_manager_password/{{m['id']}}">
-<strong>Reset Password</strong>
-<input type="password" name="password" placeholder="New password (min 8)" minlength="8" required>
-<input type="password" name="admin_password" placeholder="Account password" required>
+<strong>Reset Password for {{m['username']}}</strong>
+<input type="password" name="password" placeholder="New password (min 8)" minlength="8" autocomplete="new-password" required>
+<input type="password" name="admin_password" autocomplete="current-password" placeholder="Account password" autocomplete="current-password" required>
 <button type="submit">Reset Password</button>
 </form>
 
 <hr>
 <form method="POST" action="/toggle_manager/{{m['id']}}">
-<input type="password" name="admin_password" placeholder="Account password" required>
+<input type="password" name="admin_password" autocomplete="current-password" placeholder="Account password" required>
 <button type="submit">{{'Disable Manager' if m['active'] else 'Enable Manager'}}</button>
 </form>
 
 {% if m['role'] in ['Operation Manager', 'Security Manager', 'Valet Parking Area Manager'] %}
 <hr>
 <form method="POST" action="/toggle_manager_permission/{{m['id']}}/operate">
-<input type="password" name="admin_password" placeholder="Account password" required>
+<input type="password" name="admin_password" autocomplete="current-password" placeholder="Account password" required>
 <button type="submit">Toggle Receive / Deliver Permission</button>
 </form>
 <hr>
 <form method="POST" action="/toggle_manager_permission/{{m['id']}}/view_all_vehicles">
-<input type="password" name="admin_password" placeholder="Account password" required>
+<input type="password" name="admin_password" autocomplete="current-password" placeholder="Account password" required>
 <button type="submit">Toggle All Vehicles Permission</button>
 </form>
 <hr>
 <form method="POST" action="/toggle_manager_permission/{{m['id']}}/view_reports">
-<input type="password" name="admin_password" placeholder="Account password" required>
+<input type="password" name="admin_password" autocomplete="current-password" placeholder="Account password" required>
 <button type="submit">Toggle Reports Permission</button>
 </form>
 <hr>
 <form method="POST" action="/toggle_manager_permission/{{m['id']}}/manage_staff">
-<input type="password" name="admin_password" placeholder="Account password" required>
+<input type="password" name="admin_password" autocomplete="current-password" placeholder="Account password" required>
 <button type="submit">Toggle Staff Management Permission</button>
 </form>
 {% endif %}
@@ -4328,6 +4444,7 @@ function ipsToggleRecordRow(button, rowClass){
         });
 
         if(response.redirected){
+          try{ sessionStorage.setItem("ips_tab_session","1"); }catch(_){}
           await playIPSNotes([660, 880, 1040]);
           setTimeout(function(){ window.location.href = "/"; }, 650);
         }else{
@@ -4339,7 +4456,7 @@ function ipsToggleRecordRow(button, rowClass){
             errorBox.style.color = "red";
             loginForm.parentNode.insertBefore(errorBox, loginForm);
           }
-          errorBox.textContent = "Incorrect username or password";
+          errorBox.textContent = "Incorrect username or password. Check the username, and type the password manually if the phone filled an old saved password.";
           if(button) button.disabled = false;
         }
       }catch(e){
@@ -4414,9 +4531,11 @@ function ipsToggleRecordRow(button, rowClass){
           }
         };
         const verifyResponse = await postJson("/webauthn/auth/verify",
-          {challenge_id:data.challenge_id,credential});
+          {challenge_id:data.challenge_id,credential,
+           remember:!!document.getElementById("loginRemember")?.checked});
         const verified = await verifyResponse.json().catch(() => ({}));
         if(!verifyResponse.ok || !verified.ok) throw new Error(verified.message || (verifyResponse.status === 403 ? "Session check failed. Refresh the page and try again." : "Passkey verification failed."));
+        try{ sessionStorage.setItem("ips_tab_session","1"); }catch(_){}
         window.location.href = verified.redirect || "/";
       }catch(error){
         status.textContent = error.name === "NotAllowedError" ? "Passkey sign-in was cancelled. You can sign in with your password." : (error.message || "Passkey login failed.");
@@ -4440,6 +4559,18 @@ function ipsToggleRecordRow(button, rowClass){
     } catch (_) {}
     try {
       localStorage.setItem("ips_session_event_v1", JSON.stringify({type:"ips-logout", at:Date.now(), nonce:String(Math.random())}));
+    } catch (_) {}
+    try { sessionStorage.removeItem("ips_tab_session"); } catch (_) {}
+    // Clear cached pages/assets on logout, keeping only the
+    // sanitized offline PIN shell (no session data) so offline
+    // unlock still opens; the encrypted vault/queue are preserved.
+    try {
+      if ("caches" in window) {
+        caches.keys().then(function(keys){
+          keys.filter(function(k){ return k.indexOf("ips-offline-v2-shell-") !== 0; })
+              .forEach(function(k){ caches.delete(k); });
+        }).catch(function(){});
+      }
     } catch (_) {}
     playIPSNotes([880, 660, 440]);
     setTimeout(function(){
@@ -5253,7 +5384,8 @@ def webauthn_authentication_options():
         if login_is_locked(con, rate_key):
             return jsonify({"ok": False, "message": "Login temporarily locked. Try again later."}), 429
         user = con.execute(
-            "SELECT id FROM users WHERE username=? AND active=1", (username,)
+            "SELECT id FROM users WHERE lower(username)=lower(?) AND active=1",
+            (username,)
         ).fetchone()
         if not user:
             return jsonify({"ok": False, "message": "Passkey login is not available for this account."}), 400
@@ -5304,7 +5436,7 @@ def webauthn_authentication_verify():
             return jsonify({"ok": False, "message": "Invalid passkey response."}), 400
         row = con.execute("""
             SELECT c.id AS credential_row_id, c.user_id, c.public_key,
-                   c.sign_count, uh.user_handle, u.username, u.role, u.active
+                   c.sign_count, uh.user_handle, u.username, u.role, u.active, u.password
             FROM ips_webauthn_credentials c
             JOIN users u ON u.id=c.user_id
             JOIN ips_webauthn_user_handles uh ON uh.user_id=c.user_id
@@ -5364,12 +5496,11 @@ def webauthn_authentication_verify():
                         actor_username=username, actor_role=row["role"])
         record_staff_activity(con, username, row["role"], "login")
         con.commit()
-        session.clear()
-        session.permanent = False
-        session["_login_at"] = int(time.time())
-        session["user"] = username
-        session["role"] = row["role"]
-        return jsonify({"ok": True, "redirect": "/offline-work-v2?ips_sound=login"})
+        # Fingerprint/passkey LOGIN goes to the online dashboard.
+        # (Offline fingerprint unlock is separate and stays offline.)
+        _start_login_session(username, row["role"], row["password"],
+                             remember=bool(payload.get("remember")))
+        return jsonify({"ok": True, "redirect": "/?ips_sound=login"})
     except Exception:
         con.rollback()
         app.logger.exception("WebAuthn authentication verification failed")
@@ -5660,6 +5791,15 @@ def revoke_passkey(credential_id):
 def home():
     error = ""
     message = ""
+    if request.method == "GET":
+        if request.args.get("password_reset") == "1":
+            message = ("Password changed successfully. Login with the NEW "
+                       "password; any old saved password will not work.")
+        elif request.args.get("logged_out") == "1":
+            message = "Logged out. Please login again."
+        elif request.args.get("session") == "changed":
+            message = ("Your password was changed, so this session ended. "
+                       "Please login with the new password.")
 
     if request.method == "POST":
         raw_username = request.form.get("username", "").strip()
@@ -5681,8 +5821,11 @@ def home():
                 con.commit()
                 error = "Incorrect username or password"
             else:
+                # Username spelling case must not lock anyone out
+                # (Amir/amir/AMIR are the same account); the session
+                # always stores the exact username from the database.
                 user = con.execute(
-                    "SELECT * FROM users WHERE username=? AND active=1",
+                    "SELECT * FROM users WHERE lower(username)=lower(?) AND active=1",
                     (username,)
                 ).fetchone()
 
@@ -5711,11 +5854,9 @@ def home():
                     record_staff_activity(con, user["username"], user["role"], "login")
                     con.commit()
 
-                    session.clear()
-                    session.permanent = False
-                    session["_login_at"] = int(time.time())
-                    session["user"] = user["username"]
-                    session["role"] = user["role"]
+                    _start_login_session(
+                        user["username"], user["role"], user["password"],
+                        remember=request.form.get("remember") == "1")
                     return redirect("/?ips_sound=login")
 
                 record_login_failure(con, rate_key)
@@ -6303,12 +6444,12 @@ def account_approvals():
           {% if a['status']=='pending' %}
           <form method="POST" action="/account_approvals/{{a['id']}}/approve"
                 data-confirm="Approve this account registration? The account will become active.">
-            <input type="password" name="admin_password" placeholder="GM account password" required>
+            <input type="password" name="admin_password" autocomplete="current-password" placeholder="GM account password" required>
             <button type="submit">Approve Account</button>
           </form>
           <form method="POST" action="/account_approvals/{{a['id']}}/reject"
                 data-confirm="Reject this account registration?">
-            <input type="password" name="admin_password" placeholder="GM account password" required>
+            <input type="password" name="admin_password" autocomplete="current-password" placeholder="GM account password" required>
             <input name="review_note" maxlength="300" placeholder="Optional reason">
             <button type="submit">Reject Application</button>
           </form>
@@ -6500,10 +6641,10 @@ def admin_accounts():
     <details><summary>Manage</summary>
     <form method="POST" action="/reset_admin_account/{{a['id']}}">
     <input type="password" name="password" placeholder="New password (min 8)" minlength="8" required>
-    <input type="password" name="admin_password" placeholder="Account password" required>
+    <input type="password" name="admin_password" autocomplete="current-password" placeholder="Account password" required>
     <button>Reset Password</button></form>
     <form method="POST" action="/toggle_admin_account/{{a['id']}}">
-    <input type="password" name="admin_password" placeholder="Account password" required>
+    <input type="password" name="admin_password" autocomplete="current-password" placeholder="Account password" required>
     <button>{{ 'Disable Admin' if a['active'] else 'Activate Admin' }}</button>
     </form></details>
     </td></tr>
@@ -6908,7 +7049,7 @@ def reset_manager_password(user_id):
             details={"username": row["username"]}
         )
         con.commit()
-        return redirect("/")
+        return redirect("/?password_reset=1")
 
     except Exception:
         con.rollback()
@@ -7564,7 +7705,7 @@ def reset_staff_password(staff_id):
             details={"result": "password_reset"}
         )
         con.commit()
-        return redirect("/")
+        return redirect("/?password_reset=1")
     except Exception:
         con.rollback()
         raise
@@ -13016,7 +13157,11 @@ def logout():
                 con.close()
 
     session.clear()
-    return redirect("/")
+    response = redirect("/?logged_out=1")
+    response.delete_cookie(app.config.get("SESSION_COOKIE_NAME", "session"),
+                           path="/")
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
 
 
 

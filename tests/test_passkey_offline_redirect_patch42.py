@@ -8,9 +8,7 @@ def test_successful_passkey_login_redirects_to_offline_v2():
     start = APP.index('@app.route("/webauthn/auth/verify"')
     end = APP.index('@app.route("/webauthn/register/options"', start)
     block = APP[start:end]
-    assert 'session["user"] = username' in block
-    assert 'session["role"] = row["role"]' in block
-    assert '"redirect": "/offline-work-v2?ips_sound=login"' in block
+    assert '"redirect": "/?ips_sound=login"' in block
 
 
 def test_passkey_login_frontend_uses_server_redirect():

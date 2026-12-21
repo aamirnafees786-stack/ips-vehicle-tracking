@@ -1065,6 +1065,57 @@ html:has(.ips-corner-menu[open]){overflow:hidden!important;overscroll-behavior:n
 #workspace table.ips-records-one-row button.ips-deliver-action,
 #workspace table.ips-records-one-row .ips-record-action{width:auto;
  white-space:nowrap;padding:8px 12px}
+
+/* ===== V29 header space + anti-ghost + staff fit (Aamir video) ===== */
+#ipsOfflineBrand{gap:10px;padding-right:64px}
+#ipsOfflineBrand .brand-text{flex:1 1 auto;min-width:0}
+#ipsOfflineBrand img{flex:none}
+#ipsOfflineBrand .brand-title{overflow-wrap:break-word}
+.user-welcome{flex-wrap:nowrap}
+.user-welcome .welcome-red{flex:1 1 auto;min-width:0;overflow:hidden;
+ text-overflow:ellipsis;white-space:nowrap}
+.user-welcome .role-green{flex:none;white-space:nowrap;overflow:visible}
+/* Back bar only in focused sections, never on the dashboard flow
+   (Vehicle Receiving sits on the valet dashboard). Static, not
+   sticky: sticky repaint was a ghost source while scrolling. */
+.ips-back-bar{position:static}
+#ipsV2Page-dashboard .ips-back-bar{display:none!important}
+#workspace .ips-staff-report-table{overflow-x:hidden}
+#workspace .ips-staff-report-table table{width:100%;min-width:0;table-layout:fixed}
+#workspace .ips-staff-report-table th,#workspace .ips-staff-report-table td{
+ padding:8px 5px;font-size:11.5px;line-height:1.35;white-space:normal;
+ overflow-wrap:anywhere}
+#workspace .ips-staff-report-table th:nth-child(1),#workspace .ips-staff-report-table td:nth-child(1){width:30%}
+#workspace .ips-staff-report-table th:nth-child(2),#workspace .ips-staff-report-table td:nth-child(2){width:22%}
+#workspace .ips-staff-report-table th:nth-child(3),#workspace .ips-staff-report-table td:nth-child(3){width:16%}
+#workspace .ips-staff-report-table th:nth-child(4),#workspace .ips-staff-report-table td:nth-child(4){width:17%}
+#workspace .ips-staff-report-table th:nth-child(5),#workspace .ips-staff-report-table td:nth-child(5){width:15%}
+#workspace .ips-recently-parked-table table.ips-records-one-row{
+ width:620px;min-width:620px}
+@media(max-width:650px){
+ #ipsOfflineBrand{padding:14px 62px 14px 13px;gap:8px;min-height:84px}
+ #ipsOfflineBrand img{max-width:86px;max-height:44px}
+ #ipsOfflineBrand .brand-title{font-size:15px;line-height:1.25}
+ #ipsOfflineBrand .brand-subtitle{font-size:7px;letter-spacing:.6px;white-space:nowrap}
+ .ips-corner-menu{top:12px;right:12px}
+ .ips-corner-menu>summary{width:44px;height:42px}
+ .user-welcome .role-green{font-size:11px;padding:6px 10px}
+ body{background:#eef2f6}
+ main{box-shadow:none;background:#fff}
+ #ipsOfflineBrand{background:#173e5c;box-shadow:none}
+ .user-welcome{background:#eef5f9;box-shadow:none}
+ .ips-dubai-clock{background:#173e5c;box-shadow:none}
+ #offlineSummary .ips-stat-card{background:#fff;box-shadow:none;
+  transform:none!important;contain:layout paint}
+ .ips-stat-card:before{content:none;display:none}
+ #workspace .section{box-shadow:none}
+ #workspace .section>h3,#offlineRecentlyParked h3,#offlineStaffReport h4{
+  background:#f2f7fa;box-shadow:none}
+ #workspace button,#workspace button:hover,#workspace button:active{
+  box-shadow:none;transform:none!important;filter:none!important}
+ #workspace *,#workspace *::before,#workspace *::after{
+  backdrop-filter:none!important;text-shadow:none!important;will-change:auto}
+}
 </style>
 </head>
 <body>
@@ -1081,7 +1132,7 @@ html:has(.ips-corner-menu[open]){overflow:hidden!important;overscroll-behavior:n
   <button id="ipsOfflineBell" type="button" aria-label="Notifications">🔔<span id="ipsOfflineBellCount" hidden>0</span></button>
   </div>
   <img src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo">
-  <div>
+  <div class="brand-text">
     <div class="brand-title">Vehicle Tracking System</div>
     <div class="brand-subtitle">INTEGRATED PARKING SERVICES · UAE</div>
   </div>
@@ -1790,8 +1841,8 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261221-v28"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261221-v28"></script>
+<script src="/static/offline-work-v2.js?v=20261221-v30"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261221-v30"></script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>

@@ -53,7 +53,7 @@ def test_recently_parked_card_and_section_valet_only():
     assert 'config().role || "") === "Valet Staff"' in block
     assert ".slice(0, 5)" in block  # online LIMIT 5
     assert "!v.delivery_time || v.offline_delivery_pending" in block
-    for header in ['"Ticket"', '"Vehicle"', '"Plate Number"', '"Emirate"', '"Received"']:  # v27 order
+    for header in ['"Ticket"', '"Vehicle"', '"Emirate"', '"Received"']:  # v29: Vehicle = plate number
         assert header in block
     assert "No recently parked vehicles." in block
 
@@ -139,10 +139,14 @@ def test_faster_switch_ping_2s_both_ways():
 
 
 def test_v8_version_and_safeguards_preserved():
-    assert "20261221-v28" in HTML and "20261221-v28" in SW
+    assert "20261221-v30" in HTML and "20261221-v30" in SW
     assert "same-look-v7" not in HTML and "same-look-v7" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
-    assert "/offline-work-v2?ips_sound=login" in APP  # patch42
+    # patch42 superseded in v30: passkey LOGIN must land on the online
+    # dashboard, not the offline page (Aamir). Offline fingerprint
+    # unlock is separate and unchanged.
+    assert '{"ok": True, "redirect": "/?ips_sound=login"}' in APP
+    assert "/offline-work-v2?ips_sound=login" not in APP
     assert "resetOfflineStorage" in JS  # PIN reset
     assert "enableFingerprintUnlock" in JS  # fingerprint
     assert "offlineAccountSelect" in HTML  # multi-account

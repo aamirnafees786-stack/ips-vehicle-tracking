@@ -15,7 +15,7 @@ SW = (ROOT / "static/service-worker.js").read_text(encoding="utf-8")
 
 
 def test_version_v27():
-    assert "20261221-v28" in HTML and "20261221-v28" in SW
+    assert "20261221-v30" in HTML and "20261221-v30" in SW
     assert "20261221-v26" not in HTML and "20261221-v26" not in SW
 
 
@@ -70,8 +70,9 @@ def test_records_compact_css_both():
 
 
 def test_recently_parked_same_order():
-    assert "<th>Ticket</th><th>Vehicle</th><th>Plate Number</th>" in APP
-    assert '["Ticket", "Vehicle", "Plate Number", "Emirate", "Received"]' in JS
+    # V29 superseded: Recently Parked Vehicle column is the plate number.
+    assert "<th>Ticket</th><th>Vehicle</th><th>Emirate</th><th>Received</th>" in APP
+    assert '["Ticket", "Vehicle", "Emirate", "Received"]' in JS
 
 
 def test_passkey_csrf_refresh_and_retry():
@@ -137,7 +138,7 @@ class FakeCon:
             self.ddl.append(flat)
             return _Cur([])
         if "from users" in flat.lower():
-            return _Cur([{"active": 1, "role": "GM", "permissions": "{}"}])
+            return _Cur([{"active": 1, "role": "GM", "permissions": "{}", "password": "hash-x"}])
         if "FROM staff s" in flat:
             return _Cur([{"id": 1, "name": "Amir", "focal_id": "F1",
                           "shift_code": 2, "is_reliever": "true"}])
@@ -189,7 +190,7 @@ def test_attendance_route_200_with_missing_tables(monkeypatch):
         with client.session_transaction() as sess:
             sess["user"] = "Admin"
             sess["role"] = "GM"
-            import time as _t; sess["_login_at"] = _t.time(); sess["_parking_alert_refresh_epoch"] = _t.time()
+            import time as _t; sess["_login_at"] = _t.time(); sess["_parking_alert_refresh_epoch"] = _t.time(); sess["_pw_fp"] = ips._password_fingerprint("hash-x")
         resp = client.get("/attendance_sheet")
     assert resp.status_code == 200
     assert b"Attendance Sheet" in resp.data

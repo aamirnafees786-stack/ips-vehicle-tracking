@@ -128,7 +128,7 @@ class _Fake:
             return _Cur([])
         if "from users" in ql:
             return _Cur([{"active": 1, "role": "Valet Staff",
-                          "permissions": "{}"}])
+                          "permissions": "{}", "password": "hash-x"}])
         return _Cur([])
 
     def commit(self):
@@ -152,6 +152,7 @@ def client():
         s["user"] = "amir"
         s["role"] = "Valet Staff"
         s["_login_at"] = time.time()
+        s["_pw_fp"] = ips._password_fingerprint("hash-x")
         s["_parking_alert_refresh_epoch"] = time.time()
     yield c
     ips.database = real

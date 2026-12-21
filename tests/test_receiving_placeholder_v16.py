@@ -78,7 +78,7 @@ def test_receiving_sync_insert_passes_all_33_fields():
 
 
 def test_v16_cache_version():
-    assert "20261221-v28" in HTML
-    assert "20261221-v28" in SW
+    assert "20261221-v30" in HTML
+    assert "20261221-v30" in SW
     assert "same-look-v15" not in HTML
     assert "same-look-v15" not in SW

@@ -1119,7 +1119,7 @@ function renderOfflineRecentlyParked() {
   const thead = document.createElement("thead");
   const head = document.createElement("tr");
   table.className = "ips-records-one-row";
-  ["Ticket", "Vehicle", "Plate Number", "Emirate", "Received"].forEach(label => {
+  ["Ticket", "Vehicle", "Emirate", "Received"].forEach(label => {
     const th = document.createElement("th"); th.textContent = label; head.append(th);
   });
   thead.append(head); table.append(thead);
@@ -1127,8 +1127,7 @@ function renderOfflineRecentlyParked() {
   recent.forEach(v => {
     const tr = document.createElement("tr");
     [v.ticket_number || "-",
-     v.vehicle_model || v.car_type || "-",
-     [v.plate_number, v.plate_code].filter(Boolean).join(" ") || "-",
+     v.plate_number || "-",
      v.emirate || "-",
      v.received_time ? String(v.received_time).replace("T", " ").slice(0, 16) : "-"
     ].forEach(value => {
