@@ -21,8 +21,8 @@ MANIFEST = (ROOT / "static/manifest.webmanifest").read_text(encoding="utf-8")
 
 
 def test_version_v40_and_real_emoji():
-    assert "20261221-v40" in HTML and "20261221-v40" in SW
-    assert "20261221-v39" not in HTML and "20261221-v39" not in SW
+    assert "20261221-v41" in HTML and "20261221-v41" in SW
+    assert "20261221-v40" not in HTML and "20261221-v40" not in SW
     assert "🟢" in APP + HTML + JS and "🔴" in APP + HTML + JS
 
 
@@ -45,11 +45,12 @@ def test_offline_splash_hard_hides_and_is_removed():
 
 
 def test_return_navigation_has_timeouts_no_30s_hang():
-    # Service worker: ips_online fetch aborts at 6s, shell paints.
-    assert "ctl.abort(), 6000" in SW
+    # V41 supersedes: ips_online/ips_start fetch bounded 15s, then
+    # startup splash (never PIN shell while online).
+    assert "ctl.abort(), 15000" in SW
     assert "signal: ctl.signal" in SW
-    # Other online navigations fall back after 4s, not 8s white blank.
-    assert "timedOut: true}), 4000)" in SW
+    # V41: online navigations paint startup splash after 1.2s.
+    assert "timedOut: true}), 1200)" in SW
     # Offline shell return splash recovers in 8s if navigation hangs.
     assert 'id="ipsReturnSplash"' in JS or 'sp.id="ipsReturnSplash"' in JS
     assert "Server is slow. Still opening online IPS" in JS

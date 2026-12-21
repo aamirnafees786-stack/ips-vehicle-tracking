@@ -37,5 +37,5 @@ def test_reopen_closed_flag_and_reload_stays():
     assert 'wasHidden||document.visibilityState==="hidden"' in APP
 
 def test_version_v34():
-    assert "20261221-v40" in SW and "20261221-v40" in HTML
+    assert "20261221-v41" in SW and "20261221-v41" in HTML
     assert "20261221-v33" not in SW

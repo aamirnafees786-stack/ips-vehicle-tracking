@@ -1256,6 +1256,21 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
  align-items:center;gap:12px;font-family:Arial,sans-serif;font-weight:800;
  font-size:15px;box-shadow:0 10px 30px rgba(16,43,70,.35)}
 @media(prefers-reduced-motion:reduce){.ips-spinner{animation-duration:1.6s!important}}
+/* ===== V41 ghost final offline (phone): contained solid menu
+   panel/cards, flat backdrop, no shadow/transform on scroll path. */
+@media(max-width:800px){
+ html{scroll-behavior:auto!important}
+ body{overscroll-behavior-y:none}
+ .ips-corner-menu-panel{contain:layout paint;overflow-y:auto;
+  -webkit-overflow-scrolling:auto;overscroll-behavior:contain;
+  box-shadow:none!important;background:#fff!important}
+ .ips-corner-menu-panel>a,.ips-corner-menu-panel button.menu-link{
+  contain:layout paint}
+ main,#workspace .section,.ips-stat-card,.user-welcome,
+ .ips-dubai-clock,#ipsOfflineBrand{contain:layout paint}
+ #ipsProcessingOverlay{background:rgba(16,43,70,.45)!important;
+  backdrop-filter:none!important}
+}
 /* V40: PIN masked without type=password, so Chrome shows no saved-
    password suggestion above the keyboard. */
 .ips-pin-mask{-webkit-text-security:disc;text-security:disc}
@@ -1988,8 +2003,8 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261221-v40"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261221-v40"></script>
+<script src="/static/offline-work-v2.js?v=20261221-v41"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261221-v41"></script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>

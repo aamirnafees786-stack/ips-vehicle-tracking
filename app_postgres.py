@@ -1071,7 +1071,7 @@ if ("serviceWorker" in navigator) {
     # Automatically open the cached, PIN-protected Offline Workspace
     # when an authenticated page loses its network connection.
     if (session.get("user") or request.path == "/") and request.path not in ("/offline-work", "/offline-work-v2", "/static/offline-work.html", "/static/offline-work-v2.html"):
-        dashboard_connection_script = """<script id="ips-dashboard-connection">\nvar IPS_CURRENT_USERNAME = """ + __import__("json").dumps(session.get("user") or "") + """;
+        dashboard_connection_script = """<script id="ips-dashboard-connection">\nvar IPS_CURRENT_USERNAME = """ + __import__("json").dumps(session.get("user") or "") + """;\nvar IPS_LOGGED_IN = """ + ("true" if session.get("user") else "false") + """;
 (function () {
   // Phase 1: same ONLINE/OFFLINE status badge as the offline shell.
   // Only this badge changes when the internet goes on or off.
@@ -1169,7 +1169,17 @@ if ("serviceWorker" in navigator) {
         signal: controller.signal
       });
       if (response.status === 401) {
-        if (window.location.pathname !== "/") window.location.replace("/");
+        /* V41: not logged in. The server ANSWERED, so we are online:
+           stay on the online login page. This script used to treat
+           slow/failed pings on the login page as offline and bounce
+           to the PIN page after ~9s (Aamir: online app open hi nahi
+           hoti, seedha offline workplace). PIN only when actually
+           offline or IPS Workspace is tapped. */
+        failures = 0;
+        pingOkOnce = true;
+        setBadge(true);
+        if (IPS_LOGGED_IN && window.location.pathname !== "/")
+          window.location.replace("/");
         return;
       }
       if (!response.ok) throw new Error("Server unavailable");
@@ -1186,13 +1196,17 @@ if ("serviceWorker" in navigator) {
       clearTimeout(timeout);
       checking = false;
     }
-    if (!inGrace() && (failures >= 2 || (failures >= 1 && !navigator.onLine)) && !redirecting) {
+    if (IPS_LOGGED_IN && !inGrace() && (failures >= 2 || (failures >= 1 && !navigator.onLine)) && !redirecting) {
       redirecting = true;
       window.location.replace("/offline-work-v2");
     }
   }
 
   window.addEventListener("offline", function () {
+    /* Logged out + offline: stay on login page, badge shows OFFLINE.
+       The offline PIN workspace is for a signed-in account / an
+       explicit IPS Workspace tap, not a first-open landing. */
+    if (!IPS_LOGGED_IN) { setBadge(false); return; }
     if (redirecting || inGrace()) return;
     redirecting = true;
     window.location.replace("/offline-work-v2");
@@ -2041,7 +2055,7 @@ ROLE_PERMISSION_DEFAULTS = {
         "police_fine_check": False,
         "approve_second_vehicle": False,
         "revoke_second_vehicle": False,
-        "record_parking_observation": False,
+        "record_parking_observation": True,  # V41: security records wrong/unknown parked vehicles
         "resolve_parking_observation": False,
     },
     "Valet Staff": {
@@ -3743,6 +3757,25 @@ button:disabled{opacity:.55}
 details.ips-corner-menu{background:transparent!important;background-image:none!important;box-shadow:none!important;padding:0!important}
 .ips-corner-menu>summary{background-color:#173e5c!important;color:#fff!important;border:3px solid #fff!important}
 /* END IPS PROFESSIONAL DEPTH + CLEAR SELECTION LAYER V2 */
+/* ===== V41 ghost final (phone): fixed menu panel + bell repainted
+   over the scrolling dashboard double-printed text. Panel is now a
+   contained solid layer, backdrop is a flat solid dim (no blur),
+   scrolling content is paint-contained per card, and nothing on
+   the scroll path has shadow/transform/filter. ===== */
+@media(max-width:800px){
+ html{scroll-behavior:auto!important}
+ body{overscroll-behavior-y:none}
+ .ips-corner-menu-panel{contain:layout paint;overflow-y:auto;
+  -webkit-overflow-scrolling:auto;overscroll-behavior:contain;
+  box-shadow:none!important}
+ .ips-corner-menu-panel>a,.ips-corner-menu-panel button.menu-link{
+  contain:layout paint}
+ #ips-notification-bell{box-shadow:none!important}
+ .box,.stat,.user-welcome,.ips-dubai-clock,.brand-header,
+ .tablewrap,.ips-quick-card{contain:layout paint}
+ #ipsProcessingOverlay{background:rgba(16,43,70,.45)!important;
+  backdrop-filter:none!important}
+}
 /* ===== V39 circular processing spinner (Aamir): jo bhi feature/option
    select karo, ek circular daira ghoome. ONLY the small spinner element
    rotates (transform on 18px, contain:strict) — the button itself keeps

@@ -47,5 +47,5 @@ def test_permission_denied_is_visible_in_queue_item_status():
 
 
 def test_offline_assets_are_versioned_for_patch37():
-    assert 'offline-work-v2.js?v=20261221-v40' in HTML
-    assert 'offline-work-v2-shell.js?v=20261221-v40' in HTML
+    assert 'offline-work-v2.js?v=20261221-v41' in HTML
+    assert 'offline-work-v2-shell.js?v=20261221-v41' in HTML

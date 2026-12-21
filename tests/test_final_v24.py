@@ -7,7 +7,7 @@ SW = (ROOT/"static/service-worker.js").read_text()
 APP = (ROOT/"app_postgres.py").read_text()
 
 def test_version_v24():
-    assert "20261221-v40" in HTML and "20261221-v40" in SW
+    assert "20261221-v41" in HTML and "20261221-v41" in SW
     assert "20261219-same-look-v23" not in HTML
 
 def test_quick_links_reachable_sections():

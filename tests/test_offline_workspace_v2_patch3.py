@@ -21,5 +21,6 @@ def test_police_submission_is_not_falsely_claimed():
 
 
 def test_patch_preserves_permission_gates():
-    assert 'featurePermission("record_parking_observation")' in JS
+    # V41: observation gate is ipsCanObserve(role, featurePermission)
+    assert 'ipsCanObserve(config().role, featurePermission)' in JS
     assert 'featurePermission("operate")' in JS

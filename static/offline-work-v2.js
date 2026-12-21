@@ -29,6 +29,20 @@ function displayRole(role) {
   return role || "Authorized user";
 }
 
+/* V41: VEHICLE OBSERVATION must be visible offline for every role
+   (Aamir: vehicle observation bhi nahi hai offline workplace mein).
+   A stale cached permission snapshot missing these keys hid the
+   menu item/section entirely, so known staff roles always see it;
+   the server still enforces record permission on sync. */
+const IPS_OBSERVE_ROLES = ["admin","GM","Admin","Valet Staff","Security Staff",
+  "IPS Area Manager","Area Manager","Supervisor / Team Leader",
+  "Team Leader","Supervisor"];
+function ipsCanObserve(role, canFn) {
+  if (IPS_OBSERVE_ROLES.includes(role || "")) return true;
+  return typeof canFn === "function" &&
+    !!(canFn("record_parking_observation") || canFn("view_wrong_parking") ||
+       canFn("view_without_ticket") || canFn("view_all_vehicles"));
+}
 function buildOfflineCornerMenu(canPermission, cfg) {
   const panel = document.getElementById("offlineMenuPanel");
   if (!panel) return;
@@ -53,7 +67,7 @@ function buildOfflineCornerMenu(canPermission, cfg) {
   jump("QUICK LINKS &amp; OTHER FEATURES", "offlineQuickLinksSection", true);
   jump("SHORT-TIME WAITING", "shortWaitingOfflineSection", can("operate") || can("view_all_vehicles"));
   jump("VEHICLE OBSERVATION", "vehicleObservationOfflineSection",
-    can("record_parking_observation") || can("view_wrong_parking") || can("view_without_ticket"));
+    ipsCanObserve(role, can));
   jump("ACTIVE SHORT-TIME WAITING", "shortWaitingOfflineSection", can("view_all_vehicles"));
   jump("CENTRAL BARCODE SCANNER", "phase6ScannerSection",
     can("use_barcode_scanner") && can("use_qr_scanner") && role !== "Valet Staff");
@@ -81,7 +95,7 @@ function buildOfflineCornerMenu(canPermission, cfg) {
   jump("DELIVER VEHICLE", "deliverySection", can("operate"));
   jump("PAYMENT STATUS", "paymentUpdateSection", can("edit_payments"));
   jump("GUEST CHECK-OUT", "guestCheckoutSection", can("guest_checkout"));
-  jump("PARKING MONITORING", "parkingManualOfflineSection", can("record_parking_observation")||can("view_wrong_parking")||can("view_without_ticket"));
+  jump("PARKING MONITORING", "parkingManualOfflineSection", ipsCanObserve(role, can));
   jump("NOTIFICATIONS", "phase5NotificationsSection", can("view_notifications"));
   jump("APPROVALS", "phase5ApprovalsSection", can("approve_second_vehicle") && !isGm);
   jump("ACCOUNT &amp; ONLINE SERVICES", "onlineOnlyBoundariesSection", true);
@@ -3109,7 +3123,7 @@ async function saveShortWaitingOffline() {
 
 
 async function saveManualParkingObservationOffline() {
-  if(!featurePermission("record_parking_observation")){showMessage("Manual parking observation permission required.");return;}
+  if(!ipsCanObserve(config().role, featurePermission)){showMessage("Manual parking observation permission required.");return;}
   const type=$("pm_observation_type").value, plate=$("pm_plate_number").value.trim();
   if(!["without_ticket","wrong_parking","wrong_unknown_vehicle"].includes(type) || !plate){showMessage("Select an observation type and enter a plate number.");return;}
   const data={observation_type:type,plate_number:plate,plate_code:$("pm_plate_code").value.trim(),emirate:$("pm_emirate").value.trim(),vehicle_description:$("pm_vehicle_description").value.trim(),room_number:$("pm_room_number").value.trim(),guest_name:$("pm_guest_name").value.trim(),contact_number:$("pm_contact_number").value.trim(),parking_location:$("pm_parking_location").value.trim(),notes:$("pm_notes").value.trim()};
@@ -3123,7 +3137,7 @@ async function saveManualParkingObservationOffline() {
 }
 
 async function saveVehicleObservationOffline() {
-  if (!featurePermission("record_parking_observation")) { showMessage("Vehicle Observation permission required."); return; }
+  if (!ipsCanObserve(config().role, featurePermission)) { showMessage("Vehicle Observation permission required."); return; }
   const plate = $("vo_plate_number").value.trim();
   if (!plate) { showMessage("Vehicle plate number is required."); return; }
   const isWrongUnknown = ($("vo_observation_type")?.value || "police") === "wrong_unknown_vehicle";
@@ -4117,10 +4131,11 @@ async function finishUnlock(serverConfig, createdOfflineStorage) {
   renderFeatureSnapshot();
   $("shortWaitingOfflineSection").hidden=!(featurePermission("operate") || featurePermission("view_all_vehicles"));
   $("shortWaitingForm").hidden=!featurePermission("operate");
-  $("vehicleObservationOfflineSection").hidden=!(featurePermission("record_parking_observation") || featurePermission("view_wrong_parking") || featurePermission("view_all_vehicles"));
-  $("vehicleObservationForm").hidden=!featurePermission("record_parking_observation");
-  $("parkingManualOfflineSection").hidden=!(featurePermission("record_parking_observation") || featurePermission("view_wrong_parking") || featurePermission("view_without_ticket"));
-  $("parkingManualForm").hidden=!featurePermission("record_parking_observation");
+  const ipsObserve = ipsCanObserve(config().role, featurePermission);
+  $("vehicleObservationOfflineSection").hidden=!ipsObserve;
+  $("vehicleObservationForm").hidden=!ipsObserve;
+  $("parkingManualOfflineSection").hidden=!ipsObserve;
+  $("parkingManualForm").hidden=!ipsObserve;
   $("phase5NotificationsSection").hidden=false;
   $("phase5ApprovalsSection").hidden=!(featurePermission("is_gm") || featurePermission("approve_second_vehicle") || featurePermission("revoke_second_vehicle"));
   $("phase5StaffManagementSection").hidden=!featurePermission("manage_staff");

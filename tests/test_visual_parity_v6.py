@@ -15,7 +15,8 @@ def test_menu_white_readable_online_names_order():
       "SMART NUMBER PLATE SCANNER","TICKET NUMBER SETTINGS","STAFF MANAGEMENT",
       "MANAGER MANAGEMENT","STAFF-WISE VEHICLE REPORT","DAILY &amp; MONTHLY REPORTS",
       "EXPORT EXCEL","EXPORT PDF","VEHICLE SEARCH","VEHICLE RECORDS","IPS WORKSPACE"]
-    pos=[JS.index(n) for n in names]
+    menu=JS.split('function buildOfflineCornerMenu')[1]  # V41 helper comment mentions VEHICLE OBSERVATION earlier
+    pos=[menu.index(n) for n in names]
     assert pos==sorted(pos)
     for extra in ["DOWNLOAD / REFRESH DATA","SYNC PENDING OPERATIONS",
                   "ENABLE FINGERPRINT UNLOCK","BACK TO ONLINE IPS","⏻ LOCK"]:
@@ -58,6 +59,6 @@ def test_pin_page_no_duplicate_username_short_hint():
 def test_faster_auto_switch_and_v7():
     assert "setInterval(checkConnection, 2000)" in APP
     assert "failures >= 1 && !navigator.onLine" in APP
-    assert "20261221-v40" in HTML and "20261221-v40" in SW
+    assert "20261221-v41" in HTML and "20261221-v41" in SW
     assert "same-look-v6" not in HTML and "same-look-v6" not in SW
     assert '"manage_ticket_settings": has_permission("manage_ticket_settings")' in APP

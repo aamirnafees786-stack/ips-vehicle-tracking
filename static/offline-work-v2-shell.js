@@ -150,9 +150,9 @@ function setupShell() {
   setHidden("phase5ManagerManagementSection",has("manage_managers"));
   setHidden("paymentUpdateSection",has("edit_payments"));
   setHidden("shortWaitingOfflineSection",has("operate")||has("view_all_vehicles"));
-  setHidden("parkingManualOfflineSection",has("record_parking_observation")||has("view_wrong_parking")||has("view_without_ticket"));
+  setHidden("parkingManualOfflineSection",has("record_parking_observation")||has("view_wrong_parking")||has("view_without_ticket")||["admin","GM","Valet Staff","Security Staff","IPS Area Manager","Area Manager","Supervisor / Team Leader","Team Leader"].includes(roleNow));
   setHidden("offlineParkingMonitoring",has("record_parking_observation")||has("view_wrong_parking")||has("view_without_ticket")||has("view_dashboard"));
-  setHidden("vehicleObservationOfflineSection",has("record_parking_observation")||has("view_wrong_parking")||has("view_all_vehicles"));
+  setHidden("vehicleObservationOfflineSection",has("record_parking_observation")||has("view_wrong_parking")||has("view_all_vehicles")||["admin","GM","Valet Staff","Security Staff","IPS Area Manager","Area Manager","Supervisor / Team Leader","Team Leader"].includes(roleNow));
   const specsById=Object.fromEntries(specs.map(spec=>[spec.id,spec]));
   const pageAccess={
     dashboard:has("view_dashboard"),

@@ -23,11 +23,91 @@ const OFFLINE_ASSETS = [
   "/static/icons/ips-512.png"
 ];
 
-const V2_CACHE_NAME = "ips-offline-v2-shell-20261221-v40";
+const V2_CACHE_NAME = "ips-offline-v2-shell-20261221-v41";
 const V2_SHELL_URLS = [
-  "/static/offline-work-v2.js?v=20261221-v40",
-  "/static/offline-work-v2-shell.js?v=20261221-v40"
+  "/static/offline-work-v2.js?v=20261221-v41",
+  "/static/offline-work-v2-shell.js?v=20261221-v41"
 ];
+
+/* V41 startup splash (Aamir: online app open hi nahi hoti, seedha
+ * offline workplace page open hota hai, 3 bar try kia).
+ * Root cause: the online navigation raced the network for only 4s;
+ * a slow/waking Render server lost the race and the SW served the
+ * cached offline PIN shell even though the phone was ONLINE. The
+ * login page's own connection script then also redirected to PIN
+ * after two slow pings. Fix: when the phone is online, NEVER serve
+ * the offline PIN shell for a normal navigation. Paint this navy
+ * splash (spinner, no white/navy blank) within ~1.2s, poll the
+ * server, and go to the real online page (login first when logged
+ * out) as soon as it answers. Offline PIN only when the device is
+ * actually offline, or the user taps Open Offline Workspace. */
+const IPS_STARTUP_HTML = `<!DOCTYPE html>
+<html lang="en" style="background:#102b46"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#102b46"><title>IPS Vehicle Tracking</title>
+<style>html,body{background:#102b46!important;margin:0;padding:0}
+body{font-family:Arial,sans-serif;color:#fff;min-height:100vh;display:flex;
+flex-direction:column;align-items:center;justify-content:center;gap:14px;
+text-align:center;padding:20px;box-sizing:border-box}
+img{width:92px;height:92px;object-fit:contain;background:#fff;border-radius:18px;padding:8px}
+.t{font-size:22px;font-weight:800}.s{font-size:12px;letter-spacing:1.6px;opacity:.85}
+.l{font-size:15px;font-weight:700}
+@keyframes ips-spin{to{transform:rotate(360deg)}}
+.sp{width:44px;height:44px;border-radius:50%;box-sizing:border-box;
+border:5px solid rgba(255,255,255,.35);border-top-color:#fff;
+border-right-color:#7fd6a4;animation:ips-spin .7s linear infinite}
+#slow{display:none;max-width:320px;font-size:14px;line-height:1.5}
+#slow button{display:block;width:100%;margin-top:12px;padding:13px;border:0;
+border-radius:10px;background:#246b37;color:#fff;font-size:15px;font-weight:800}
+</style></head><body>
+<img src="/static/ips_logo.png" alt="IPS logo">
+<div class="t">Vehicle Tracking System</div>
+<div class="s">INTEGRATED PARKING SERVICES \u00b7 UAE</div>
+<div class="sp" role="status" aria-label="Loading"></div>
+<div class="l" id="msg">Loading\u2026</div>
+<div id="slow">Server is starting, please wait\u2026
+<button type="button" id="goOffline">Open Offline Workspace</button></div>
+<script>
+(function(){
+  var target = window.location.pathname + window.location.search;
+  if (target.indexOf("ips_start=1") === -1)
+    target += (target.indexOf("?") === -1 ? "?" : "&") + "ips_start=1";
+  var started = Date.now(), done = false;
+  function goOffline(){ if(!done){ done = true;
+    window.location.replace("/offline-work-v2"); } }
+  document.getElementById("goOffline").addEventListener("click", goOffline);
+  window.addEventListener("offline", goOffline);
+  if (!navigator.onLine) { goOffline(); return; }
+  function poll(){
+    if (done) return;
+    if (!navigator.onLine) { goOffline(); return; }
+    if (Date.now() - started > 10000)
+      document.getElementById("slow").style.display = "block";
+    var ctl = ("AbortController" in window) ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function(){ ctl.abort(); }, 4000) : null;
+    fetch("/api/offline-ping", {credentials:"same-origin", cache:"no-store",
+      signal: ctl ? ctl.signal : undefined}).then(function(r){
+      if (timer) clearTimeout(timer);
+      /* Any real answer (200 logged in, 401 login page) means the
+         online app is up: go there, never to the PIN page. 502/503/
+         504 = server still waking, keep waiting on the splash. */
+      if (r.status < 500) { done = true; window.location.replace(target); }
+      else setTimeout(poll, 800);
+    }).catch(function(){
+      if (timer) clearTimeout(timer);
+      if (!navigator.onLine) goOffline(); else setTimeout(poll, 800);
+    });
+  }
+  poll();
+})();
+<\/script></body></html>`;
+function ipsStartupResponse() {
+  return new Response(IPS_STARTUP_HTML, {
+    status: 200,
+    headers: { "Content-Type": "text/html; charset=utf-8",
+               "Cache-Control": "no-store" }
+  });
+}
 
 async function cacheLegacyOfflineAssets() {
   const cache = await caches.open(CACHE_NAME);
@@ -159,51 +239,49 @@ self.addEventListener("fetch", event => {
     // (sanitized, PIN-protected), not the old different-looking legacy
     // page. Legacy assets stay cached only as a last-resort fallback.
     event.respondWith((async () => {
-      // Explicit auto-return navigation (/?ips_online=1): this MUST
-      // reach the original online dashboard. Never serve the cached
-      // PIN shell for it, however slow Wi-Fi/server are settling —
-      // that was landing the user back on the PIN page while ONLINE.
-      if (url.searchParams.get("ips_online") === "1") {
+      const online = !self.navigator || self.navigator.onLine;
+      // V41: explicit startup retry from the splash (server just
+      // answered the ping) and explicit auto-return both MUST reach
+      // the real online page. Wait for the network (bounded 15s);
+      // on timeout/502 show the startup splash again to keep
+      // polling -- never the offline PIN shell while online.
+      if (url.searchParams.get("ips_start") === "1" ||
+          url.searchParams.get("ips_online") === "1") {
         try {
-          // V40: never hang on a slow server (splash stuck 30s+).
-          // 6s timeout, then the navy shell paints and recovery retries.
           const ctl = new AbortController();
-          const ctlTimer = setTimeout(() => ctl.abort(), 6000);
+          const ctlTimer = setTimeout(() => ctl.abort(), 15000);
           const r = await fetch(req, { cache: "no-store", signal: ctl.signal })
             .finally(() => clearTimeout(ctlTimer));
           if (![502,503,504].includes(r.status)) return r;
-          const v2Cache2 = await caches.open(V2_CACHE_NAME);
-          const shell2 = await v2Cache2.match("/offline-work-v2");
-          return shell2 || r;
+          return online ? ipsStartupResponse() : r;
         } catch (_) {
+          if (online) return ipsStartupResponse();
           const v2Cache = await caches.open(V2_CACHE_NAME);
           const shell = await v2Cache.match("/offline-work-v2");
           if (shell) return shell;
           throw _;
         }
       }
-      // Race the network against a short timeout so reopening the app
-      // offline paints the shell quickly instead of a blank white page.
-      // But when the device says it is online, a slow server must not
-      // be mistaken for offline: wait for the real response (only a
-      // rejected fetch falls back to the shell).
-      const network = fetch(req, { cache: "no-store" }).then(r => ({response: r})).catch(() => ({response: null}));
-      if (self.navigator && self.navigator.onLine) {
-        const timeout = new Promise(resolve => setTimeout(() => resolve({response: null, timedOut: true}), 4000));
-        const onlineResult = await Promise.race([network, timeout]);
-        if (onlineResult.response && ![502,503,504].includes(onlineResult.response.status))
-          return onlineResult.response;
-        if (onlineResult.response) {
-          const v2Cache3 = await caches.open(V2_CACHE_NAME);
-          const shell3 = await v2Cache3.match("/offline-work-v2");
-          if (shell3) return shell3;
-          return onlineResult.response;
-        }
-      } else {
-        const timeout = new Promise(resolve => setTimeout(() => resolve({response: null, timedOut: true}), 2500));
-        const first = await Promise.race([network, timeout]);
-        if (first.response) return first.response;
+      // V41 network-first online: race only 1.2s so the navy startup
+      // splash (spinner) paints fast instead of 3s white blank +
+      // splash + navy blank. A slow server is NOT offline: while
+      // navigator.onLine, the PIN shell is never served here.
+      const network = fetch(req, { cache: "no-store" })
+        .then(r => ({response: r})).catch(() => ({response: null}));
+      if (online) {
+        const timeout = new Promise(resolve =>
+          setTimeout(() => resolve({response: null, timedOut: true}), 1200));
+        const result = await Promise.race([network, timeout]);
+        if (result.response && ![502,503,504].includes(result.response.status))
+          return result.response;
+        return ipsStartupResponse();
       }
+      // Device actually offline: PIN shell quickly (1s race).
+      const timeout = new Promise(resolve =>
+        setTimeout(() => resolve({response: null, timedOut: true}), 1000));
+      const first = await Promise.race([network, timeout]);
+      if (first.response && ![502,503,504].includes(first.response.status))
+        return first.response;
       const v2Cache = await caches.open(V2_CACHE_NAME);
       const shell = await v2Cache.match("/offline-work-v2");
       if (shell) return shell;
