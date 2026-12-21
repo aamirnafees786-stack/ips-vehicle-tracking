@@ -33,5 +33,5 @@ def test_archive_ui_uses_existing_permissions_and_never_offers_restore_offline()
     assert 'archive_vehicle_records' in JS and 'archive_payments' in JS
     assert 'phase9ArchiveSection' in HTML
     assert 'Read-only copy' in HTML
-    archive_html = HTML[HTML.index('id="phase9ArchiveSection"'):HTML.index('id="phase5ManagerManagementSection"')]
+    archive_html = HTML[HTML.index('id="phase9ArchiveSection"'):HTML.index('id="offlineQuickLinksSection"')]
     assert '<form' not in archive_html and '<button' not in archive_html

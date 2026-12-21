@@ -23,10 +23,10 @@ const OFFLINE_ASSETS = [
   "/static/icons/ips-512.png"
 ];
 
-const V2_CACHE_NAME = "ips-offline-v2-shell-20261219-same-look-v23";
+const V2_CACHE_NAME = "ips-offline-v2-shell-20261221-final-v24";
 const V2_SHELL_URLS = [
-  "/static/offline-work-v2.js?v=20261219-same-look-v23",
-  "/static/offline-work-v2-shell.js?v=20261219-same-look-v23"
+  "/static/offline-work-v2.js?v=20261221-final-v24",
+  "/static/offline-work-v2-shell.js?v=20261221-final-v24"
 ];
 
 async function cacheLegacyOfflineAssets() {
@@ -127,8 +127,10 @@ self.addEventListener("fetch", event => {
         // account/CSRF come from the ping/bootstrap after paint, and the
         // cached copy is refreshed in the background when online.
         const refresh = fetch(req).then(async response => {
-          if (response && response.ok) {
+          if (response && response.ok && !response.redirected &&
+              new URL(response.url).pathname === "/offline-work-v2") {
             const source = await response.clone().text();
+            if (!source.includes('id="lockSection"')) return response;
             const safeShell = source
               .replace(/<meta\s+name=["']csrf-token["'][^>]*>/ig, "")
               .replace(/<input\b(?=[^>]*\bname=["']_csrf_token["'])[^>]*>/ig, "");
@@ -162,7 +164,12 @@ self.addEventListener("fetch", event => {
       // PIN shell for it, however slow Wi-Fi/server are settling —
       // that was landing the user back on the PIN page while ONLINE.
       if (url.searchParams.get("ips_online") === "1") {
-        try { return await fetch(req); } catch (_) {
+        try { const r = await fetch(req);
+          if (![502,503,504].includes(r.status)) return r;
+          const v2Cache2 = await caches.open(V2_CACHE_NAME);
+          const shell2 = await v2Cache2.match("/offline-work-v2");
+          return shell2 || r;
+        } catch (_) {
           const v2Cache = await caches.open(V2_CACHE_NAME);
           const shell = await v2Cache.match("/offline-work-v2");
           if (shell) return shell;
@@ -176,8 +183,16 @@ self.addEventListener("fetch", event => {
       // rejected fetch falls back to the shell).
       const network = fetch(req).then(r => ({response: r})).catch(() => ({response: null}));
       if (self.navigator && self.navigator.onLine) {
-        const onlineResult = await network;
-        if (onlineResult.response) return onlineResult.response;
+        const timeout = new Promise(resolve => setTimeout(() => resolve({response: null, timedOut: true}), 8000));
+        const onlineResult = await Promise.race([network, timeout]);
+        if (onlineResult.response && ![502,503,504].includes(onlineResult.response.status))
+          return onlineResult.response;
+        if (onlineResult.response) {
+          const v2Cache3 = await caches.open(V2_CACHE_NAME);
+          const shell3 = await v2Cache3.match("/offline-work-v2");
+          if (shell3) return shell3;
+          return onlineResult.response;
+        }
       } else {
         const timeout = new Promise(resolve => setTimeout(() => resolve({response: null, timedOut: true}), 2500));
         const first = await Promise.race([network, timeout]);
@@ -202,13 +217,17 @@ self.addEventListener("fetch", event => {
       const cache = await caches.open(V2_CACHE_NAME);
       const cached = await cache.match(req, { ignoreSearch: true });
       if (cached) {
-        fetch(req).then(response => {
-          if (response && response.ok) cache.put(req, response.clone());
-        }).catch(() => {});
+        event.waitUntil(fetch(req).then(response => {
+          if (response && response.ok && !response.redirected &&
+              (response.headers.get("content-type")||"").includes("javascript"))
+            return cache.put(req, response.clone());
+        }).catch(() => {}));
         return cached;
       }
       const response = await fetch(req);
-      if (response && response.ok) await cache.put(req, response.clone());
+      if (response && response.ok && !response.redirected &&
+          (response.headers.get("content-type")||"").includes("javascript"))
+        await cache.put(req, response.clone());
       return response;
     })());
     return;

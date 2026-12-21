@@ -5,7 +5,8 @@ const has = name => !!(window.IPSOfflineV2 && window.IPSOfflineV2.can(name));
 const direct = node => node && node.parentElement === $("workspace");
 function setupShell() {
   const workspace=$("workspace");
-  if(!workspace || workspace.dataset.v2Ready==="1") return;
+  if(!workspace) return;
+  if(workspace.dataset.v2Ready==="1"){ if(window.__ipsApplyRoleGates)window.__ipsApplyRoleGates(); return; }
   workspace.dataset.v2Ready="1";
   // Same look as the online app: no extra header, tab bar or shared
   // Download/Sync block. The brand header, single ONLINE/OFFLINE badge,
@@ -80,7 +81,7 @@ function setupShell() {
     phase5NotificationsSection:"management",phase5ApprovalsSection:"management",
     phase5StaffManagementSection:"management",phase7StaffDocumentsSection:"management",
     phase10StaffActivitySection:"management",phase11AuditHistorySection:"management",
-    phase5ManagerManagementSection:"management",onlineOnlyBoundariesSection:"management"
+    phase5ManagerManagementSection:"management",onlineOnlyBoundariesSection:"management",offlineQuickLinksSection:"management"
   };
   Object.entries(pageBySectionId).forEach(([id,page])=>move($(id),page));
   // Sweep: no feature section may be left stacked outside a shell page.
@@ -93,6 +94,13 @@ function setupShell() {
   });
   // Permission-based visibility mirrors the complete server permission catalog.
   // These are UI gates only; every online sync endpoint rechecks permissions.
+  function applyRoleGates(){
+  const roleNow=(window.IPSOfflineV2 && window.IPSOfflineV2.role()) || "";
+  const recv=$("receiveSection")?.closest("section");
+  if(recv) move(recv, roleNow==="Valet Staff" ? "dashboard" : "operations");
+  const sb=$("vehicleSearchBlock");
+  if(sb){ if(dashboardSearchRoles.includes(roleNow)) pages.dashboard.append(sb); else pages.vehicles.append(sb); }
+  move($("offlineVehicleRecords"),"dashboard");
   const operationSections=[...pages.operations.querySelectorAll(".section")];
   const sectionRules=[
     [/^Vehicle Receiving$/, ["operate","receive_vehicle"]],
@@ -147,6 +155,20 @@ function setupShell() {
   setHidden("vehicleSearchBlock",canSearch);
   const vehicleCount=$("vehicleCount");
   if(vehicleCount) vehicleCount.hidden=!(has("view_vehicle_records")||has("view_all_vehicles"));
+  setHidden("offlineQuickLinksSection",true);
+  setHidden("phase7StaffDocumentsSection",has("view_staff_documents")||has("manage_staff")||has("view_staff_reports"));
+  setHidden("phase10StaffActivitySection",has("view_staff_activity")||has("manage_staff")||has("view_staff_reports"));
+  setHidden("phase11AuditHistorySection",has("is_gm")||has("view_audit")||roleNow==="IPS Area Manager");
+  setHidden("phase14GuestCheckoutHistorySection",has("guest_checkout")||has("view_all_vehicles"));
+  setHidden("phase15PlateScannerSection",has("search_vehicles")||has("view_all_vehicles")||has("use_photo_plate_scanner"));
+  setHidden("phase13VehicleTimelineSection",has("view_all_vehicles")||has("view_vehicle_records"));
+  setHidden("phase12FineCheckSection",has("view_all_vehicles")||has("check_vehicle_fines")||has("view_fine_checks"));
+  setHidden("phase12MulkiyaSection",has("view_all_vehicles")||has("view_mulkiya_documents"));
+  setHidden("phase19MulkiyaExpirySection",has("view_all_vehicles")||has("view_mulkiya_documents"));
+  setHidden("phase9ArchiveSection",has("view_all_vehicles")||has("view_archived_vehicles"));
+  }
+  window.__ipsApplyRoleGates=applyRoleGates;
+  applyRoleGates();
   // Page isolation: like the online app, each feature is its own page.
   // Non-dashboard pages focus exactly one section; dashboard shows
   // cards + recently parked + receiving + staff report + records together.
@@ -169,10 +191,22 @@ function setupShell() {
     const quick=$("offlineQuickActions");
     if(quick) quick.style.display = id==="dashboard" ? "" : "none";
     try{sessionStorage.setItem("ips_offline_v2_page",id)}catch(_){}
+    if(id!=="dashboard"){try{history.pushState({ipsPage:id},"")}catch(_){}}
     window.scrollTo(0,0);
   }
   // Single ONLINE/OFFLINE badge is updated by offline-work-v2.js.
   function activateFor(target){const page=target&&target.closest?target.closest(".ips-v2-page"):null;if(page)activate(page.id.replace("ipsV2Page-",""),target);}
+  // Back to Dashboard bar in every focused section (online route pages
+  // have Back links; offline user must never be trapped in a section).
+  document.querySelectorAll("#ipsV2Pages .section").forEach(section=>{
+    if(["offlineSummary","offlineVehicleRecords","offlineStaffReport"].includes(section.id)) return;
+    if(section.querySelector(":scope > .ips-back-bar")) return;
+    const back=document.createElement("button");
+    back.type="button"; back.className="ips-back-bar"; back.textContent="\u2190 Dashboard";
+    back.setAttribute("data-jump","offlineSummary");
+    section.prepend(back);
+  });
+  window.addEventListener("popstate",()=>activate("dashboard"));
   // V22 menu scroll isolation: while the corner menu is open the
   // dashboard behind it must not move at all. overflow:hidden alone
   // does not stop touch scrolling on phones, so the body is pinned
@@ -214,7 +248,6 @@ function setupShell() {
     if(page){
       let child=target;
       while(child && child.parentElement!==page) child=child.parentElement;
-      if(child) child.hidden=false;
       activate(page.id.replace("ipsV2Page-",""),target);
       requestAnimationFrame(()=>target.scrollIntoView({block:"start"}));
     }

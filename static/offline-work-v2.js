@@ -45,7 +45,7 @@ function buildOfflineCornerMenu(canPermission, cfg) {
   jump("ACCOUNT APPROVALS", "phase5ApprovalsSection", isGm);
   onlineOnly("ADMIN ACCOUNT", isGm);
   onlineOnly("🔐 PASSKEYS / DEVICE SECURITY", true);
-  jump("QUICK LINKS &amp; OTHER FEATURES", "offlineSummary", true);
+  jump("QUICK LINKS &amp; OTHER FEATURES", "offlineQuickLinksSection", true);
   jump("SHORT-TIME WAITING", "shortWaitingOfflineSection", can("operate") || can("view_all_vehicles"));
   jump("VEHICLE OBSERVATION", "vehicleObservationOfflineSection",
     can("record_parking_observation") || can("view_wrong_parking") || can("view_without_ticket"));
@@ -62,7 +62,7 @@ function buildOfflineCornerMenu(canPermission, cfg) {
   jump("DAILY &amp; MONTHLY REPORTS", "phase6ReportsSection", staffReport);
   jump("EXPORT EXCEL", "phase6ReportsSection", staffReport);
   jump("EXPORT PDF", "phase6ReportsSection", staffReport);
-  onlineOnly("ATTENDANCE SHEET", staffReport);
+  jump("ATTENDANCE SHEET", "phase6ReportsSection", staffReport);
   jump("VEHICLE SEARCH", "searchSection",
     ["admin", "GM"].includes(role) || can("search_vehicles") ||
     can("view_all_vehicles") || can("view_vehicle_records"));
@@ -76,7 +76,7 @@ function buildOfflineCornerMenu(canPermission, cfg) {
   jump("DELIVER VEHICLE", "deliverySection", can("operate"));
   jump("PAYMENT STATUS", "paymentUpdateSection", can("edit_payments"));
   jump("GUEST CHECK-OUT", "guestCheckoutSection", can("guest_checkout"));
-  jump("PARKING MONITORING", "parkingManualOfflineSection", can("record_parking_observation"));
+  jump("PARKING MONITORING", "parkingManualOfflineSection", can("record_parking_observation")||can("view_wrong_parking")||can("view_without_ticket"));
   jump("NOTIFICATIONS", "phase5NotificationsSection", can("view_notifications"));
   jump("APPROVALS", "phase5ApprovalsSection", can("approve_second_vehicle") || isGm);
   jump("ACCOUNT &amp; ONLINE SERVICES", "onlineOnlyBoundariesSection", true);
@@ -589,7 +589,13 @@ async function deriveKey(pin,salt) {
   );
 }
 
+let vaultSaveChain=Promise.resolve();
 async function encryptAndSave() {
+  const run=()=>encryptAndSaveNow();
+  vaultSaveChain=vaultSaveChain.then(run,run);
+  return vaultSaveChain;
+}
+async function encryptAndSaveNow() {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const plaintext = new TextEncoder().encode(JSON.stringify(vaultData));
   const ciphertext = await crypto.subtle.encrypt(
@@ -975,19 +981,19 @@ function fillStaff() {
   ["received_staff_id","delivery_staff_id"].forEach(id=>{
     const select=$(id);
     select.innerHTML='<option value="">Select Staff</option>';
+    if(id==="received_staff_id"){
+      const self=document.createElement("option");
+      self.value="self"; self.textContent="Self-Parked by Guest";
+      select.appendChild(self);
+    }
     staff.forEach(person=>{
       const option=document.createElement("option");
       option.value=person.id;
-      option.textContent=person.name;
+      option.textContent=person.name+(person.focal_id?" - "+person.focal_id:"");
       select.appendChild(option);
     });
-    const self=document.createElement("option");
-    self.value="self";
-    self.textContent="Self";
-    select.appendChild(self);
   });
-
-  if(config().role==="staff" && config().own_staff_id) {
+  if(config().own_staff_id) {
     $("received_staff_id").value=String(config().own_staff_id);
     $("delivery_staff_id").value=String(config().own_staff_id);
   }
@@ -1007,7 +1013,18 @@ function setupOptions() {
   fillSelect("shift",options.shifts,"Select Shift");
   fillSelect("guest_type",options.guests,"Select Guest Type");
   fillStaff();
+  const setDefault=(id,val)=>{const el=$(id);if(el&&[...el.options].some(o=>o.value===val))el.value=val;};
+  setDefault("plate_category","Private"); setDefault("color","White");
+  setDefault("shift","Morning"); setDefault("guest_type","Room Guest");
+  if(config().next_ticket && !$("ticket_number").value) $("ticket_number").value=String(config().next_ticket);
+  const ticketTypeEl=$("received_ticket_type");
+  if(ticketTypeEl && !ticketTypeEl.dataset.ipsBound){ticketTypeEl.dataset.ipsBound="1";
+    ticketTypeEl.addEventListener("change",()=>{const t=$("ticket_number");const without=ticketTypeEl.value!=="with_ticket";t.disabled=without;if(without)t.value="";else if(config().next_ticket&&!t.value)t.value=String(config().next_ticket);});}
 
+  const nowLocal=localDateTime();
+  if($("delivery_date")&&!$("delivery_date").value)$("delivery_date").value=nowLocal.slice(0,10);
+  if($("delivery_hour")&&$("delivery_hour").value==="")$("delivery_hour").value=nowLocal.slice(11,13);
+  if($("delivery_minute")&&$("delivery_minute").value==="")$("delivery_minute").value=nowLocal.slice(14,16);
   const canOperate=permission("operate");
   $("receiveButton").disabled=!canOperate;
   $("deliveryButton").disabled=!canOperate;
@@ -1026,7 +1043,9 @@ function renderParkingMonitoringSnapshot() {
   const aged=active.map(v=>{const stamp=Date.parse(v.received_time || "");return {...v,ageDays:Number.isFinite(stamp)?Math.max(0,Math.floor((now-stamp)/86400000)):null};}).filter(v=>v.ageDays!==null && v.ageDays>=7);
   summary.textContent="Cached records only — Parked: "+active.length+" | Without ticket: "+withoutTicket.length+" | 7+ days: "+aged.length+" | 15+ days: "+aged.filter(v=>v.ageDays>=15).length+". Refresh online for current server data.";
   if(!active.length){host.textContent="No cached parked vehicles.";return;}
-  active.forEach(v=>{const card=document.createElement("div");card.className="vehicle";const p=document.createElement("p");const age=aged.find(x=>String(x.id)===String(v.id));p.textContent=["Ticket: "+(v.ticket_number||"-"),"Plate: "+(v.plate_number||"-"),v.guest_name,v.room_number,v.parking_location,age?"Parked "+age.ageDays+" days":"",v.received_ticket_type==="without_ticket"?"WITHOUT TICKET":""].filter(Boolean).join(" — ");card.append(p);host.append(card);});
+  const shown=active.filter(v=>withoutTicket.includes(v)||aged.some(x=>String(x.id)===String(v.id)));
+  if(!shown.length){host.textContent="No long-parked or without-ticket vehicles in saved records.";return;}
+  shown.forEach(v=>{const card=document.createElement("div");card.className="vehicle";const p=document.createElement("p");const age=aged.find(x=>String(x.id)===String(v.id));p.textContent=["Ticket: "+(v.ticket_number||"-"),"Plate: "+(v.plate_number||"-"),v.guest_name,v.room_number,v.parking_location,age?"Parked "+age.ageDays+" days":"",v.received_ticket_type==="without_ticket"?"WITHOUT TICKET":""].filter(Boolean).join(" — ");card.append(p);host.append(card);});
 }
 
 // Valet quick actions: same four big buttons, order and permission
@@ -1493,11 +1512,11 @@ function showQueue() {
     const actions=document.createElement("div");
     actions.className="grid";
     if(item.operation_type === "vehicle_observation_create" ||
-       item.operation_type === "parking_observation_create") {
+       item.operation_type === "parking_observation_create" || item.operation_type === "receiving") {
       const edit=document.createElement("button");
       edit.type="button";
       edit.className="secondary";
-      edit.textContent="Edit Plate / Ticket";
+      edit.textContent=item.operation_type==="receiving"?"Edit Ticket / Plate":"Edit Plate / Ticket";
       edit.addEventListener("click",()=>editPendingObservation(item.operation_id));
       actions.appendChild(edit);
     }
@@ -1513,6 +1532,7 @@ function showQueue() {
     del.type="button";
     del.className="danger";
     del.textContent="Delete Pending Item";
+    if(item.status==="Syncing"){del.disabled=true;actions.querySelectorAll("button").forEach(b=>b.disabled=true);}
     del.addEventListener("click",()=>deletePendingOperation(item.operation_id));
     actions.appendChild(del);
     div.appendChild(actions);
@@ -1523,13 +1543,15 @@ function showQueue() {
 async function retryConflictedOperation(operationId) {
   const item=(vaultData.queue || []).find(row=>row.operation_id===operationId);
   if(!item || (item.status!=="Conflict" && !item.error && !item.last_error)) return;
-  const confirmed=window.confirm(
-    "IPS rejected this operation. First correct the reported issue or confirm that the saved details are still valid. Retry the same saved details with a new operation ID?"
-  );
+  if(item.status==="Syncing") return;
+  const confirmed=window.confirm(item.status==="Conflict"
+    ? "IPS rejected this operation. First correct the reported issue or confirm that the saved details are still valid. Retry the same saved details?"
+    : "Sync did not finish. Retry now? IPS will check if it already saved, so it will not duplicate.");
   if(!confirmed) return;
-
-  item.previous_operation_ids=[...(item.previous_operation_ids || []),item.operation_id].slice(-10);
-  item.operation_id=uid();
+  if(item.status==="Conflict"){
+    item.previous_operation_ids=[...(item.previous_operation_ids || []),item.operation_id].slice(-10);
+    item.operation_id=uid();
+  }
   item.status="Waiting";
   delete item.error;
   delete item.last_error;
@@ -1546,13 +1568,13 @@ async function editPendingObservation(operationId) {
   if(plate === null) return;
   if(!plate.trim()) { showMessage("Vehicle plate number is required."); return; }
   let ticket=item.data.ticket_number || "";
-  if(item.operation_type === "vehicle_observation_create") {
-    const entered=window.prompt("IPS ticket number (leave empty if none — empty ticket always syncs):", String(ticket));
+  if(item.operation_type === "vehicle_observation_create" || item.operation_type === "receiving") {
+    const entered=window.prompt("IPS ticket number:", String(ticket));
     if(entered === null) return;
     ticket=entered.trim();
   }
   item.data.plate_number=plate.trim();
-  if(item.operation_type === "vehicle_observation_create") item.data.ticket_number=ticket;
+  if(item.operation_type === "vehicle_observation_create" || item.operation_type === "receiving") item.data.ticket_number=ticket;
   // Changed payload must use a new operation ID: the server stored the old
   // conflict against the old ID + payload fingerprint.
   item.previous_operation_ids=[...(item.previous_operation_ids || []),item.operation_id].slice(-10);
@@ -1578,7 +1600,7 @@ async function editPendingObservation(operationId) {
 
 async function deletePendingOperation(operationId) {
   const item=(vaultData.queue || []).find(row=>row.operation_id===operationId);
-  if(!item) return;
+  if(!item || item.status==="Syncing") return;
   const label=String(item.operation_type || "operation").replace(/_/g," ");
   if(!window.confirm("Delete this pending "+label+" item? It will NOT be sent to IPS. This cannot be undone.")) return;
   vaultData.queue=(vaultData.queue || []).filter(row=>row.operation_id!==operationId);
@@ -1605,7 +1627,7 @@ async function deletePendingOperation(operationId) {
     if(vehicle) { vehicle.offline_delivery_pending=false; delete vehicle.offline_delivery_time; }
   }
   if(item.operation_type === "guest_checkout") {
-    (vaultData.vehicles || []).forEach(v=>{ v.offline_checkout_pending=false; });
+    (vaultData.vehicles || []).forEach(v=>{ if((item.data.room_number&&String(v.room_number)===String(item.data.room_number))||(item.data.guest_name&&String(v.guest_name||"").toLowerCase()===String(item.data.guest_name).toLowerCase())) v.offline_checkout_pending=false; });
   }
   await encryptAndSave();
   showQueue();
@@ -1769,7 +1791,7 @@ function searchVehicles() {
       vehicle.emirate_arabic, vehicle.parking_location];
     return fields.some(value => normalizedSearchValue(value).includes(query));
   });
-  const visible = rawQuery ? matches : matches.slice(0, 30);
+  const visible = rawQuery ? matches : [];
   renderVehicles(visible);
   renderOfflineVehicleRecords(rawQuery ? matches : null);
   if (rawQuery && !matches.length) {
@@ -1800,6 +1822,7 @@ function searchCachedValue(value) {
     return fields.some(field=>normalizedSearchValue(field).includes(q));
   });
   renderVehicles(matches);
+  if(window.IPSOfflineShell&&window.IPSOfflineShell.activateFor)window.IPSOfflineShell.activateFor($("searchSection"));
   if(!matches.length) showMessage("No matching vehicle in the saved offline snapshot. Refresh vehicle data while online.");
   else showMessage(matches.length+" saved vehicle record(s) found.");
 }
@@ -1930,7 +1953,7 @@ function reportMetrics(date, month) {
 
 function renderPhase6Reports() {
   const host=$("offlineReportResults");
-  if(!host || !vaultData || !permission("view_reports")) return;
+  if(!host || !vaultData || !(permission("view_reports")||(permission("view_staff_reports")&&permission("view_all_vehicles")))) return;
   host.replaceChildren();
   if(!permission("view_all_vehicles")) {
     const note=document.createElement("p");
@@ -2427,12 +2450,7 @@ async function saveReceiving() {
     return;
   }
   // Room number and the other Optional Details never block saving.
-  if(permission("guest_valuables") && !($("valuables_declaration")?.value || "")) {
-    showMessage("Select Yes or No for Guest Valuables Declaration.");
-    const declaration=$("valuables_declaration");
-    if(declaration) { declaration.scrollIntoView({behavior:"smooth",block:"center"}); declaration.focus(); }
-    return;
-  }
+  // Guest Valuables declaration is optional, like the online form.
   const receivePaymentAmount=$("payment_amount").value.trim();
   if(receivePaymentAmount && (!Number.isFinite(Number(receivePaymentAmount)) ||
      Number(receivePaymentAmount)<0 || Number(receivePaymentAmount)>99999999)) {
@@ -2708,6 +2726,9 @@ async function saveDelivery() {
   }
 
   const date=$("delivery_date").value || localDateTime().slice(0,10);
+  if($("delivery_hour").value===""||$("delivery_minute").value===""){
+    showMessage("Please enter the delivery hour and minute."); return;
+  }
   const hour=String($("delivery_hour").value).padStart(2,"0");
   const minute=String($("delivery_minute").value).padStart(2,"0");
 
@@ -3501,7 +3522,7 @@ async function syncQueueCore(manual=false) {
     const conflicted=[];
     for(const item of [...vaultData.queue]) {
       if(!vaultData.queue.includes(item)) continue;
-      if(item.status==="Conflict" || item.status==="Permission denied") {
+      if(item.status==="Conflict" || (item.status==="Permission denied" && !manual)) {
         conflicted.push(item);
         continue;
       }
@@ -3532,7 +3553,9 @@ async function syncQueueCore(manual=false) {
         item.data.vehicle_id=mapped;
       }
 
-      const syncData = {...item.data};
+      const syncData = {...item.data, queued_at:item.created_at || null};
+      const passwordGated=["account_registration_approve","account_registration_reject","staff_management_action","manager_management_action"].includes(item.operation_type);
+      if(passwordGated && !manual){ item.status="Waiting for password confirmation (tap Sync Now)"; await encryptAndSave(); showQueue(); conflicted.push(item); continue; }
       if (item.operation_type === "account_registration_approve" ||
           item.operation_type === "account_registration_reject") {
         const password = window.prompt("Enter GM account password to confirm this account approval decision:");
@@ -3570,7 +3593,13 @@ async function syncQueueCore(manual=false) {
 
       let response;
       try {
-        response=await fetch("/api/offline-sync",{
+        // Fresh CSRF before every sync POST (cached shell has none).
+        try{ const ping=await fetch("/api/offline-ping",{credentials:"same-origin",cache:"no-store"});
+          if(ping.ok){ const pj=await ping.json().catch(()=>({}));
+            if(pj.csrf_token){ let m=document.querySelector('meta[name="csrf-token"]');
+              if(!m){m=document.createElement("meta");m.name="csrf-token";document.head.append(m);} m.content=pj.csrf_token; } }
+        }catch(_){}
+        const doPost=()=>fetch("/api/offline-sync",{
           method:"POST",
           credentials:"same-origin",
           headers:{
@@ -3583,13 +3612,24 @@ async function syncQueueCore(manual=false) {
             data:syncData
           })
         });
+        response=await doPost();
+        if(response.status===403){
+          const peek=await response.clone().json().catch(()=>({}));
+          if(String(peek.code||peek.message||"").toLowerCase().includes("csrf")){
+            const ping=await fetch("/api/offline-ping",{credentials:"same-origin",cache:"no-store"}).catch(()=>null);
+            if(ping&&ping.ok){const pj=await ping.json().catch(()=>({}));
+              if(pj.csrf_token){let m=document.querySelector('meta[name="csrf-token"]');if(m)m.content=pj.csrf_token;}}
+            response=await doPost();
+          }
+        }
       } catch(networkError) {
         item.status="Retry";
         item.error="Network connection interrupted. The operation remains safely queued.";
         item.last_error=item.error;
         await encryptAndSave();
         showQueue();
-        throw new Error(item.error);
+        conflicted.push(item);
+        continue;
       }
 
       let result={};
@@ -3598,16 +3638,18 @@ async function syncQueueCore(manual=false) {
       if(!response.ok || !result.ok) {
         item.status=response.status===409 ? "Conflict" :
           response.status===401 ? "Waiting for online login" :
+          result.code==="password_required" ? "Waiting for password confirmation (tap Sync Now)" :
           response.status===403 ? "Permission denied" : "Retry";
-        item.error=result.message || ("HTTP "+response.status);
+        item.error=result.message || "IPS could not sync this item yet. It stays saved on this phone; tap Retry Sync.";
         if(response.status===401) item.error="Online login expired. Log in again; this operation remains queued.";
-        if(response.status===403) item.error="IPS denied this operation with HTTP 403. Check permissions; the operation remains queued and its Operation ID is unchanged.";
+        if(response.status===403 && result.code!=="password_required") item.error=result.message || "This account does not have permission for this operation. It stays saved on this phone.";
         item.last_error=item.error;
         if(response.status===401 || response.status===403) syncAuthorizationBlocked = true;
         await encryptAndSave();
         showQueue();
         if(response.status===409) { conflicted.push(item); continue; }
-        if(response.status===401 || response.status===403) throw new Error(item.error);
+        if(response.status===401) throw new Error(item.error);
+        if(response.status===403 || result.code==="password_required") { conflicted.push(item); continue; }
         continue;
       }
 
@@ -3690,7 +3732,8 @@ async function syncQueueCore(manual=false) {
 
     if(!vaultData.queue.length) {
       showMessage("All pending operations have been synced to the server.");
-      await refreshOfflineData(true);
+      try{ await refreshOfflineData(true); }
+      catch(_){ showMessage("All pending operations synced. Refreshing saved data failed; tap Download / Refresh Data."); }
       return true;
     } else {
       const first=vaultData.queue.find(row=>row.error || row.last_error) || vaultData.queue[0];
@@ -3810,7 +3853,9 @@ function announceVaultOpen() {
   } catch (_) {}
 }
 
+let ipsAuthBusy=false; let ipsFailCount=0;
 async function unlockOrCreate() {
+  if(ipsAuthBusy) return;
   const pin=$("offlinePin").value;
   const enteredUsername=$("username").value.trim();
 
@@ -3840,7 +3885,19 @@ async function unlockOrCreate() {
       applyLockUsername(currentUsername, true);
     }
 
-    const record=await getVault(currentUsername);
+    let record=await getVault(currentUsername);
+    if(!record && !serverConfig){
+      const names=await listVaultUsernames().catch(()=>[]);
+      const match=names.find(n=>String(n).toLowerCase()===String(currentUsername).toLowerCase());
+      if(match){ currentUsername=match; record=await getVault(match); }
+    }
+    if(!record){
+      const wrap=$("offlinePinConfirmWrap");
+      if(wrap && wrap.hidden){ wrap.hidden=false;
+        showMessage("New offline storage: type the same PIN again to confirm, then tap Unlock."); return; }
+      if(wrap && $("offlinePinConfirm").value!==pin){
+        showMessage("PINs do not match. Type the same PIN in both boxes."); return; }
+    }
     let createdOfflineStorage = false;
 
     if(record) {

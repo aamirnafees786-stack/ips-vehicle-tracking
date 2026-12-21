@@ -59,7 +59,7 @@ def test_conflict_shows_reason_and_actions():
 
 def test_conflict_does_not_block_or_loop_queue():
     core = JS[JS.index("async function syncQueueCore"):JS.index("async function syncQueue(")]
-    assert 'item.status==="Conflict" || item.status==="Permission denied"' in core
+    assert 'item.status==="Conflict" || (item.status==="Permission denied" && !manual)' in core
     assert "for(const item of [...vaultData.queue])" in core
     assert "if(response.status===409) { conflicted.push(item); continue; }" in core
     assert "vaultData.queue.shift()" not in core
@@ -83,8 +83,8 @@ def test_instant_paint_splash_and_cache_first_shell():
 
 
 def test_v10_version_and_real_emoji():
-    assert "20261219-same-look-v23" in HTML
-    assert "ips-offline-v2-shell-20261219-same-look-v23" in SW
+    assert "20261221-final-v24" in HTML
+    assert "ips-offline-v2-shell-20261221-final-v24" in SW
     assert "same-look-v9" not in HTML and "same-look-v9" not in SW
     assert "🟢 ONLINE" in APP and "🔴 OFFLINE" in APP
     assert "\\uD83D" not in APP

@@ -75,13 +75,13 @@ def test_attendance_sheet_page_edit_shift_reliever():
     assert "RELIEVER" in APP
     # Menu in Reports/PDF area + offline online-only note.
     assert '<a href="/attendance_sheet">ATTENDANCE SHEET</a>' in APP
-    assert 'onlineOnly("ATTENDANCE SHEET", staffReport)' in JS
+    assert 'jump("ATTENDANCE SHEET", "phase6ReportsSection", staffReport)' in JS
     assert 'href="/attendance_sheet"' in HTML
 
 
 def test_v19_cache_and_badges():
-    assert "20261219-same-look-v23" in HTML
-    assert "20261219-same-look-v23" in SW
+    assert "20261221-final-v24" in HTML
+    assert "20261221-final-v24" in SW
     assert "same-look-v18" not in HTML
     assert "same-look-v18" not in SW
     assert "🟢" in APP and "🔴" in APP

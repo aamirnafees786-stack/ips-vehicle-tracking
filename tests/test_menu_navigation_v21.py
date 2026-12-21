@@ -42,7 +42,7 @@ def test_every_menu_target_maps_to_existing_section():
     ):
         assert f'jump("{label}", "{target}"' in JS, label
     # Attendance stays an online-only menu item (server login times).
-    assert 'onlineOnly("ATTENDANCE SHEET"' in JS
+    assert 'jump("ATTENDANCE SHEET", "phase6ReportsSection"' in JS
 
 
 def test_menu_tap_closes_menu_and_activates_only_that_section():
@@ -50,7 +50,7 @@ def test_menu_tap_closes_menu_and_activates_only_that_section():
     # activate its page (page isolation), scroll to section top.
     assert 'closest?.("[data-jump]")' in SHELL
     assert "if(menu) menu.open=false;" in SHELL
-    assert "if(child) child.hidden=false;" in SHELL
+    assert "child.hidden=false" not in SHELL
     assert 'activate(page.id.replace("ipsV2Page-",""),target);' in SHELL
     assert 'requestAnimationFrame(()=>target.scrollIntoView({block:"start"}));' in SHELL
     # Page isolation CSS: focused page shows only the target section.
@@ -101,7 +101,7 @@ def test_record_action_buttons_white_on_gradient_full_width():
 
 
 def test_v22_cache_version():
-    assert "20261219-same-look-v23" in HTML
-    assert "ips-offline-v2-shell-20261219-same-look-v23" in SW
+    assert "20261221-final-v24" in HTML
+    assert "ips-offline-v2-shell-20261221-final-v24" in SW
     assert "20261219-same-look-v21" not in HTML
     assert "20261219-same-look-v21" not in SW

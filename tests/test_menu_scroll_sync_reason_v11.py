@@ -37,9 +37,8 @@ def test_menu_panel_touch_scrolls_on_phone():
 def test_sync_reason_is_exact_not_generic():
     # Server exception surfaces sanitized exact detail, not the old generic.
     assert "Sync failed. Operation can be retried." not in APP
-    assert "Server error syncing {operation_type}" in APP
-    assert "type(exc).__name__" in APP
-    assert "[hidden]" in APP  # secrets scrubbed from detail
+    assert "IPS could not sync this item yet" in APP
+    assert "app.logger.exception" in APP  # detail in logs only, plain message to user
     # Banner names the operation + plate/ticket + verbatim reason.
     assert "function syncItemReason(item)" in JS
     assert '"plate "+item.data.plate_number' in JS
@@ -67,7 +66,7 @@ def test_badge_and_banner_open_pending_sync():
 
 
 def test_v11_version_bump():
-    assert "20261219-same-look-v23" in HTML
-    assert "ips-offline-v2-shell-20261219-same-look-v23" in SW
+    assert "20261221-final-v24" in HTML
+    assert "ips-offline-v2-shell-20261221-final-v24" in SW
     assert "same-look-v10" not in HTML
     assert "same-look-v10" not in SW

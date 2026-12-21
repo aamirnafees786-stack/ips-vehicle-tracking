@@ -262,12 +262,12 @@ main:has(#lockSection.hidden) > h2 {
   font-size:13px;font-weight:800;letter-spacing:.8px;color:#fff;margin:0 0 14px;
   box-shadow:0 4px 12px rgba(16,43,70,.18)}
 #ipsConnectionBadge.is-online{background:linear-gradient(120deg,#246b37,#328342)}
-#ipsConnectionBadge.is-offline{background:linear-gradient(120deg,#8f1d1d,#b32626)}
+#ipsConnectionBadge.is-offline{background:linear-gradient(120deg,#8f1d1d,#d9433b)}
 .user-welcome{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
   background:linear-gradient(115deg,#eaf4fb 0%,#f8fbfd 62%,#edf7f0 100%);
   border:1px solid #dce6ee;border-left:4px solid #328342;border-radius:11px;
   padding:13px 15px;margin:12px 0;color:#173e5c;font-size:14px}
-.user-welcome .welcome-red{color:#b32626;font-weight:700}
+.user-welcome .welcome-red{color:#d9433b;font-weight:700}
 .user-welcome .username-blue{color:#28669b}
 .user-welcome .role-green{color:#246b37;font-weight:800}
 .ips-stat-card{position:relative;overflow:hidden}
@@ -285,7 +285,7 @@ main:has(#lockSection.hidden) > h2{display:none}
   box-shadow:0 7px 18px rgba(16,43,70,.06);padding:16px}
 #workspace .section>h3{margin:2px 0 10px;color:#173e5c;font-size:18px}
 .ips-online-only-note{display:inline-flex;align-items:center;gap:8px;padding:7px 13px;border-radius:999px;
-  font-size:12px;font-weight:800;letter-spacing:.4px;color:#fff;background:linear-gradient(120deg,#8f1d1d,#b32626)}
+  font-size:12px;font-weight:800;letter-spacing:.4px;color:#fff;background:linear-gradient(120deg,#8f1d1d,#d9433b)}
 .ips-online-only-note.is-online{background:linear-gradient(120deg,#246b37,#328342)}
 .ips-online-services{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:12px 0}
 .ips-online-services a{display:flex;align-items:center;justify-content:center;min-height:50px;padding:12px;
@@ -321,7 +321,7 @@ main{position:relative}
 #workspace .ips-corner-menu-panel button.menu-link:hover{background:#edf5fa;color:#173e5c}
 #workspace .ips-corner-menu-panel button.menu-link:disabled,
 #workspace .ips-corner-menu-panel a[aria-disabled="true"]{color:#8aa0b4;background:#fff;cursor:not-allowed;opacity:.75}
-#workspace .ips-corner-menu-panel .ips-menu-online-only{font-size:10px;font-weight:800;color:#b32626;letter-spacing:.4px}
+#workspace .ips-corner-menu-panel .ips-menu-online-only{font-size:10px;font-weight:800;color:#d9433b;letter-spacing:.4px}
 #workspace .ips-corner-menu-panel .ips-menu-logout{color:#a32626;background:#fff0f0}
 #workspace .ips-corner-menu-panel .ips-menu-logout:hover{background:#ffe3e3;color:#a32626}
 .ips-stat-cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:22px 0}
@@ -421,7 +421,7 @@ body.ips-menu-open{overflow:hidden}
   box-shadow:0 4px 10px rgba(50,131,66,.15)}
 #workspace .ips-record-online-only{color:#8aa0b4;cursor:not-allowed}
 #workspace .ips-record-online-only:hover{text-decoration:none}
-.ips-record-online-only-tag{font-size:10px;font-weight:800;color:#b32626;letter-spacing:.4px}
+.ips-record-online-only-tag{font-size:10px;font-weight:800;color:#d9433b;letter-spacing:.4px}
 .ips-vehicle-records-empty{padding:16px;color:#52677d;font-weight:600}
 .ips-vehicle-records-note{margin:10px 2px 0;color:#52677d;font-size:12px}
 #offlineVehicleRecordDetail{margin-top:14px}
@@ -910,6 +910,8 @@ body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
  #workspace .ips-recently-parked-table tbody tr:nth-child(even) td:first-child{
    background:#f6f9fc}
 }
+.ips-back-bar{position:sticky;top:0;z-index:50;background:#102b46;color:#fff;border:0;border-radius:10px;padding:10px 14px;font-weight:700;margin:0 0 10px;cursor:pointer}.ips-quick-links button{min-height:52px}
+.ips-back-bar{position:sticky;top:0;z-index:50;background:#102b46;color:#fff;border:0;border-radius:10px;padding:10px 14px;font-weight:700;margin:0 0 10px;cursor:pointer}.ips-quick-links button{min-height:52px}
 </style>
 </head>
 <body>
@@ -950,6 +952,8 @@ body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
 
 <label class="lock-label" for="offlinePin">Offline PIN (minimum 6 characters)</label>
 <input id="offlinePin" name="ips-offline-pin" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" inputmode="text" data-lpignore="true" data-1p-ignore data-form-type="other" placeholder="Offline PIN">
+<div id="offlinePinConfirmWrap" hidden><label class="lock-label" for="offlinePinConfirm">Confirm Offline PIN</label><input id="offlinePinConfirm" name="ips-offline-pin-confirm" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="Type the same PIN again"></div>
+<div id="offlinePinConfirmWrap" hidden><label class="lock-label" for="offlinePinConfirm">Confirm Offline PIN</label><input id="offlinePinConfirm" name="ips-offline-pin-confirm" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="Type the same PIN again"></div>
 <p id="offlinePinHint" class="lock-hint">Your PIN is your offline password for this phone only — not your IPS password.</p>
 
 <button id="unlockButton">Unlock Offline Workspace</button>
@@ -1154,7 +1158,7 @@ body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
 <div class="grid">
 <div>
 <label>Plate Code</label>
-<input id="plate_code" required aria-required="true" placeholder="Plate code">
+<input id="plate_code" placeholder="Plate code">
 </div>
 <div>
 <label>Emirate</label>
@@ -1165,12 +1169,12 @@ body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
 </div>
 
 <label>Emirate Arabic</label>
-<input id="emirate_arabic" required aria-required="true" placeholder="Emirate / Country (Arabic)">
+<input id="emirate_arabic" placeholder="Emirate / Country (Arabic)">
 
 <div class="grid">
 <div>
 <label>Plate Category</label>
-<select id="plate_category" required aria-required="true"></select>
+<select id="plate_category"></select>
 </div>
 <div>
 <label>Car Brand / Type</label>
@@ -1181,25 +1185,25 @@ body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
 <div class="grid">
 <div>
 <label>Color</label>
-<select id="color" required aria-required="true"></select>
+<select id="color"></select>
 </div>
 <div>
 <label>Shift</label>
-<select id="shift" required aria-required="true"></select>
+<select id="shift"></select>
 </div>
 </div>
 
 <label>Guest Type</label>
-<select id="guest_type" required aria-required="true"></select>
+<select id="guest_type"></select>
 
 <label>Received By / Staff</label>
-<select id="received_staff_id" required aria-required="true">
+<select id="received_staff_id">
 <option value="">Select Staff</option>
 </select>
 
 <h4>Guest Valuables — Receiving</h4>
 <label>Guest Valuables Declaration</label>
-<select id="valuables_declaration" required aria-required="true">
+<select id="valuables_declaration">
 <option value="">Select declaration</option>
 <option value="items_declared">Yes — Guest has valuables</option>
 <option value="none_declared">No — Guest has no valuables</option>
@@ -1538,6 +1542,29 @@ body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
 </div>
 </section>
 
+<section class="section" id="offlineQuickLinksSection" hidden>
+<h3>Quick Links &amp; Other Features</h3>
+<p>Same features as the online Quick Links page. Saved records from the last online refresh.</p>
+<div class="grid ips-quick-links">
+<button type="button" class="secondary" data-jump="guestCheckoutSection">Guest Check-Out</button>
+<button type="button" class="secondary" data-jump="phase14GuestCheckoutHistorySection">Guest Check-Out History</button>
+<button type="button" class="secondary" data-jump="phase5ApprovalsSection">Second Vehicle Approval</button>
+<button type="button" class="secondary" data-jump="offlineParkingMonitoring">Parking Monitoring</button>
+<button type="button" class="secondary" data-jump="phase10StaffActivitySection">Staff Activity</button>
+<button type="button" class="secondary" data-jump="phase7StaffDocumentsSection">Staff Documents</button>
+<button type="button" class="secondary" data-jump="phase11AuditHistorySection">Audit History</button>
+<button type="button" class="secondary" data-jump="phase9ArchiveSection">Archived Vehicles &amp; Payments</button>
+<button type="button" class="secondary" data-jump="phase6ScannerSection">Central Barcode Scanner</button>
+<button type="button" class="secondary" data-jump="phase15PlateScannerSection">Vehicle Search by Plate</button>
+<button type="button" class="secondary" data-jump="phase13VehicleTimelineSection">Vehicle History</button>
+<button type="button" class="secondary" data-jump="phase12FineCheckSection">Vehicle Fine Check</button>
+<button type="button" class="secondary" data-jump="phase12MulkiyaSection">Mulkiya Documents</button>
+<button type="button" class="secondary" data-jump="phase19MulkiyaExpirySection">Mulkiya Expiry Monitor</button>
+<button type="button" class="secondary" data-jump="phase6ReportsSection">Daily &amp; Monthly Reports</button>
+<button type="button" class="secondary" data-jump="phase6ReportsSection">Export Excel / PDF</button>
+</div>
+</section>
+
 <section class="section" id="onlineOnlyBoundariesSection">
 <h3>Account &amp; Online Services</h3>
 <p><span id="onlineOnlyState" class="ips-online-only-note" role="status">Available when online</span></p>
@@ -1580,9 +1607,6 @@ body.ips-menu-open{position:fixed;left:0;right:0;width:100%}
 <select id="offlineManagerRole">
 <option value="IPS Area Manager">IPS Area Manager</option>
 <option value="Supervisor / Team Leader">Supervisor / Team Leader</option>
-<option value="Operation Manager">Operation Manager</option>
-<option value="Security Manager">Security Manager</option>
-<option value="Valet Parking Area Manager">Valet Parking Area Manager</option>
 </select>
 <select id="offlineManagerPermission">
 <option value="operate">Operate</option>
@@ -1614,7 +1638,8 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261219-same-look-v23"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261219-same-look-v23"></script>
+<script src="/static/offline-work-v2.js?v=20261221-final-v24"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261221-final-v24"></script>
+<script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>

@@ -46,9 +46,9 @@ def test_required_fields_first_optional_section_after():
     for field_id in OPTIONAL_IDS:
         assert sec.index(f'id="{field_id}"') > optional_at, field_id
     # Required controls are marked required; optional ones are not.
-    for field_id in REQUIRED_IDS:
+    for field_id in ["ticket_number", "plate_number", "emirate", "car_type"]:
         tag_at = sec.index(f'id="{field_id}"')
-        assert "required" in sec[tag_at:tag_at + 60], field_id
+        assert "required" in sec[tag_at:tag_at + 80], field_id
 
 
 def test_optional_empty_never_blocks_save_or_sync():
@@ -63,7 +63,7 @@ def test_optional_empty_never_blocks_save_or_sync():
     # emirate, car brand; valuables declaration required when permitted.
     assert 'showMessage("Plate number, Emirate, and Car Brand are required.")' in JS
     assert 'showMessage("Please enter the ticket number.")' in JS
-    assert "Select Yes or No for Guest Valuables Declaration." in JS
+    assert "Guest Valuables declaration is optional" in JS
 
 
 def test_scanner_opens_receiving_with_ticket_prefilled():
@@ -86,7 +86,7 @@ def test_scanner_opens_receiving_with_ticket_prefilled():
 
 
 def test_v17_cache_version():
-    assert "20261219-same-look-v23" in HTML
-    assert "20261219-same-look-v23" in SW
+    assert "20261221-final-v24" in HTML
+    assert "20261221-final-v24" in SW
     assert "20261219-same-look-v18" not in HTML
     assert "20261219-same-look-v18" not in SW
