@@ -73,7 +73,7 @@ function buildOfflineCornerMenu(canPermission, cfg) {
     can("use_barcode_scanner") && can("use_qr_scanner") && role !== "Valet Staff");
   jump("SMART NUMBER PLATE SCANNER", "phase6PlateSection",
     can("use_photo_plate_scanner") && role !== "Valet Staff");
-  onlineOnly("TICKET NUMBER SETTINGS", can("manage_ticket_settings"));
+  jump("TICKET NUMBER SETTINGS", "offlineTicketSettingsSection", can("manage_ticket_settings"));
   jump("STAFF MANAGEMENT", "phase5StaffManagementSection", can("manage_staff"));
   jump("MANAGER MANAGEMENT", "phase5ManagerManagementSection", can("manage_managers"));
   const staffReport = can("view_staff_reports") && can("view_all_vehicles");
@@ -126,7 +126,7 @@ function buildOfflineCornerMenu(canPermission, cfg) {
         if (window.IPSOfflineShell && window.IPSOfflineShell.activateFor) {
           window.IPSOfflineShell.activateFor(target);
         }
-        requestAnimationFrame(() => target.scrollIntoView({ block: "start" }));
+        requestAnimationFrame(() => window.scrollTo(0, 0)); /* V52 own page top */
       }
     });
   });
@@ -1072,6 +1072,7 @@ function setupOptions() {
   setDefault("plate_category","Private"); setDefault("color","White");
   setDefault("shift","Morning"); setDefault("guest_type","Room Guest");
   if(config().next_ticket && !$("ticket_number").value) $("ticket_number").value=String(config().next_ticket);
+  const _nt=$("offlineNextTicket"); if(_nt) _nt.textContent=config().next_ticket?String(config().next_ticket):"-";
   const ticketTypeEl=$("received_ticket_type");
   if(ticketTypeEl && !ticketTypeEl.dataset.ipsBound){ticketTypeEl.dataset.ipsBound="1";
     ticketTypeEl.addEventListener("change",()=>{const t=$("ticket_number");const without=ticketTypeEl.value!=="with_ticket";t.disabled=without;if(without)t.value="";else if(config().next_ticket&&!t.value)t.value=String(config().next_ticket);});}

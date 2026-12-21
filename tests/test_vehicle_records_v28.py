@@ -18,7 +18,7 @@ COLUMNS = ["Ticket", "Vehicle", "Received", "Received By", "Delivery",
 
 
 def test_version_v28():
-    assert "20261221-v50" in HTML and "20261221-v50" in SW
+    assert "20261221-v52" in HTML and "20261221-v52" in SW
     assert "20261221-v27" not in HTML and "20261221-v27" not in SW
 
 

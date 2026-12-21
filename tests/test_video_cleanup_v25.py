@@ -7,7 +7,7 @@ SW = (ROOT/"static/service-worker.js").read_text()
 APP = (ROOT/"app_postgres.py").read_text()
 
 def test_version_v25():
-    assert "20261221-v50" in HTML and "20261221-v50" in SW
+    assert "20261221-v52" in HTML and "20261221-v52" in SW
     assert "20261221-final-v24" not in HTML and "20261221-final-v24" not in SW
 
 def test_no_duplicate_ids_or_pin_confirm():
@@ -87,7 +87,8 @@ def test_section_isolation_unlock_dashboard():
     assert "ips_offline_v2_page" not in SHELL.split("wantPending")[0].split("updateOnlineOnly();")[-1]
     assert "document.body.dataset.ipsPage=id" in SHELL
     # Quick actions only on dashboard; scanner opens alone.
-    assert 'quick.style.display = id==="dashboard" ? "" : "none"' in SHELL
+    # V51: quick actions hidden also on focused dashboard pages
+    assert 'quick.style.display = (id==="dashboard" && !pages.dashboard.hasAttribute("data-focus")) ? "" : "none"' in SHELL
 
 def test_no_smooth_scroll_overlap_frames():
     assert 'behavior:"smooth"' not in JS

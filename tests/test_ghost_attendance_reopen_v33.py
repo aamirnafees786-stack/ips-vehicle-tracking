@@ -54,6 +54,6 @@ def test_status_message_wraps_not_truncated():
 
 
 def test_version_v34():
-    assert "20261221-v50" in SW
-    assert "20261221-v50" in HTML
+    assert "20261221-v52" in SW
+    assert "20261221-v52" in HTML
     assert "20261221-v32" not in SW

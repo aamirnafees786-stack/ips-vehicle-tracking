@@ -11,8 +11,8 @@ SW = (ROOT / "static/service-worker.js").read_text(encoding="utf-8")
 
 
 def test_version_v12():
-    assert "20261221-v50" in HTML
-    assert "ips-offline-v2-shell-20261221-v50" in SW
+    assert "20261221-v52" in HTML
+    assert "ips-offline-v2-shell-20261221-v52" in SW
 
 
 def test_auto_return_even_if_sync_fails():

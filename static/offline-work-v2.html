@@ -1081,6 +1081,14 @@ html:has(.ips-corner-menu[open]){overflow:hidden!important;overscroll-behavior:n
    sticky: sticky repaint was a ghost source while scrolling. */
 .ips-back-bar{position:static}
 #ipsV2Page-dashboard .ips-back-bar{display:none!important}
+/* V51: staff-wise report / vehicle records menu opens its own page
+   (focused dashboard section), with Back to Dashboard on that page;
+   on the normal dashboard the back bar stays hidden. */
+#ipsV2Page-dashboard[data-focus] .ips-focus-target>.ips-back-bar{display:block!important;width:100%;background:#173e5c;color:#fff;font-size:16px;padding:14px;margin:0 0 12px}
+/* V52: Search Vehicle own page card + border, online jaisa. */
+#vehicleSearchBlock{background:#fff;border:1px solid #dce6ee;border-left:6px solid #328342;border-radius:14px;padding:16px;margin:14px 0;box-shadow:0 6px 18px rgba(16,43,70,.08)}
+#vehicleSearchBlock>h3{color:#102b46;margin-top:2px}
+#ipsV2Page-vehicles[data-focus] #vehicleSearchBlock>.ips-back-bar{display:block;width:100%;background:#173e5c;color:#fff;font-size:16px;padding:14px;margin:0 0 12px;border:0;border-radius:11px;font-weight:800}
 #workspace .ips-staff-report-table{overflow-x:hidden}
 #workspace .ips-staff-report-table table{width:100%;min-width:0;table-layout:fixed}
 #workspace .ips-staff-report-table th,#workspace .ips-staff-report-table td{
@@ -1991,6 +1999,12 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 </ul>
 </section>
 
+<section class="section" id="offlineTicketSettingsSection" hidden>
+<h3>Ticket Number Settings</h3>
+<p>Next suggested Ticket Number saved on this device: <b id="offlineNextTicket">-</b></p>
+<p>Changing the next ticket number is available when online. Open the online application, then menu &rarr; TICKET NUMBER SETTINGS. Offline receiving keeps using the saved number above.</p>
+</section>
+
 <section class="section" id="phase5ManagerManagementSection" hidden>
 <h3>Manager Management</h3>
 <p>Only GM and IPS Area Manager accounts can queue these changes. Existing role limits and permission rules are rechecked on the server. Account passwords are requested only during online sync and are never stored in the offline vault.</p>
@@ -2034,8 +2048,8 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261221-v50"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261221-v50"></script>
+<script src="/static/offline-work-v2.js?v=20261221-v52"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261221-v52"></script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>

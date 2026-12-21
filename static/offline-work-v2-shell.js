@@ -187,9 +187,22 @@ function setupShell() {
   // cards + recently parked + receiving + staff report + records together.
   function focusSection(page,target){
     [...page.children].forEach(child=>child.classList.remove("ips-focus-target"));
-    if(page===pages.dashboard){ page.removeAttribute("data-focus"); return; }
+    /* V51: STAFF-WISE VEHICLE REPORT / VEHICLE RECORDS menu opens
+       its own page (Aamir), not a scroll down the dashboard. The
+       section stays on the dashboard normally; menu focus hides
+       every other dashboard block and shows its Back bar. */
+    /* V52: VEHICLE SEARCH bhi apna page (Aamir: menu se search
+       vehicle select kro to next page sirf search vehicle aaye,
+       neeche scroll na jaye phir uper aana pade, usi page se
+       wapis dashboard). Search block dashboard par rehta hai
+       (Area/Security/Supervisor, online jaisa) lekin menu focus
+       sirf wahi dikhata hai; baaki roles ke liye vehicles page
+       par pehle se focus tha, ab Back bar bhi hai. */
+    const dashboardPageIds=["offlineStaffReport","offlineVehicleRecords","vehicleSearchBlock"];
     let child=target;
     while(child && child.parentElement!==page) child=child.parentElement;
+    if(page===pages.dashboard && !(child && dashboardPageIds.includes(child.id))){
+      page.removeAttribute("data-focus"); return; }
     if(!child || child.parentElement!==page){
       child=[...page.children].find(node=>!node.hidden) || page.firstElementChild;
     }
@@ -202,7 +215,7 @@ function setupShell() {
     });
     // Valet quick-action buttons belong to the dashboard only, like online.
     const quick=$("offlineQuickActions");
-    if(quick) quick.style.display = id==="dashboard" ? "" : "none";
+    if(quick) quick.style.display = (id==="dashboard" && !pages.dashboard.hasAttribute("data-focus")) ? "" : "none";
     document.body.dataset.ipsPage=id;
     // Back-to-Scanner belongs only to a scanner-started search; it
     // must never sit on the dashboard itself.
@@ -217,12 +230,22 @@ function setupShell() {
   // Back to Dashboard bar in every focused section (online route pages
   // have Back links; offline user must never be trapped in a section).
   document.querySelectorAll("#ipsV2Pages .section").forEach(section=>{
-    if(["offlineSummary","offlineVehicleRecords","offlineStaffReport"].includes(section.id)) return;
+    if(section.id==="offlineSummary") return;
     if(section.querySelector(":scope > .ips-back-bar")) return;
     const back=document.createElement("button");
-    back.type="button"; back.className="ips-back-bar"; back.textContent="\u2190 Dashboard";
+    back.type="button"; back.className="ips-back-bar"; back.textContent="\u2190 Back to Dashboard";
     back.setAttribute("data-jump","offlineSummary");
     section.prepend(back);
+  });
+  ["offlineStaffReport","vehicleSearchBlock"].forEach(id=>{
+  const staffReportEl=$(id);
+  if(staffReportEl && !staffReportEl.querySelector(":scope > .ips-back-bar")){
+    const back=document.createElement("button");
+    back.type="button"; back.className="ips-back-bar";
+    back.textContent="\u2190 Back to Dashboard";
+    back.setAttribute("data-jump","offlineSummary");
+    staffReportEl.prepend(back);
+  }
   });
   window.addEventListener("popstate",()=>activate("dashboard"));
   // V22 menu scroll isolation: while the corner menu is open the
@@ -267,7 +290,9 @@ function setupShell() {
       let child=target;
       while(child && child.parentElement!==page) child=child.parentElement;
       activate(page.id.replace("ipsV2Page-",""),target);
-      requestAnimationFrame(()=>target.scrollIntoView({block:"start"}));
+      /* V52: focused own page starts at top (Back bar first),
+         never scroll down then back up. */
+      requestAnimationFrame(()=>window.scrollTo(0,0));
     }
   },true);
   // Menu panel scrolls internally; backdrop blocks taps/scroll reaching

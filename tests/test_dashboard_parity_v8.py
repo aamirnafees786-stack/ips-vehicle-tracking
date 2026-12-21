@@ -139,7 +139,7 @@ def test_faster_switch_ping_2s_both_ways():
 
 
 def test_v8_version_and_safeguards_preserved():
-    assert "20261221-v50" in HTML and "20261221-v50" in SW
+    assert "20261221-v52" in HTML and "20261221-v52" in SW
     assert "same-look-v7" not in HTML and "same-look-v7" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     # patch42 superseded in v30: passkey LOGIN must land on the online

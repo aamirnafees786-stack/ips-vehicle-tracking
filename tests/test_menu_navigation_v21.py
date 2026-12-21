@@ -52,14 +52,15 @@ def test_menu_tap_closes_menu_and_activates_only_that_section():
     assert "if(menu) menu.open=false;" in SHELL
     assert "child.hidden=false" not in SHELL
     assert 'activate(page.id.replace("ipsV2Page-",""),target);' in SHELL
-    assert 'requestAnimationFrame(()=>target.scrollIntoView({block:"start"}));' in SHELL
+    # V52 supersedes: focused own page starts at top, no scroll down/up
+    assert 'requestAnimationFrame(()=>window.scrollTo(0,0));' in SHELL
     # Page isolation CSS: focused page shows only the target section.
     assert ".ips-v2-page[data-focus]>*:not(.ips-focus-target){display:none!important}" in HTML
     assert ".ips-v2-page{display:none" in HTML
     assert ".ips-v2-page.active{display:block}" in HTML
     # JS menu handler mirrors it (no smooth-scroll fight with activate).
     assert "node.hidden = false;" in JS
-    assert 'requestAnimationFrame(() => target.scrollIntoView({ block: "start" }));' in JS
+    assert 'requestAnimationFrame(() => window.scrollTo(0, 0));' in JS
     assert 'scrollIntoView({ behavior: "smooth"' not in JS
 
 
@@ -102,7 +103,7 @@ def test_record_action_buttons_white_on_gradient_full_width():
 
 
 def test_v22_cache_version():
-    assert "20261221-v50" in HTML
-    assert "ips-offline-v2-shell-20261221-v50" in SW
+    assert "20261221-v52" in HTML
+    assert "ips-offline-v2-shell-20261221-v52" in SW
     assert "20261219-same-look-v21" not in HTML
     assert "20261219-same-look-v21" not in SW

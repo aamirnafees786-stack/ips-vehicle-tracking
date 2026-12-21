@@ -1078,7 +1078,10 @@ if ("serviceWorker" in navigator) {
                       # navy IPS brand header at all; same for short-time
                       # waiting and staff monitoring plain pages.
                       "/parking_monitoring", "/vehicle_observation",
-                      "/short_time_waiting", "/staff_monitoring")
+                      "/short_time_waiting", "/staff_monitoring",
+                      # V51: attendance/reports had no brand header;
+                      # bell/badge overlapped the title (Aamir).
+                      "/attendance_sheet", "/reports")
         # V47: /security/passkeys keeps its previous dark design
         # (Aamir: passkey wala pehle theek tha, ab bura ho gaya).
         # The V45 light layer turned its dark card white while its
@@ -1290,6 +1293,64 @@ body.ips-v45-subpage .brand-header img,body.ips-v45-subpage .ips-v45-brand img{
  object-position:left center!important;padding:2px!important;background:#fff!important}
 </style>"""
             html = html.replace("</head>", _v50_css + "</head>", 1)
+        if (request.path not in ("/", "/security/passkeys", "/register")
+                and "ips-v51-headers" not in html and "</head>" in html):
+            _v51_css = """<style id="ips-v51-headers">
+/* V51 header contrast (Aamir screenshots 2026-12-21 23:22-23:24:
+   Daily & Monthly Reports navy header text invisible, Attendance
+   Sheet no header/border and title cut by bell/badge, Search
+   Vehicle navy header IPS VEHICLE TRACKING dark invisible).
+   Root cause: the V47 contrast layer forced every h1/h2/h3 to
+   dark #24384c !important, including headings sitting ON navy
+   headers (reports h2 is itself the navy bar; search uses
+   div.header, not the <header> element V47 covered). Navy bars
+   now always carry white text; attendance/reports also get the
+   injected navy IPS brand header above (see _v45_plain), so the
+   bell sits on the header and the badge below it, never over
+   the page title. Passkey/register exempt, previous look kept. */
+body.ips-v45-subpage>h2,body.ips-v45-subpage .header{
+ background-color:#173e5c!important;background-image:none!important;
+ color:#fff!important;border-bottom:4px solid #328342!important;
+ border-radius:15px;contain:layout paint}
+body.ips-v45-subpage>h2 *,body.ips-v45-subpage .header h1,
+body.ips-v45-subpage .header h2,body.ips-v45-subpage .header h3,
+body.ips-v45-subpage .header p,body.ips-v45-subpage .header div,
+body.ips-v45-subpage .header span{color:#fff!important}
+body.ips-v45-subpage .header{padding-left:76px!important}
+body.ips-v45-subpage .header img{background:#fff!important;
+ width:72px!important;height:46px!important;object-fit:cover!important;
+ object-position:left center!important;border-radius:10px;padding:2px}
+body.ips-v45-subpage>h1{background:#fff;border:1px solid #dce6ee;
+ border-left:6px solid #328342;border-radius:14px;padding:16px 18px;
+ margin:14px auto;max-width:900px;color:#102b46!important;
+ box-shadow:0 6px 18px rgba(16,43,70,.08);text-align:left}
+body.ips-v45-subpage .att-wrap{border:1px solid #cbb8e6;border-radius:12px;
+ background:#fff;box-shadow:0 6px 18px rgba(16,43,70,.08)}
+body.ips-v45-subpage .att-tools{max-width:900px;margin:14px auto}
+body.ips-v45-subpage #ips-notification-root{top:20px!important;left:18px!important;z-index:60}
+</style>"""
+            html = html.replace("</head>", _v51_css + "</head>", 1)
+        if (request.path not in ("/", "/security/passkeys", "/register")
+                and "ips-v52-search-page" not in html and "</head>" in html):
+            _v52_css = """<style id="ips-v52-search-page">
+/* V52 Search Vehicle own page (Aamir 2026-12-21 23:46: menu se
+   search vehicle select kro to next page sirf search vehicle
+   aaye, neeche scroll na jaye phir uper aana pade, usi page se
+   wapis dashboard; border dekho). Online search is its own
+   route page / dashboard page-mode section; the navy header
+   border + white text are V51, and Back to Dashboard is now a
+   navy bar at the TOP of the search page too (was only a plain
+   link at the very bottom). Passkey/register exempt. */
+body.ips-v45-subpage a.back{display:block;max-width:900px;margin:14px auto;
+ padding:15px;border:0;border-radius:11px;background:#173e5c;color:#fff!important;
+ font-weight:800;font-size:16px;text-align:center;text-decoration:none;
+ box-shadow:0 6px 16px rgba(16,43,70,.16)}
+body.ips-v45-subpage a.back:active{background:#c9ecd4;color:#173e5c!important}
+body.ips-v45-subpage .header{border:1px solid #102b46;
+ border-bottom:4px solid #328342!important;border-radius:15px;
+ box-shadow:0 8px 20px rgba(16,43,70,.18)}
+</style>"""
+            html = html.replace("</head>", _v52_css + "</head>", 1)
         if "<head>" in html and "ips-v44-contain" not in html:
             html = html.replace("<head>", '<head><style id="ips-v44-contain">@media(max-width:800px){body>*{contain:layout paint}table{contain:layout paint}}</style>', 1)
         if "<head>" in html and "ips-critical-navy" not in html:
@@ -1312,7 +1373,7 @@ body.ips-v45-subpage .brand-header img,body.ips-v45-subpage .ips-v45-brand img{
     var wrap = el.closest("p");
     if (wrap && wrap.children.length === 1) wrap.remove(); else el.remove();
   });
-  var badge = document.createElement("p");
+  var badge = document.createElement("p"); badge.id = "ipsConnectionBadgeWrap";
   badge.innerHTML = '<span id="ipsConnectionBadge" role="status" aria-live="polite" '
     + 'style="display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:999px;'
     + 'font-size:13px;font-weight:800;letter-spacing:.8px;color:#fff;'
@@ -4303,8 +4364,8 @@ Remember me on this device</label>
 </script>
 {% if session.get('role') == 'Valet Staff' and has_permission('use_barcode_scanner') and has_permission('use_qr_scanner') %}<a href="/scan"><button type="button">CENTRAL BARCODE SCANNER</button></a>{% endif %}
 {% if session.get('role') == 'Valet Staff' and has_permission('use_photo_plate_scanner') %}<a href="/plate_scanner"><button type="button">SMART NUMBER PLATE SCANNER</button></a>{% endif %}
-{% if session.get('role') == 'Valet Staff' and has_permission('edit_payments') %}<a href="#ips-vehicle-records"><button type="button">PAYMENT STATUS</button></a>{% endif %}
-{% if session.get('role') == 'Valet Staff' and has_permission('view_condition_reports') %}<a href="#ips-vehicle-records"><button type="button">VEHICLE CONDITIONS</button></a>{% endif %}
+{% if session.get('role') == 'Valet Staff' and has_permission('edit_payments') %}<a href="#ips-vehicle-records" onclick="return ipsOpenDashboardSection('ips-vehicle-records')"><button type="button">PAYMENT STATUS</button></a>{% endif %}
+{% if session.get('role') == 'Valet Staff' and has_permission('view_condition_reports') %}<a href="#ips-vehicle-records" onclick="return ipsOpenDashboardSection('ips-vehicle-records')"><button type="button">VEHICLE CONDITIONS</button></a>{% endif %}
 <details class="ips-corner-menu">
 <summary aria-label="Open dashboard menu" title="Menu"><span aria-hidden="true">☰</span></summary>
 <div class="ips-corner-menu-panel">
@@ -4337,36 +4398,115 @@ Remember me on this device</label>
 <a href="#ips-manager-management" onclick="return ipsOpenDashboardSection('ips-manager-management')">MANAGER MANAGEMENT</a>
 {% endif %}
 {% if has_permission('view_staff_reports') and has_permission('view_all_vehicles') %}
-<a href="#ips-staff-report">STAFF-WISE VEHICLE REPORT</a>
+<a href="#ips-staff-report" onclick="return ipsOpenDashboardSection('ips-staff-report')">STAFF-WISE VEHICLE REPORT</a>
 <a href="/reports">DAILY &amp; MONTHLY REPORTS</a>
 <a href="/export_excel">EXPORT EXCEL</a>
 <a href="/export_pdf">EXPORT PDF</a>
 <a href="/attendance_sheet">ATTENDANCE SHEET</a>
 {% endif %}
 {% if session.get('role') in ['IPS Area Manager', 'Security Staff', 'Supervisor / Team Leader'] %}
-<a href="#ips-dashboard-search">VEHICLE SEARCH</a>
+<a href="#ips-dashboard-search" onclick="return ipsOpenDashboardSection('ips-dashboard-search')">VEHICLE SEARCH</a>
 {% elif has_permission('search_vehicles') and has_permission('view_all_vehicles') %}
 <a href="/vehicle_search">VEHICLE SEARCH</a>
 {% endif %}
 {% if session.get('role') in ['admin', 'GM', 'IPS Area Manager', 'Security Staff', 'Valet Staff'] %}
-<a href="#ips-vehicle-records">VEHICLE RECORDS</a>
+<a href="#ips-vehicle-records" onclick="return ipsOpenDashboardSection('ips-vehicle-records')">VEHICLE RECORDS</a>
 {% endif %}
 <hr>
 <a href="/offline-work-v2">IPS WORKSPACE</a>
 <a href="/logout" class="ips-menu-logout" onclick="return ipsLogout(event)">⏻ LOGOUT</a>
 </div>
 </details>
+<style id="ips-v51-dashboard-pages">
+/* V51 menu destinations are their own page (Aamir: ticket setting
+   select karein to next page aaye, dashboard ke neeche na le jaye;
+   staff-wise report / vehicle details bhi aise hi, back to
+   dashboard usi page par, sab professional). Page mode keeps the
+   navy brand header, ONLINE badge, Welcome/ROLE and corner menu,
+   hides every other dashboard block, and shows only the chosen
+   section under a navy Back to Dashboard bar. The section node
+   itself is moved (forms/tables/actions keep working) and put
+   back exactly where it was on Back. */
+.box.ips-page-mode>*:not(.brand-header):not(.user-welcome):not(.ips-corner-menu):not(#ipsPageBackBar):not(#ipsConnectionBadgeWrap):not(.ips-page-target){display:none!important}
+.box.ips-page-mode .ips-page-target>hr:first-child{display:none}
+#ipsPageBackBar{display:block;width:100%;margin:14px 0;padding:15px;border:0;
+ border-radius:11px;background:#173e5c;color:#fff;font:inherit;font-weight:800;
+ font-size:16px;text-align:center;cursor:pointer;box-shadow:0 6px 16px rgba(16,43,70,.16)}
+#ipsPageBackBar:active{background:#c9ecd4;color:#173e5c}
+.box.ips-page-mode .ips-page-target{background:#fff;border:1px solid #dce6ee;
+ border-left:6px solid #328342;border-radius:14px;padding:16px;margin:14px 0;
+ box-shadow:0 6px 18px rgba(16,43,70,.08)}
+.box.ips-page-mode .ips-page-target>h3:first-child,.box.ips-page-mode .ips-page-target>h3{
+ color:#102b46;font-size:20px;margin-top:2px}
+</style>
 <script>
+/* V51: menu section = its own page, never a scroll down the dashboard. */
+var IPS_PAGE_SECTION_IDS = ["ips-ticket-settings","ips-staff-report",
+  "ips-vehicle-records","ips-admin-account","ips-staff-management",
+  "ips-manager-management","ips-quick-links",
+  "ips-short-waiting-dashboard-panel","ips-dashboard-search"];
+var ipsPageMoved = null;
+function ipsRestoreDashboardPage() {
+  if (!ipsPageMoved) return;
+  var node = ipsPageMoved.node, marker = ipsPageMoved.marker;
+  node.classList.remove("ips-page-target");
+  if (marker.parentNode) marker.parentNode.insertBefore(node, marker);
+  marker.remove();
+  var bar = document.getElementById("ipsPageBackBar");
+  if (bar) bar.remove();
+  var box = document.querySelector(".box");
+  if (box) box.classList.remove("ips-page-mode");
+  ipsPageMoved = null;
+}
+function ipsCloseDashboardPage() {
+  ipsRestoreDashboardPage();
+  try { history.pushState(null, "", window.location.pathname + window.location.search); } catch (_) {}
+  window.scrollTo(0, 0);
+  return false;
+}
 function ipsOpenDashboardSection(sectionId) {
   const target = document.getElementById(sectionId);
   if (!target) return true;
-  const hiddenSection = target.closest('[data-ips-secondary-section]');
-  if (hiddenSection) hiddenSection.hidden = false;
   const menu = document.querySelector('.ips-corner-menu');
   if (menu) menu.open = false;
-  window.setTimeout(() => target.scrollIntoView({block: 'start'}), 0);
-  return true;
+  if (IPS_PAGE_SECTION_IDS.indexOf(sectionId) === -1) {
+    const hiddenSection = target.closest('[data-ips-secondary-section]');
+    if (hiddenSection) hiddenSection.hidden = false;
+    window.setTimeout(() => target.scrollIntoView({block: 'start'}), 0);
+    return true;
+  }
+  ipsRestoreDashboardPage();
+  const node = target.closest('.ips-dashboard-page-section') ||
+    target.closest('section') || target;
+  const box = document.querySelector('.box');
+  if (!box) return true;
+  const marker = document.createComment("ips-page-placeholder");
+  node.parentNode.insertBefore(marker, node);
+  const bar = document.createElement("button");
+  bar.type = "button"; bar.id = "ipsPageBackBar";
+  bar.textContent = "\u2190 Back to Dashboard";
+  bar.onclick = ipsCloseDashboardPage;
+  const menuEl = box.querySelector('.ips-corner-menu');
+  if (menuEl && menuEl.nextSibling) box.insertBefore(bar, menuEl.nextSibling);
+  else box.appendChild(bar);
+  bar.after(node);
+  node.hidden = false;
+  node.classList.add("ips-page-target");
+  box.classList.add("ips-page-mode");
+  ipsPageMoved = {node: node, marker: marker};
+  try { history.pushState(null, "", "#" + sectionId); } catch (_) {}
+  window.scrollTo(0, 0);
+  return false;
 }
+window.addEventListener("popstate", function () {
+  var id = (window.location.hash || "").slice(1);
+  if (IPS_PAGE_SECTION_IDS.indexOf(id) !== -1) ipsOpenDashboardSection(id);
+  else if (ipsPageMoved) { ipsRestoreDashboardPage(); window.scrollTo(0, 0); }
+});
+document.addEventListener("DOMContentLoaded", function () {
+  var id = (window.location.hash || "").slice(1);
+  if (IPS_PAGE_SECTION_IDS.indexOf(id) !== -1) ipsOpenDashboardSection(id);
+});
 </script>
 <div class="stats">
 <div class="stat">Total Received Cars<strong>{{total_received}}</strong></div>
@@ -4884,6 +5024,7 @@ async function readTicketDocument(){
 
 <div id="ips-secondary-dashboard-admin" hidden data-ips-secondary-section>
 {% if has_permission('manage_ticket_settings') %}
+<div class="ips-dashboard-page-section" id="ips-ticket-settings-page">
 <hr>
 <h3 id="ips-ticket-settings">Ticket Number Settings</h3>
 <form method="POST" action="/ticket_setting">
@@ -4894,8 +5035,10 @@ async function readTicketDocument(){
 
 {% if has_permission('clear_old_data') %}<p><a href="/clear_vehicle_data">ADMIN: CLEAR OLD VEHICLE DATA</a></p>{% endif %}
 {% if is_gm() or session.get('role') == 'IPS Area Manager' %}<p><a href="/audit_logs">ADMIN: VIEW AUDIT HISTORY</a></p>{% endif %}
+</div>
 {% endif %}
 {% if has_permission('manage_staff') %}
+<div class="ips-dashboard-page-section" id="ips-staff-management-page">
 <hr>
 <h3 id="ips-staff-management">Staff Management</h3>
 
@@ -5016,12 +5159,13 @@ async function readTicketDocument(){
 {% endfor %}
 </table>
 </div>
-
+</div>
 {% endif %}
 
 <hr>
 
 {% if is_gm() %}
+<div class="ips-dashboard-page-section" id="ips-admin-account-page">
 <hr>
 <h3 id="ips-admin-account">Admin Account</h3><p>This hotel system is configured for one Admin account only. Additional Admin accounts are not part of the approved 9-account structure.</p>
 <div class="card"><h4>Admin Password Recovery Codes</h4>
@@ -5036,8 +5180,10 @@ async function readTicketDocument(){
 <input type="password" name="new_password" autocomplete="new-password" placeholder="New password (min 8 characters)" minlength="8" required>
 <input type="password" name="confirm_password" autocomplete="new-password" placeholder="Confirm new password" minlength="8" required>
 <button type="submit">Change Password</button></form></div>
+</div>
 {% endif %}
 {% if is_gm() or session['role'] == 'IPS Area Manager' %}
+<div class="ips-dashboard-page-section" id="ips-manager-management-page">
 <hr>
 <h3 id="ips-manager-management">Manager Management</h3>
 <p>Create and manage the IPS Area Manager and Supervisor / Team Leader accounts.</p>
@@ -5110,6 +5256,7 @@ async function readTicketDocument(){
 </tr>
 {% endfor %}
 </table>
+</div>
 </div>
 {% endif %}
 
@@ -13493,6 +13640,7 @@ button:hover{
       <p>Central Vehicle Search Portal</p>
     </div>
     <div class="container">
+      <a class="back ips-search-back-top" href="/">← Back to Dashboard</a>
       <div class="panel">
         <h3 class="heading">Search Vehicle</h3>
         <p class="sub">Select a search method to find a vehicle record</p>

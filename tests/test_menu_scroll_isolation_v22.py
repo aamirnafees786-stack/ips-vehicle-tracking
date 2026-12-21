@@ -79,7 +79,7 @@ def test_section_tap_still_works_v21():
     assert 'closest?.("[data-jump]")' in SHELL
     assert "if(menu) menu.open=false;\n    unlockMenuScroll(false);" in SHELL
     assert 'activate(page.id.replace("ipsV2Page-",""),target);' in SHELL
-    assert 'requestAnimationFrame(()=>target.scrollIntoView({block:"start"}));' in SHELL
+    assert 'requestAnimationFrame(()=>window.scrollTo(0,0));' in SHELL  # V52
     # JS menu handler mirrors it; Pending Sync / LOCK / fingerprint
     # closers also unlock without restoring.
     assert JS.count("unlockMenuScroll(false)") >= 4
@@ -94,8 +94,8 @@ def test_lock_never_leaves_body_pinned_on_pin_page():
 
 
 def test_v22_cache_version():
-    assert "20261221-v50" in HTML
-    assert "ips-offline-v2-shell-20261221-v50" in SW
+    assert "20261221-v52" in HTML
+    assert "ips-offline-v2-shell-20261221-v52" in SW
     assert "20261219-same-look-v21" not in HTML
     assert "20261219-same-look-v21" not in SW
     # Real emoji intact, no surrogate escapes.
