@@ -15,7 +15,7 @@ SW = (ROOT / "static/service-worker.js").read_text(encoding="utf-8")
 
 
 def test_version_v27():
-    assert "20261221-v32" in HTML and "20261221-v32" in SW
+    assert "20261221-v33" in HTML and "20261221-v33" in SW
     assert "20261221-v26" not in HTML and "20261221-v26" not in SW
 
 
@@ -158,9 +158,11 @@ class FakeCon:
 
 
 def test_ensure_tables_survives_ddl_failure():
+    ips._ATTENDANCE_TABLES_READY = False  # V33 process cache
     con = FakeCon(fail_ddl=True)
     ips._ensure_attendance_tables(con)  # must not raise
     con2 = FakeCon()
+    ips._ATTENDANCE_TABLES_READY = False
     ips._ensure_attendance_tables(con2)
     assert any("CREATE TABLE IF NOT EXISTS staff_attendance" in d for d in con2.ddl)
 

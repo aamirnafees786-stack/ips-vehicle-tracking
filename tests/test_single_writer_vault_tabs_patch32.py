@@ -55,5 +55,5 @@ def test_vault_open_broadcast_contains_no_account_or_secret_material():
 
 
 def test_patch32_asset_versions_are_bumped():
-    assert 'offline-work-v2.js?v=20261221-v32' in HTML
-    assert 'offline-work-v2-shell.js?v=20261221-v32' in HTML
+    assert 'offline-work-v2.js?v=20261221-v33' in HTML
+    assert 'offline-work-v2-shell.js?v=20261221-v33' in HTML

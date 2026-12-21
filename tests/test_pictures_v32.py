@@ -12,7 +12,7 @@ V32 = HTML.split("V32 Aamir pictures")[1].split("</style>")[0]
 
 
 def test_version_v32():
-    assert "20261221-v32" in HTML and "20261221-v32" in SW
+    assert "20261221-v33" in HTML and "20261221-v33" in SW
     assert "20261221-v31" not in HTML and "20261221-v31" not in SW
 
 
@@ -59,17 +59,18 @@ def test_offline_login_same_as_online_login():
 
 def test_tap_processing_light_blue_green_online_offline():
     for src in (APP, HTML):
-        assert "@keyframes ips-tap-process" in src
-        assert "#bfe3f7" in src and "#c9ecd4" in src
+        # V33 superseded the moving shimmer (ghost text on phone):
+        # static light blue/green pressed colour, no animation.
+        assert "@keyframes ips-tap-process" not in src
+        assert "#cfe9f7" in src and "#c9ecd4" in src
         assert ".ips-tap-processing" in src
-        assert "animation:ips-tap-process .7s linear infinite!important" in src
     # JS adds/removes the class on tap, both sides, incl. lock buttons.
     assert "ips-tap-processing" in SHELL
     assert 'closest("button,a,summary,.menu-link")' in SHELL
     assert "ips-tap-processing" in APP
     assert "closest('button,a,summary,.ips-dashboard-shortcut')" in APP
     # Ghost-safe: processing layer has no transform / text change.
-    assert "transform" not in V32.split("@keyframes ips-tap-process")[1]
+    assert "animation:none!important" in V32
 
 
 def test_v31_kept_and_auth_preserved():

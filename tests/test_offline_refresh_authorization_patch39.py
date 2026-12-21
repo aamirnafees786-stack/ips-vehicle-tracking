@@ -42,5 +42,5 @@ def test_refresh_auth_failure_blocks_automatic_queue_retries():
 
 
 def test_patch39_asset_cache_version_is_bumped():
-    assert 'offline-work-v2.js?v=20261221-v32' in HTML
-    assert 'offline-work-v2-shell.js?v=20261221-v32' in HTML
+    assert 'offline-work-v2.js?v=20261221-v33' in HTML
+    assert 'offline-work-v2-shell.js?v=20261221-v33' in HTML

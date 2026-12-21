@@ -471,17 +471,43 @@ def _attendance_try_ddl(con, sql):
         return False
 
 
+_ATTENDANCE_TABLES_READY = False
+
+
 def _ensure_attendance_tables(con):
     """Create attendance tables/columns if missing. No FK references:
-    a legacy staff.id type must not block creation. Never raises."""
-    _attendance_try_ddl(con, """
+    a legacy staff.id type must not block creation. Never raises.
+
+    V33 speed: the old version ran ~28 DDL statements, each wrapped
+    in SAVEPOINT/RELEASE, on EVERY attendance load -- roughly 84
+    round-trips to the remote database, which took ~10 seconds on
+    Aamir's phone and the page appeared never to open. Now one
+    existence check, and once the tables are confirmed present the
+    check is skipped for the life of the process."""
+    global _ATTENDANCE_TABLES_READY
+    if _ATTENDANCE_TABLES_READY:
+        return
+    try:
+        rows = con.execute(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema='public' AND table_name IN "
+            "('staff_attendance','staff_attendance_shifts')").fetchall()
+        if len({r["table_name"] for r in rows}) == 2:
+            _ATTENDANCE_TABLES_READY = True
+            return
+    except Exception:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+    _shifts_ok = _attendance_try_ddl(con, """
         CREATE TABLE IF NOT EXISTS staff_attendance_shifts (
             staff_id BIGINT PRIMARY KEY,
             shift_code TEXT NOT NULL DEFAULT '1',
             is_reliever INTEGER NOT NULL DEFAULT 0,
             updated_by TEXT NOT NULL DEFAULT '',
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
-    _attendance_try_ddl(con, """
+    _att_ok = _attendance_try_ddl(con, """
         CREATE TABLE IF NOT EXISTS staff_attendance (
             id BIGSERIAL PRIMARY KEY,
             staff_id BIGINT,
@@ -531,6 +557,10 @@ def _ensure_attendance_tables(con):
         "idx_staff_attendance_month ON staff_attendance (work_date, staff_id)")
     try:
         con.commit()
+        # Only cache when creation actually succeeded; a DDL failure
+        # must retry next load instead of being remembered as ready.
+        if _shifts_ok and _att_ok:
+            _ATTENDANCE_TABLES_READY = True
     except Exception:
         try:
             con.rollback()
@@ -3324,13 +3354,15 @@ table.ips-records-one-row .ips-deliver-action{white-space:nowrap;padding:8px 12p
 .user-welcome .role-green{flex:none;white-space:nowrap;overflow:visible}
 .ips-staff-report-table{overflow-x:hidden}
 .ips-staff-report-table table{width:100%;min-width:0;table-layout:fixed}
-.ips-staff-report-table th,.ips-staff-report-table td{padding:8px 5px;
- font-size:11.5px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
-.ips-staff-report-table th:nth-child(1),.ips-staff-report-table td:nth-child(1){width:30%}
-.ips-staff-report-table th:nth-child(2),.ips-staff-report-table td:nth-child(2){width:22%}
-.ips-staff-report-table th:nth-child(3),.ips-staff-report-table td:nth-child(3){width:16%}
+.ips-staff-report-table th,.ips-staff-report-table td{padding:8px 4px;
+ font-size:11px;line-height:1.3;white-space:nowrap;overflow:hidden;
+ text-overflow:ellipsis}
+.ips-staff-report-table th{font-size:10.5px;letter-spacing:0}
+.ips-staff-report-table th:nth-child(1),.ips-staff-report-table td:nth-child(1){width:34%}
+.ips-staff-report-table th:nth-child(2),.ips-staff-report-table td:nth-child(2){width:18%}
+.ips-staff-report-table th:nth-child(3),.ips-staff-report-table td:nth-child(3){width:17%}
 .ips-staff-report-table th:nth-child(4),.ips-staff-report-table td:nth-child(4){width:17%}
-.ips-staff-report-table th:nth-child(5),.ips-staff-report-table td:nth-child(5){width:15%}
+.ips-staff-report-table th:nth-child(5),.ips-staff-report-table td:nth-child(5){width:14%}
 .ips-recently-parked-table table.ips-records-one-row{width:620px;min-width:620px}
 @media(max-width:650px){
  .brand-header{padding:14px 62px 14px 64px;gap:8px;min-height:84px}
@@ -3359,23 +3391,21 @@ table.ips-records-one-row .ips-deliver-action{white-space:nowrap;padding:8px 12p
 }
 
 
-/* ===== V32 tap processing (light blue/green), same as offline ===== */
-@keyframes ips-tap-process{
- 0%{background-position:0% 50%}100%{background-position:220% 50%}}
+/* ===== V33 tap processing: STATIC light blue/green pressed colour.
+   The V32 moving shimmer repainted the whole element every frame and
+   ghosted/double-printed text while scrolling on Aamir's phone, so
+   there is no animation, gradient movement or transform here. ===== */
 .ips-tap-processing,button.ips-tap-processing,a.ips-tap-processing,
 .ips-corner-menu>summary.ips-tap-processing{
- background-image:linear-gradient(110deg,#bfe3f7 0%,#c9ecd4 35%,
-  #8fc4e5 65%,#bfe3f7 100%)!important;
- background-size:220% 100%!important;color:#173e5c!important;
- animation:ips-tap-process .7s linear infinite!important}
+ background:#cfe9f7!important;background-image:none!important;
+ color:#173e5c!important;animation:none!important;transition:none!important}
 button:active,a:active,.ips-corner-menu>summary:active,
 .ips-corner-menu-panel>a:active,.ips-dashboard-shortcut:active{
- background-image:linear-gradient(110deg,#bfe3f7,#c9ecd4,#8fc4e5)!important;
+ background:#c9ecd4!important;background-image:none!important;
  color:#173e5c!important}
 /* Menu button white frame, identical online/offline (Aamir picture) */
 .ips-corner-menu>summary{box-sizing:border-box;border:3px solid #fff}
-@media(prefers-reduced-motion:reduce){
- .ips-tap-processing{animation:none!important}}
+
 
 /* END IPS PROFESSIONAL DEPTH + CLEAR SELECTION LAYER V2 */
 
@@ -3383,6 +3413,23 @@ button:active,a:active,.ips-corner-menu>summary:active,
 
 </head>
 <body>
+<div id="ipsSplash" role="status" aria-label="IPS loading"
+ style="position:fixed;inset:0;z-index:3000;background:#123b63;color:#fff;
+ display:flex;flex-direction:column;align-items:center;justify-content:center;
+ gap:14px;font-family:Arial,sans-serif;text-align:center;padding:20px">
+<img src="/static/ips_logo.png" alt="IPS logo"
+ style="width:92px;height:92px;object-fit:contain;background:#fff;border-radius:18px;padding:8px">
+<div style="font-size:22px;font-weight:800">Vehicle Tracking System</div>
+<div style="font-size:12px;letter-spacing:1.6px;opacity:.85">INTEGRATED PARKING SERVICES · UAE</div>
+<div style="font-size:15px;font-weight:700">Loading…</div>
+</div>
+<script>
+(function(){function hide(){var s=document.getElementById("ipsSplash");
+ if(s)s.style.display="none";}
+ if(document.readyState==="loading")
+  document.addEventListener("DOMContentLoaded",hide);else hide();
+ setTimeout(hide,4000);})();
+</script>
 <div class="box">
 <header class="brand-header">
 <img src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo">
@@ -3426,10 +3473,26 @@ Remember me on this device</label>
    sets it on successful password/passkey login. */
 (function(){
   var remember = {{ 'true' if session.get('_remember') else 'false' }};
-  if (remember) return;
-  try {
+  /* V33 reopen guard: Chrome/PWA restores sessionStorage too, so the
+     tab flag alone cannot tell a reopen from a refresh. Record a
+     heartbeat + hide timestamp in localStorage; a gap over 30s with
+     Remember-me off means the app was closed/reopened -> login.
+     A refresh (gap of a second or two) stays logged in. */
+  var KEY="ips_last_seen_v1";
+  function stamp(){try{localStorage.setItem(KEY,String(Date.now()));}catch(_){}}
+  try{
+    var last=parseInt(localStorage.getItem(KEY)||"0",10);
+    var gap=last?Date.now()-last:0;
+    stamp();
+    setInterval(stamp,5000);
+    document.addEventListener("visibilitychange",function(){
+      if(document.visibilityState==="hidden") stamp();});
+    window.addEventListener("pagehide",stamp);
+    if (remember) return;
+    if (gap>30000) throw "reopened";
     if (sessionStorage.getItem("ips_tab_session") === "1") return;
-  } catch (_) { return; }
+    if (last && gap<=30000) return;
+  } catch (e) { if(e!=="reopened") return; }
   var meta = document.querySelector('meta[name="csrf-token"]');
   var body = new URLSearchParams();
   if (meta && meta.content) body.set("_csrf_token", meta.content);
@@ -4460,7 +4523,7 @@ function ipsToggleRecordRow(button, rowClass){
         });
 
         if(response.redirected){
-          try{ sessionStorage.setItem("ips_tab_session","1"); }catch(_){}
+          try{ sessionStorage.setItem("ips_tab_session","1");try{localStorage.setItem("ips_last_seen_v1",String(Date.now()));}catch(_){} }catch(_){}
           await playIPSNotes([660, 880, 1040]);
           setTimeout(function(){ window.location.href = "/"; }, 650);
         }else{
@@ -4551,7 +4614,7 @@ function ipsToggleRecordRow(button, rowClass){
            remember:!!document.getElementById("loginRemember")?.checked});
         const verified = await verifyResponse.json().catch(() => ({}));
         if(!verifyResponse.ok || !verified.ok) throw new Error(verified.message || (verifyResponse.status === 403 ? "Session check failed. Refresh the page and try again." : "Passkey verification failed."));
-        try{ sessionStorage.setItem("ips_tab_session","1"); }catch(_){}
+        try{ sessionStorage.setItem("ips_tab_session","1");try{localStorage.setItem("ips_last_seen_v1",String(Date.now()));}catch(_){} }catch(_){}
         window.location.href = verified.redirect || "/";
       }catch(error){
         status.textContent = error.name === "NotAllowedError" ? "Passkey sign-in was cancelled. You can sign in with your password." : (error.message || "Passkey login failed.");
@@ -4576,7 +4639,7 @@ function ipsToggleRecordRow(button, rowClass){
     try {
       localStorage.setItem("ips_session_event_v1", JSON.stringify({type:"ips-logout", at:Date.now(), nonce:String(Math.random())}));
     } catch (_) {}
-    try { sessionStorage.removeItem("ips_tab_session"); } catch (_) {}
+    try { sessionStorage.removeItem("ips_tab_session");try{localStorage.removeItem("ips_last_seen_v1");}catch(_){} } catch (_) {}
     // Clear cached pages/assets on logout, keeping only the
     // sanitized offline PIN shell (no session data) so offline
     // unlock still opens; the encrypted vault/queue are preserved.
