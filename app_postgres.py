@@ -746,8 +746,8 @@ button{{background:#4b1d7a;color:#fff;border:0;border-radius:9px;padding:11px;fo
 <button type="button" onclick="window.print()">PRINT / SAVE PDF</button>
 <a href="/">Back to Dashboard</a></form>
 <small>Login = IN time, logout = OUT time (automatic). Shifts: 1st 08:00-20:00,
-2nd 12:00-00:00, 3rd 20:00-08:00. OT = shift end ke baad ka time.
-Reliever entry mein R-Focal ID dikhta hai.</small></p>
+2nd 12:00-00:00, 3rd 20:00-08:00. OT = time after the shift ends.
+Reliever entries show R-Focal ID.</small></p>
 <div class="att-wrap"><table>
 <thead><tr><th rowspan="2">Date / Day</th>{head_cells}</tr>
 <tr>{sub_cells}</tr></thead>
@@ -3358,6 +3358,25 @@ table.ips-records-one-row .ips-deliver-action{white-space:nowrap;padding:8px 12p
   will-change:auto}
 }
 
+
+/* ===== V32 tap processing (light blue/green), same as offline ===== */
+@keyframes ips-tap-process{
+ 0%{background-position:0% 50%}100%{background-position:220% 50%}}
+.ips-tap-processing,button.ips-tap-processing,a.ips-tap-processing,
+.ips-corner-menu>summary.ips-tap-processing{
+ background-image:linear-gradient(110deg,#bfe3f7 0%,#c9ecd4 35%,
+  #8fc4e5 65%,#bfe3f7 100%)!important;
+ background-size:220% 100%!important;color:#173e5c!important;
+ animation:ips-tap-process .7s linear infinite!important}
+button:active,a:active,.ips-corner-menu>summary:active,
+.ips-corner-menu-panel>a:active,.ips-dashboard-shortcut:active{
+ background-image:linear-gradient(110deg,#bfe3f7,#c9ecd4,#8fc4e5)!important;
+ color:#173e5c!important}
+/* Menu button white frame, identical online/offline (Aamir picture) */
+.ips-corner-menu>summary{box-sizing:border-box;border:3px solid #fff}
+@media(prefers-reduced-motion:reduce){
+ .ips-tap-processing{animation:none!important}}
+
 /* END IPS PROFESSIONAL DEPTH + CLEAR SELECTION LAYER V2 */
 
 </style>
@@ -3378,14 +3397,11 @@ table.ips-records-one-row .ips-deliver-action{white-space:nowrap;padding:8px 12p
 
 {% if not session.get('user') %}
 <form method="POST" action="/" id="loginForm">
-<label for="loginUsername">Username</label>
-<input id="loginUsername" name="username" placeholder="Username (example: Amir)" autocomplete="username" autocapitalize="none" spellcheck="false" required>
-<label for="loginPassword">Password</label>
-<input id="loginPassword" name="password" type="password" placeholder="Password" autocomplete="current-password" required>
+<input id="loginUsername" name="username" placeholder="Username" aria-label="Username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+<input id="loginPassword" name="password" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" required>
 <label style="display:flex;gap:8px;align-items:center;font-weight:600">
 <input type="checkbox" name="remember" value="1" id="loginRemember" style="width:auto">
-Remember me on this device (stay logged in when app is reopened)</label>
-<p class="small">If the password was changed, the phone may still fill the OLD saved password. Clear it and type the new password manually once, then let the phone update the saved password.</p>
+Remember me on this device</label>
 <button type="submit">Login with Password</button>
 <button type="button" id="passkeyLoginButton" class="ips-passkey-login">Login with Fingerprint / Passkey</button>
 <p id="passkeyLoginStatus" class="small" aria-live="polite"></p>
@@ -4617,6 +4633,17 @@ function ipsToggleRecordRow(button, rowClass){
   document.addEventListener('input',function(event){
     if(event.target && event.target.matches('input:not([type=checkbox]):not([type=radio]),textarea')) markField(event.target);
   });
+  document.addEventListener('click',function(event){
+    const el=event.target.closest &&
+      event.target.closest('button,a,summary,.ips-dashboard-shortcut');
+    if(!el || el.disabled) return;
+    el.classList.add('ips-tap-processing');
+    el.setAttribute('aria-busy','true');
+    window.setTimeout(function(){
+      el.classList.remove('ips-tap-processing');
+      el.removeAttribute('aria-busy');
+    },900);
+  },true);
   document.addEventListener('submit',function(event){
     const form=event.target;
     if(!form || form.id==='loginForm' || form.dataset.noProcessing==='true') return;

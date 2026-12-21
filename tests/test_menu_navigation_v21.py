@@ -79,9 +79,10 @@ def test_reports_gate_matches_menu_gate():
 
 
 def test_bell_in_header_flow_never_fixed_overlay():
+    # V32 (Aamir pictures): bell top-left overlapping the header,
+    # exactly like online -- absolute in main, never fixed.
     assert "#ipsOfflineBellRoot{position:fixed" not in HTML
-    assert "#ipsOfflineBellRoot{position:absolute" not in HTML.split("V21 menu navigation")[1]
-    assert "#ipsOfflineBellRoot{position:static;flex:none;z-index:auto}" in HTML
+    assert "#ipsOfflineBellRoot{position:absolute;left:16px;top:14px" in HTML
     header = HTML[HTML.index('<header id="ipsOfflineBrand">'):]
     header = header[:header.index("</header>")]
     assert 'id="ipsOfflineBellRoot"' in header
@@ -101,7 +102,7 @@ def test_record_action_buttons_white_on_gradient_full_width():
 
 
 def test_v22_cache_version():
-    assert "20261221-v30" in HTML
-    assert "ips-offline-v2-shell-20261221-v30" in SW
+    assert "20261221-v32" in HTML
+    assert "ips-offline-v2-shell-20261221-v32" in SW
     assert "20261219-same-look-v21" not in HTML
     assert "20261219-same-look-v21" not in SW

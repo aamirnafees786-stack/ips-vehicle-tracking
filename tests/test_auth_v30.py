@@ -15,7 +15,7 @@ SW = (ROOT / "static/service-worker.js").read_text(encoding="utf-8")
 
 
 def test_version_v30_supersedes_v29():
-    assert "20261221-v30" in HTML and "20261221-v30" in SW
+    assert "20261221-v32" in HTML and "20261221-v32" in SW
     assert "20261221-v29" not in HTML and "20261221-v29" not in SW
 
 
@@ -26,12 +26,17 @@ def test_passkey_login_goes_to_online_dashboard_not_offline():
     assert "enableFingerprintUnlock" in (ROOT / "static/offline-work-v2.js").read_text(encoding="utf-8")
 
 
-def test_login_page_labels_remember_and_saved_password_hint():
-    assert '<label for="loginUsername">Username</label>' in APP
-    assert '<label for="loginPassword">Password</label>' in APP
-    assert 'id="loginRemember"' in APP and "Remember me on this device" in APP
-    assert "OLD saved password" in APP
+def test_login_page_old_look_small_remember_only():
+    # v31: old login look restored (Aamir) - placeholders only, no
+    # labels above boxes, no long warning, small Remember me only.
+    assert '<label for="loginUsername">' not in APP
+    assert '<label for="loginPassword">' not in APP
+    assert 'placeholder="Username"' in APP
+    assert 'placeholder="Password"' in APP
+    assert 'id="loginRemember"' in APP and "Remember me on this device</label>" in APP
+    assert "OLD saved password" not in APP
     assert 'autocapitalize="none"' in APP
+    assert "Create Account" in APP and "Forgot Password?" in APP
 
 
 def test_reopen_guard_and_no_store_html():

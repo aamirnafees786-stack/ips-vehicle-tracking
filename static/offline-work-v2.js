@@ -2083,7 +2083,7 @@ function renderPhase6Reports() {
   table.append(tbody); wrap.append(table); detailCard.append(wrap);
   const hint=document.createElement("p");
   hint.className="ips-report-scroll-hint";
-  hint.textContent="Table card ke andar scroll hota hai — page overflow nahi hoga.";
+  hint.textContent="Scroll inside the table card — the page will not overflow.";
   detailCard.append(hint);
   if(rows.length>500){const cap=document.createElement("p");cap.className="ips-report-scroll-hint";cap.textContent="Showing first 500 rows. CSV export includes all matching records in this cached snapshot.";detailCard.append(cap);}
   host.append(detailCard);
@@ -2188,15 +2188,15 @@ function showScannerChoices(rawValue) {
     card.hidden=false;
     $("scanChoiceValue").textContent=value;
     $("scanChoiceNote").textContent=existing
-      ? "Ye ticket pehle se saved hai (Plate "+(existing.plate_number || "-")+", Status "+(existing.delivery_time ? "Delivered" : "Pending")+"). Delivery ke liye DELIVERY VEHICLE, nayi gaari ke liye ADD NEW VEHICLE dabao."
-      : "Nayi gaari add karne ke liye ADD NEW VEHICLE dabao. Delivery/search ke options alag hain.";
+      ? "This ticket is already saved (Plate "+(existing.plate_number || "-")+", Status "+(existing.delivery_time ? "Delivered" : "Pending")+"). Tap DELIVERY VEHICLE for delivery, or ADD NEW VEHICLE for a new vehicle."
+      : "Tap ADD NEW VEHICLE to add a new vehicle. Delivery and search are separate options.";
     $("scanAddNewButton").hidden=!permission("operate");
     $("scanDeliveryButton").hidden=!permission("operate");
     card.scrollIntoView({block:"start"});
   }
   const status=$("offlineBarcodeStatus");
   if(status) status.textContent="Code scanned. Choose ADD NEW VEHICLE, DELIVERY VEHICLE or SEARCH VEHICLE.";
-  showMessage("Ticket scanned. ADD NEW VEHICLE choose karo nayi gaari ke liye.");
+  showMessage("Ticket scanned. Choose ADD NEW VEHICLE for a new vehicle.");
   setTimeout(()=>{ const b=$("scanAddNewButton"); if(b && !b.hidden) b.focus(); },150);
 }
 function openDeliveryFromScan(rawValue) {
@@ -2218,7 +2218,7 @@ function openDeliveryFromScan(rawValue) {
     return;
   }
   searchCachedValue(value);
-  showMessage("Saved vehicle choose karke Select for Delivery dabao, ya Back to Scanner se wapis jao.");
+  showMessage("Choose a saved vehicle and tap Select for Delivery, or go back to the scanner.");
 }
 
 function openReceivingFromScan(rawValue) {

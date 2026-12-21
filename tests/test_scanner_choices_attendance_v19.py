@@ -33,7 +33,7 @@ def test_scan_shows_choices_never_auto_search():
     # Default focus ADD NEW.
     assert '$("scanAddNewButton")' in JS and "b.focus()" in JS
     # Existing ticket: note + delivery option, add-new still available.
-    assert "Ye ticket pehle se saved hai" in JS
+    assert "This ticket is already saved" in JS
     assert "function openDeliveryFromScan" in JS
     # Never stuck: back button from search/results.
     assert 'id="backToScannerButton"' in HTML
@@ -80,8 +80,8 @@ def test_attendance_sheet_page_edit_shift_reliever():
 
 
 def test_v19_cache_and_badges():
-    assert "20261221-v30" in HTML
-    assert "20261221-v30" in SW
+    assert "20261221-v32" in HTML
+    assert "20261221-v32" in SW
     assert "same-look-v18" not in HTML
     assert "same-look-v18" not in SW
     assert "🟢" in APP and "🔴" in APP

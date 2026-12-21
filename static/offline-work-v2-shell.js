@@ -330,4 +330,18 @@ function setupShell() {
 window.addEventListener("ips-offline-v2-unlocked",setupShell);
 // If the client restored an already-unlocked view, initialize after script load.
 if(window.IPSOfflineV2?.isReady()) setupShell();
+
+// V32 tap processing: light blue/green shimmer on any tapped option,
+// same feel as online. No text change, no transform (ghost-safe).
+document.addEventListener("click",event=>{
+  const el=event.target.closest &&
+    event.target.closest("button,a,summary,.menu-link");
+  if(!el || el.disabled) return;
+  el.classList.add("ips-tap-processing");
+  el.setAttribute("aria-busy","true");
+  window.setTimeout(()=>{
+    el.classList.remove("ips-tap-processing");
+    el.removeAttribute("aria-busy");
+  },900);
+},true);
 })();

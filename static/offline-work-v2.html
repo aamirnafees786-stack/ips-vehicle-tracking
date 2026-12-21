@@ -1116,6 +1116,60 @@ html:has(.ips-corner-menu[open]){overflow:hidden!important;overscroll-behavior:n
  #workspace *,#workspace *::before,#workspace *::after{
   backdrop-filter:none!important;text-shadow:none!important;will-change:auto}
 }
+
+/* ===== V32 Aamir pictures: menu/bell same as online, offline login
+   same as online login, light blue/green tap processing =====
+   Root cause menu on Welcome bar: .workspace-top{position:relative}
+   (V20 layer) made it the containing block for the absolute corner
+   menu, so top:12px meant 12px below workspace-top (Welcome bar),
+   not 12px below main/header. Online .box is the containing block
+   and the menu sits inside the header at top-right. */
+.workspace-top{position:static!important}
+main{position:relative}
+.ips-corner-menu{position:absolute;top:18px;right:18px;z-index:2100}
+.ips-corner-menu>summary{box-sizing:border-box;width:46px;height:42px;
+ display:flex;align-items:center;justify-content:center;border-radius:11px;
+ border:3px solid #fff;color:#fff;font-size:25px;font-weight:700;
+ background:linear-gradient(135deg,#173e5c,#28669b);
+ box-shadow:0 5px 14px rgba(16,43,70,.2);list-style:none;cursor:pointer}
+#ipsOfflineBellRoot{position:absolute;left:16px;top:14px;z-index:1500;flex:none}
+#ipsOfflineBrand{padding-left:76px;padding-right:76px}
+.user-welcome .role-green{flex:none;white-space:nowrap;overflow:visible}
+@media(max-width:650px){
+ .ips-corner-menu{top:12px;right:12px}
+ .ips-corner-menu>summary{width:44px;height:42px}
+ #ipsOfflineBellRoot{left:10px;top:8px}
+ #ipsOfflineBrand{padding-left:66px;padding-right:62px}
+}
+/* Offline login = online login: navy brand header (already above),
+   badge, white card, professional navy buttons for every action. */
+#lockSection{background:#fff;border:1px solid #e0e9f0;border-radius:15px;
+ box-shadow:0 8px 24px rgba(16,43,70,.07)}
+#lockSection button,#lockSection #fingerprintUnlockButton,
+#lockSection #resetOfflineStorageButton{
+ min-height:48px;border:0;border-radius:10px;color:#fff;font-weight:bold;
+ background:linear-gradient(120deg,#173e5c,#28669b);
+ box-shadow:0 5px 13px rgba(23,62,92,.15);cursor:pointer}
+#lockSection .lock-hint{font-size:12.5px}
+.ips-lock-note{display:block;text-align:center;color:#718096;
+ font-size:12px;margin:10px auto 2px}
+/* Tap processing: light blue -> light green shimmer, no transform,
+   no text change (ghost/double-text safe). */
+@keyframes ips-tap-process{
+ 0%{background-position:0% 50%}100%{background-position:220% 50%}}
+.ips-tap-processing,#workspace .ips-tap-processing,
+#lockSection button.ips-tap-processing{
+ background-image:linear-gradient(110deg,#bfe3f7 0%,#c9ecd4 35%,
+  #8fc4e5 65%,#bfe3f7 100%)!important;
+ background-size:220% 100%!important;color:#173e5c!important;
+ animation:ips-tap-process .7s linear infinite!important}
+button:active,a:active,.ips-corner-menu>summary:active,
+.ips-corner-menu-panel button.menu-link:active,
+.ips-corner-menu-panel a:active{
+ background-image:linear-gradient(110deg,#bfe3f7,#c9ecd4,#8fc4e5)!important;
+ color:#173e5c!important}
+@media(prefers-reduced-motion:reduce){
+ .ips-tap-processing{animation:none!important}}
 </style>
 </head>
 <body>
@@ -1337,7 +1391,7 @@ html:has(.ips-corner-menu[open]){overflow:hidden!important;overscroll-behavior:n
 </div>
 <button type="button" id="runOfflineReportButton">Generate Report</button>
 <div id="offlineReportResults" class="ips-report-results" aria-live="polite"></div>
-<a data-online-only class="ips-attendance-card" id="offlineAttendanceCard" href="/attendance_sheet"><span><b>ATTENDANCE SHEET</b><small>Attendance Sheet online khulti hai — login/logout time, shifts aur reliever cover server par save hote hain.</small></span><span class="ips-attendance-arrow">›</span></a>
+<a data-online-only class="ips-attendance-card" id="offlineAttendanceCard" href="/attendance_sheet"><span><b>ATTENDANCE SHEET</b><small>Attendance Sheet opens online — login/logout time, shifts and reliever cover are saved on the server.</small></span><span class="ips-attendance-arrow">›</span></a>
 <div class="ips-report-exports"><button type="button" id="exportOfflineReportButton">Export Daily Vehicle Report CSV</button><button type="button" id="exportOfflineMonthlyReportButton">Export Monthly Vehicle Report CSV</button><button type="button" id="printOfflineReportButton">Print / Save Report as PDF</button></div>
 </section>
 
@@ -1832,17 +1886,12 @@ html:has(.ips-corner-menu[open]){overflow:hidden!important;overscroll-behavior:n
 
 <p id="lockMessage" class="status">Log in online first to create secure offline storage.</p>
 
-<small>
-Offline records are encrypted on this device. Your PIN is not saved.
-If you forget your PIN, encrypted data cannot be recovered.
-Use HTTPS when accessing the hosted application.
-Offline records may become outdated until refreshed and synced.
-</small>
+<small class="ips-lock-note">Offline records are encrypted on this device. Your PIN is not saved.</small>
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261221-v30"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261221-v30"></script>
+<script src="/static/offline-work-v2.js?v=20261221-v32"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261221-v32"></script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>
