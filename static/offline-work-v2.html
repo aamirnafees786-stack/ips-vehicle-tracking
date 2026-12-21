@@ -1291,6 +1291,25 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 .ips-corner-menu-panel .ips-menu-logout:active,
 #workspace .ips-corner-menu-panel .ips-menu-logout:active{
  background-color:#c9ecd4!important;color:#173e5c!important}
+
+/* V48 compact tables offline (Long Parking / Vehicle Observation,
+   vehicle details jaise: one row, side scroll, sticky first column) */
+#workspace .ips-compact-wrap{overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;border:1px solid #dce6ee;border-radius:10px;background:#fff}
+#workspace .ips-scroll-hint{display:block;margin:0 2px 7px;color:#607086;font-size:12px;font-weight:700;letter-spacing:.4px;text-align:right}
+#workspace table.ips-compact-table{border-collapse:separate;border-spacing:0;table-layout:fixed;background:#fff}
+#workspace table.ips-compact-table th,#workspace table.ips-compact-table td{padding:7px 9px;font-size:12px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;height:42px;overflow-wrap:normal;word-break:normal}
+#workspace table.ips-compact-table th{background:#173e5c;color:#fff;text-align:left}
+#workspace table.ips-compact-table tbody tr:nth-child(even) td{background:#f6f9fc}
+#workspace table.ips-compact-table td:first-child{position:sticky;left:0;z-index:2;background:#fff;font-weight:800;color:#173e5c;box-shadow:2px 0 0 #dce6ee}
+#workspace table.ips-compact-table tbody tr:nth-child(even) td:first-child{background:#f6f9fc}
+#workspace table.ips-compact-table thead th:first-child{position:sticky;left:0;z-index:3;background:#173e5c;color:#fff}
+#workspace table.ips-compact-table tr.ips-detail-row td{position:static;height:auto;white-space:normal;overflow:visible;text-overflow:clip;background:#f4f8fb}
+#workspace .ips-record-details{display:flex;flex-wrap:wrap;gap:8px 22px;padding:6px 2px;font-size:12.5px;white-space:normal}
+#workspace table.ips-compact-table .ips-detail-toggle{width:auto;min-height:34px;padding:7px 12px;margin:0;background:#173e5c;color:#fff;border:0;border-radius:8px;font-size:12px;font-weight:800;white-space:nowrap;cursor:pointer}
+#workspace table.ips-compact-table .ips-action-wrap{display:flex;gap:6px;align-items:center}
+#workspace table.ips-compact-table input{width:140px;min-height:36px;padding:8px;margin:0;display:inline-block;vertical-align:middle}
+#workspace table.ips-compact-table .ips-resolve-btn{width:auto;min-height:38px;padding:8px 14px;margin:0;white-space:nowrap;background:#246b37;color:#fff;font-weight:800}
+#workspace table.ips-compact-table .ips-photo-btn{width:auto;min-height:36px;padding:7px 12px;margin:0 6px 0 0;white-space:nowrap}
 </style>
 </head>
 <body style="background:#102b46">
@@ -1408,7 +1427,7 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 <div class="section" id="offlineParkingMonitoring">
 <h3>Long Parking Monitoring</h3>
 <p id="offlineParkingSummary">Refresh while online to update long-parking estimates.</p>
-<div id="offlineParkingRows"></div>
+<p class="ips-scroll-hint">← scroll →</p><div id="offlineParkingRows"></div>
 </div>
 </section>
 
@@ -1793,7 +1812,7 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 <div id="parkingManualForm"><label>Observation Type</label><select id="pm_observation_type"><option value="">Select type</option><option value="without_ticket">Without Ticket</option><option value="wrong_parking">Wrong Parking</option><option value="wrong_unknown_vehicle">Wrong / Unknown Vehicle Parked (Non-Guest)</option></select>
 <div class="grid"><input id="pm_plate_number" maxlength="40" placeholder="Plate number"><input id="pm_plate_code" maxlength="20" placeholder="Plate code"><select id="pm_emirate" aria-label="Emirate"><option value="">Select Emirate</option></select><input id="pm_vehicle_description" maxlength="120" placeholder="Vehicle make / colour"><input id="pm_room_number" maxlength="40" placeholder="Room number"><input id="pm_guest_name" maxlength="120" placeholder="Guest name"><input id="pm_contact_number" maxlength="40" placeholder="Contact number"><input id="pm_parking_location" maxlength="120" placeholder="Parking location"></div>
 <textarea id="pm_notes" maxlength="1000" placeholder="Observation details / remarks"></textarea><button type="button" id="saveManualParkingObservationButton">Save Observation</button></div>
-<h4>Active Parking Observations</h4><div id="manualParkingObservationList"></div>
+<h4>Active Parking Observations</h4><p class="ips-scroll-hint">← scroll →</p><div id="manualParkingObservationList"></div>
 </section>
 
 <section class="section" id="vehicleObservationOfflineSection" hidden>
@@ -1805,7 +1824,7 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 <label>Observation / police report notes</label><textarea id="vo_notes" maxlength="1000"></textarea>
 <label>Photo evidence (optional, JPG / PNG / WebP, max 5 MB)</label><input id="vo_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
 <button type="button" id="saveVehicleObservationButton">Save Vehicle Observation</button></div>
-<h4>Vehicle Observations</h4><div id="vehicleObservationList"></div>
+<h4>Vehicle Observations</h4><p class="ips-scroll-hint">← scroll →</p><div id="vehicleObservationList"></div>
 </section>
 
 <section class="section" id="phase5NotificationsSection" hidden>
@@ -2015,8 +2034,8 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261221-v47"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261221-v47"></script>
+<script src="/static/offline-work-v2.js?v=20261221-v49"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261221-v49"></script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>

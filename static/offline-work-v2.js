@@ -1088,6 +1088,60 @@ function setupOptions() {
   if(checkoutPanel) checkoutPanel.hidden=!permission("guest_checkout");
 }
 
+
+// V48 compact table builder (vehicle details jaise: one compact row,
+// nowrap headings, side scroll, sticky first column, plate dropdown
+// details row, Resolve full word). rows: {cells:[text|node], detail:[..]}
+// detail items are strings or nodes; first cell may be a toggle button.
+function ipsCompactTable(headers, widths, rows, emptyText) {
+  const wrap=document.createElement("div"); wrap.className="tablewrap ips-compact-wrap";
+  const table=document.createElement("table"); table.className="ips-compact-table";
+  const total=widths.reduce((a,b)=>a+b,0);
+  table.style.width=total+"px"; table.style.minWidth=total+"px";
+  const colgroup=document.createElement("colgroup");
+  widths.forEach(w=>{const c=document.createElement("col");c.style.width=w+"px";colgroup.append(c);});
+  table.append(colgroup);
+  const thead=document.createElement("thead"); const htr=document.createElement("tr");
+  headers.forEach(text=>{const th=document.createElement("th");th.textContent=text;htr.append(th);});
+  thead.append(htr); table.append(thead);
+  const tbody=document.createElement("tbody");
+  if(!rows.length){const tr=document.createElement("tr");const td=document.createElement("td");
+    td.colSpan=headers.length; td.textContent=emptyText; tr.append(td); tbody.append(tr);}
+  rows.forEach(row=>{
+    const tr=document.createElement("tr");
+    row.cells.forEach(cell=>{const td=document.createElement("td");
+      if(cell instanceof Node) td.append(cell); else {td.textContent=cell==null||cell===""?"-":String(cell); td.title=td.textContent;}
+      tr.append(td);});
+    tbody.append(tr);
+    if(row.detail && row.detail.length){
+      const dtr=document.createElement("tr"); dtr.className="ips-detail-row"; dtr.hidden=true;
+      const td=document.createElement("td"); td.colSpan=headers.length;
+      const box=document.createElement("div"); box.className="ips-record-details";
+      row.detail.forEach(item=>{if(item instanceof Node) box.append(item);
+        else {const span=document.createElement("span"); span.textContent=item; box.append(span);}});
+      td.append(box); dtr.append(td); tbody.append(dtr);
+      const toggle=tr.querySelector(".ips-detail-toggle");
+      if(toggle) toggle.addEventListener("click",()=>{dtr.hidden=!dtr.hidden;
+        toggle.setAttribute("aria-expanded",dtr.hidden?"false":"true");});
+    }
+  });
+  table.append(tbody); wrap.append(table); return wrap;
+}
+function ipsPlateToggle(plate) {
+  const b=document.createElement("button"); b.type="button";
+  b.className="ips-detail-toggle"; b.setAttribute("aria-expanded","false");
+  b.textContent=(plate||"-")+" ▾"; return b;
+}
+function ipsResolveWrap(placeholder, label, onResolve) {
+  const wrap=document.createElement("div"); wrap.className="ips-action-wrap";
+  const input=document.createElement("input"); input.placeholder=placeholder;
+  const button=document.createElement("button"); button.type="button";
+  button.className="ips-resolve-btn"; button.textContent=label;
+  button.addEventListener("click",()=>onResolve(input.value.trim()));
+  wrap.append(input,button); return wrap;
+}
+
+window.ipsCompactTable=ipsCompactTable; window.ipsPlateToggle=ipsPlateToggle; window.ipsResolveWrap=ipsResolveWrap;
 function renderParkingMonitoringSnapshot() {
   const host=$("offlineParkingRows"), summary=$("offlineParkingSummary");
   if(!host || !summary || !vaultData) return;
@@ -1099,8 +1153,19 @@ function renderParkingMonitoringSnapshot() {
   summary.textContent="Cached records only — Parked: "+active.length+" | Without ticket: "+withoutTicket.length+" | 7+ days: "+aged.length+" | 15+ days: "+aged.filter(v=>v.ageDays>=15).length+". Refresh online for current server data.";
   if(!active.length){host.textContent="No cached parked vehicles.";return;}
   const shown=active.filter(v=>withoutTicket.includes(v)||aged.some(x=>String(x.id)===String(v.id)));
-  if(!shown.length){host.textContent="No long-parked or without-ticket vehicles in saved records.";return;}
-  shown.forEach(v=>{const card=document.createElement("div");card.className="vehicle";const p=document.createElement("p");const age=aged.find(x=>String(x.id)===String(v.id));p.textContent=["Ticket: "+(v.ticket_number||"-"),"Plate: "+(v.plate_number||"-"),v.guest_name,v.room_number,v.parking_location,age?"Parked "+age.ageDays+" days":"",v.received_ticket_type==="without_ticket"?"WITHOUT TICKET":""].filter(Boolean).join(" — ");card.append(p);host.append(card);});
+  const rows=shown.map(v=>{
+    const age=aged.find(x=>String(x.id)===String(v.id));
+    const status=v.received_ticket_type==="without_ticket"?"WITHOUT TICKET":(age?(age.ageDays>=15?"15-DAY ALERT":"7-DAY ALERT"):"Parked");
+    return {cells:[age?age.ageDays+" days":"-", v.ticket_number||"-", ipsPlateToggle(v.plate_number),
+      [v.room_number,v.guest_name].filter(Boolean).join(" / ")||"-", v.parking_location||"-",
+      v.received_time||"-", v.received_staff_name||"-", status],
+      detail:["Plate: "+(v.plate_number||"-")+" "+(v.plate_code||""),"Emirate: "+(v.emirate||"-"),
+        "Guest: "+(v.guest_name||"-"),"Room: "+(v.room_number||"-"),
+        "Location: "+(v.parking_location||"-"),"Received: "+(v.received_time||"-"),
+        "Receiving Staff: "+(v.received_staff_name||"-"),"Status: "+status]};
+  });
+  host.append(ipsCompactTable(["Age","Ticket","Plate","Room / Guest","Location","Received","Receiving Staff","Alert"],
+    [90,130,150,150,140,150,140,130], rows, "No long-parked or without-ticket vehicles in saved records."));
 }
 
 // Valet quick actions: same four big buttons, order and permission
@@ -3042,37 +3107,10 @@ function renderFeatureSnapshot() {
   if(manualHost) {
     manualHost.replaceChildren();
     const manual=((vaultData.feature_snapshot && vaultData.feature_snapshot.manual_parking_observations) || []).filter(row=>!['resolved','resolved_pending_sync'].includes(row.status));
-    if(!manual.length) manualHost.textContent="No cached active manual observations.";
-    manual.forEach(row=>{const card=document.createElement("div");card.className="vehicle";const p=document.createElement("p");p.textContent=[row.observation_type,row.plate_number,row.plate_code,row.emirate,row.vehicle_description,row.guest_name,row.room_number,row.parking_location,row.notes,row.created_by].filter(Boolean).join(" — ");card.append(p);
-      if(featurePermission("resolve_parking_observation") && !String(row.id).startsWith("local-")) {const wrap=document.createElement("div");const input=document.createElement("input");input.placeholder="Resolution note (min 3 characters)";const button=document.createElement("button");button.type="button";button.textContent="Resolve";button.addEventListener("click",async()=>{const note=input.value.trim();if(note.length<3){showMessage("Enter a resolution note of at least 3 characters.");return;}if((vaultData.queue||[]).some(q=>q.operation_type==="parking_observation_resolve" && String(q.data.observation_id)===String(row.id))){showMessage("This resolution is already waiting to sync.");return;}addQueue("parking_observation_resolve",{observation_id:row.id,resolution_note:note});row.status="resolved_pending_sync";await encryptAndSave();showQueue();renderFeatureSnapshot();showMessage("Resolution saved securely. Server update is pending sync.");});wrap.append(input,button);card.append(wrap);}
-      manualHost.append(card);
-    });
-  }
-  if (observationHost) {
-    observationHost.replaceChildren();
-    const snapshot = vaultData.feature_snapshot || {};
-    const rows = [...(snapshot.pending_vehicle_observations || []), ...(snapshot.vehicle_observations || [])];
-    if (!rows.length) observationHost.textContent = "No cached police vehicle observations.";
-    rows.forEach(row => {
-      const card = document.createElement("div"); card.className = "vehicle";
-      const p = document.createElement("p");
-      const isPending = String(row.id || row.local_observation_id || "").startsWith("local-") || row.status === "pending_sync";
-      const isWrongUnknown = row.observation_type === "wrong_unknown_vehicle";
-      p.textContent = [isWrongUnknown ? "WRONG / UNKNOWN VEHICLE (NON-GUEST)" : "POLICE OBSERVATION",
-        row.found_at || row.observed_at, row.plate_number, row.plate_code, row.emirate,
-        row.vehicle_description, row.guest_name, row.room_number, row.parking_location,
-        row.police_report_reference ? "Police reference: " + row.police_report_reference : "",
-        row.created_by, (row.photo || row.photo_available) ? "Photo attached" : "",
-        row.status === "resolved" ? "Resolved — vehicle removed" : "Active",
-        isPending ? (isWrongUnknown ? "SYNC PENDING" : "SYNC PENDING — NOT SUBMITTED TO DUBAI POLICE") : "Saved in IPS"].filter(Boolean).join(" — ");
-      card.append(p);
-      if (isWrongUnknown && !isPending && row.status !== "resolved" && featurePermission("resolve_parking_observation")) {
-        const wrap=document.createElement("div"); const input=document.createElement("input");
-        input.placeholder="Removed / resolved note (min 3 characters)";
-        const button=document.createElement("button"); button.type="button";
-        button.textContent="Resolve — Vehicle Removed";
-        button.addEventListener("click",async()=>{
-          const note=input.value.trim();
+    const rows=manual.map(row=>{
+      let action="-";
+      if(featurePermission("resolve_parking_observation") && !String(row.id).startsWith("local-")) {
+        action=ipsResolveWrap("Resolution note","Resolve",async(note)=>{
           if(note.length<3){showMessage("Enter a resolution note of at least 3 characters.");return;}
           if((vaultData.queue||[]).some(q=>q.operation_type==="parking_observation_resolve" && String(q.data.observation_id)===String(row.id))){showMessage("This resolution is already waiting to sync.");return;}
           addQueue("parking_observation_resolve",{observation_id:row.id,resolution_note:note});
@@ -3080,20 +3118,70 @@ function renderFeatureSnapshot() {
           await encryptAndSave();showQueue();renderFeatureSnapshot();
           showMessage("Resolution saved securely. Server update is pending sync.");
         });
-        wrap.append(input,button); card.append(wrap);
       }
+      return {cells:[ipsPlateToggle(row.plate_number),
+        [row.room_number,row.guest_name,row.contact_number].filter(Boolean).join(" / ")||"-",
+        [row.parking_location,row.notes].filter(Boolean).join(" — ")||"-",
+        row.observed_at||"-", row.created_by||"-", action],
+        detail:["Type: "+(row.observation_type||"-"),"Plate: "+(row.plate_number||"-")+" "+(row.plate_code||""),
+          "Emirate: "+(row.emirate||"-"),"Vehicle: "+(row.vehicle_description||"-"),
+          "Room: "+(row.room_number||"-"),"Guest: "+(row.guest_name||"-"),
+          "Contact: "+(row.contact_number||"-"),"Location: "+(row.parking_location||"-"),
+          "Notes: "+(row.notes||"-"),"Observed: "+(row.observed_at||"-"),
+          "Entered By: "+(row.created_by||"-")]};
+    });
+    manualHost.append(ipsCompactTable(["Plate","Room / Guest / Contact","Location / Notes","Observed","Entered By","Action"],
+      [150,190,190,150,140,230], rows, "No cached active manual observations."));
+  }
+  if (observationHost) {
+    observationHost.replaceChildren();
+    const snapshot = vaultData.feature_snapshot || {};
+    const sourceRows = [...(snapshot.pending_vehicle_observations || []), ...(snapshot.vehicle_observations || [])];
+    const rows = sourceRows.map(row => {
+      const isPending = String(row.id || row.local_observation_id || "").startsWith("local-") || row.status === "pending_sync";
+      const isWrongUnknown = row.observation_type === "wrong_unknown_vehicle";
+      const typeStatus = (isWrongUnknown ? "WRONG / UNKNOWN VEHICLE (NON-GUEST)" : "POLICE OBSERVATION") + " — " +
+        (row.status === "resolved" ? "Resolved" : "Active") +
+        (isPending ? (isWrongUnknown ? " · SYNC PENDING" : " · SYNC PENDING — NOT SUBMITTED TO DUBAI POLICE") : " · Saved in IPS");
+      const actionWrap=document.createElement("div"); actionWrap.className="ips-action-wrap";
+      let hasAction=false;
       const photoUrl = row.photo && typeof row.photo.data_url === "string" ? row.photo.data_url : "";
+      const detail=["Plate: "+(row.plate_number||"-")+" "+(row.plate_code||""),
+        "Emirate: "+(row.emirate||"-"),"Vehicle: "+(row.vehicle_description||"-"),
+        "Guest: "+(row.guest_name||"-"),"Room: "+(row.room_number||"-"),
+        "Location: "+(row.parking_location||"-"),"Notes: "+(row.notes||"-"),
+        "Police Reference: "+(row.police_report_reference||"-"),
+        "Observed: "+(row.found_at || row.observed_at || "-"),
+        "Staff: "+(row.created_by||"-"),
+        (row.photo || row.photo_available) ? "Photo attached" : "No photo",
+        "Status: "+typeStatus];
       if (/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(photoUrl)) {
         const toggle = document.createElement("button"); toggle.type = "button";
-        toggle.className = "secondary"; toggle.textContent = "Show Photo Evidence";
+        toggle.className = "secondary ips-photo-btn"; toggle.textContent = "Show Photo Evidence";
         const image = document.createElement("img"); image.alt = "Saved vehicle observation photo evidence";
-        image.hidden = true; image.loading = "lazy"; image.style.cssText = "display:block;max-width:100%;max-height:320px;border-radius:10px;margin-top:8px";
+        image.hidden = true; image.loading = "lazy"; image.style.cssText = "display:none;max-width:100%;max-height:320px;border-radius:10px;margin-top:8px";
         image.src = photoUrl;
         toggle.addEventListener("click", () => { image.hidden = !image.hidden; image.style.display = image.hidden ? "none" : "block"; toggle.textContent = image.hidden ? "Show Photo Evidence" : "Hide Photo Evidence"; });
-        card.append(toggle, image);
+        actionWrap.append(toggle); hasAction=true; detail.push(image);
       }
-      observationHost.append(card);
+      if (isWrongUnknown && !isPending && row.status !== "resolved" && featurePermission("resolve_parking_observation")) {
+        actionWrap.append(ipsResolveWrap("Removed / resolved note","Resolve — Vehicle Removed",async(note)=>{
+          if(note.length<3){showMessage("Enter a resolution note of at least 3 characters.");return;}
+          if((vaultData.queue||[]).some(q=>q.operation_type==="parking_observation_resolve" && String(q.data.observation_id)===String(row.id))){showMessage("This resolution is already waiting to sync.");return;}
+          addQueue("parking_observation_resolve",{observation_id:row.id,resolution_note:note});
+          row.status="resolved_pending_sync";
+          await encryptAndSave();showQueue();renderFeatureSnapshot();
+          showMessage("Resolution saved securely. Server update is pending sync.");
+        }));
+        hasAction=true;
+      }
+      return {cells:[row.found_at || row.observed_at || "-", typeStatus, ipsPlateToggle(row.plate_number),
+        [row.parking_location,row.notes].filter(Boolean).join(" — ")||"-",
+        row.police_report_reference||"-", row.created_by||"-", hasAction?actionWrap:"-"],
+        detail:detail};
     });
+    observationHost.append(ipsCompactTable(["Observed","Type / Status","Vehicle","Location / Notes","Police Reference","Staff","Action"],
+      [150,220,150,180,150,140,300], rows, "No cached police vehicle observations."));
   }
 }
 
