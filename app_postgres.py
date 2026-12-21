@@ -1126,7 +1126,7 @@ body.ips-v45-subpage a[href="/"]:active{background:#c9ecd4;color:#173e5c!importa
                     and "brand-header" not in html
                     and 'class="ips-v45-brand' not in html and "<body" in html):
                 _v45_header = ('<header class="ips-v45-brand brand-header">'
-                    '<img src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo">'
+                    '<img src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo" onerror="this.style.display=\'none\'">'
                     '<div><div class="t">Vehicle Tracking System</div>'
                     '<div class="s">INTEGRATED PARKING SERVICES \u00b7 UAE</div></div></header>')
                 html = _re45.sub(r"(<body[^>]*>)", r"\1" + _v45_header, html, count=1)
@@ -1257,8 +1257,39 @@ body.ips-v45-subpage .muted{color:#43586b!important;line-height:1.55}
 body.ips-v45-subpage .tablewrap{overflow-x:auto;overscroll-behavior-x:contain}
 body.ips-v45-subpage table th{white-space:nowrap}
 body.ips-v45-subpage p:has(>a[href="/parking_monitoring"]){font-size:0}
+body.ips-v45-subpage p:has(>a[href="/parking_monitoring"])>a{font-size:16px!important;line-height:1.35;color:#fff!important}
 </style>"""
             html = html.replace("</head>", _v49_css + "</head>", 1)
+        if (request.path not in ("/", "/security/passkeys", "/register")
+                and "ips-v50-bars-logo" not in html and "</head>" in html):
+            _v50_css = """<style id="ips-v50-bars-logo">
+/* V50 empty navy bars + logo (Aamir screenshot 2026-12-21 22:58:
+   uper 2 pati mein koi text nazar nahi aa raha). Root cause: the
+   V49 rule p:has(>a[href="/parking_monitoring"]){font-size:0} was
+   meant to hide only the separator dot, but font-size inherits,
+   so BOTH back links (Dashboard + Parking Monitoring) shrank to
+   0px text inside their navy button bars. Links now get an
+   explicit 16px white size; only the separator stays hidden.
+   Logo: /static/ips_logo.png is a wide 3393x1280 image whose IPS
+   puzzle sits on the left third with white space right, so
+   object-fit:contain in a small box rendered it tiny/broken-
+   looking. Cover + left position crops the white space and the
+   puzzle fills the white logo box. Passkey/register exempt. */
+body.ips-v45-subpage p:has(>a[href="/parking_monitoring"])>a,
+body.ips-v45-subpage p:has(>a[href^="/vehicle_search"])>a{
+ font-size:16px!important;line-height:1.35;color:#fff!important}
+body.ips-v45-subpage p:has(>a[href^="/vehicle_search"]){font-size:0}
+body.ips-v45-subpage p>a[href^="/vehicle_search"]{display:block;max-width:900px;
+ margin:16px auto;padding:15px;border-radius:11px;background:#173e5c;
+ color:#fff!important;font-weight:800;text-align:center;text-decoration:none}
+body.ips-v45-subpage p>a[href^="/vehicle_search"]:active{background:#c9ecd4;color:#173e5c!important}
+body.ips-v45-subpage a[href="/"],body.ips-v45-subpage a[href="/parking_monitoring"]{
+ font-size:16px!important;color:#fff!important}
+body.ips-v45-subpage .brand-header img,body.ips-v45-subpage .ips-v45-brand img{
+ width:56px!important;height:46px!important;object-fit:cover!important;
+ object-position:left center!important;padding:2px!important;background:#fff!important}
+</style>"""
+            html = html.replace("</head>", _v50_css + "</head>", 1)
         if "<head>" in html and "ips-v44-contain" not in html:
             html = html.replace("<head>", '<head><style id="ips-v44-contain">@media(max-width:800px){body>*{contain:layout paint}table{contain:layout paint}}</style>', 1)
         if "<head>" in html and "ips-critical-navy" not in html:

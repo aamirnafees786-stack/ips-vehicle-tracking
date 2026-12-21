@@ -16,7 +16,7 @@ SW = (ROOT / "static/service-worker.js").read_text(encoding="utf-8")
 
 
 def test_version_v49_emoji():
-    assert "20261221-v49" in HTML and "20261221-v49" in SW
+    assert "20261221-v50" in HTML and "20261221-v50" in SW
     assert "🟢 ONLINE" in APP and "🔴 OFFLINE" in APP
 
 

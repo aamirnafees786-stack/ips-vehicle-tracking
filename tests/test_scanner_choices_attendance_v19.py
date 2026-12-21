@@ -80,8 +80,8 @@ def test_attendance_sheet_page_edit_shift_reliever():
 
 
 def test_v19_cache_and_badges():
-    assert "20261221-v49" in HTML
-    assert "20261221-v49" in SW
+    assert "20261221-v50" in HTML
+    assert "20261221-v50" in SW
     assert "same-look-v18" not in HTML
     assert "same-look-v18" not in SW
     assert "🟢" in APP and "🔴" in APP

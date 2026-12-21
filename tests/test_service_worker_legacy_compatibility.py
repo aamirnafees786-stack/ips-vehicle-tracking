@@ -15,7 +15,7 @@ def test_v2_worker_preserves_existing_legacy_offline_assets():
 
 
 def test_v2_worker_has_separate_sanitized_shell_cache():
-    assert 'const V2_CACHE_NAME = "ips-offline-v2-shell-20261221-v49"' in SW
+    assert 'const V2_CACHE_NAME = "ips-offline-v2-shell-20261221-v50"' in SW
     assert 'CACHE_IPS_OFFLINE_V2' in SW
     assert 'cache.put("/offline-work-v2"' in SW
     assert 'csrf-token' in SW
