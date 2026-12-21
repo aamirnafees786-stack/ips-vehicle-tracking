@@ -72,10 +72,10 @@ def test_sw_navigations_never_cached_except_offline_shell():
     assert SW.count('fetch(req, { cache: "no-store" })') == 2
     assets = SW.split("OFFLINE_ASSETS = [")[1].split("]")[0]
     assert '"/"' not in assets
-    assert "ips-offline-v2-shell-20261221-v36" in SW
+    assert "ips-offline-v2-shell-20261221-v38" in SW
 
 
 def test_version_v35_and_emoji_intact():
-    assert "20261221-v36" in HTML and "20261221-v36" in SW
+    assert "20261221-v38" in HTML and "20261221-v38" in SW
     assert "20261221-v34" not in HTML and "20261221-v34" not in SW
     assert "🟢" in APP and "🔴" in APP

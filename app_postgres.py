@@ -758,7 +758,8 @@ def attendance_sheet():
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Attendance Sheet - {month_label}</title>
 <style>
-body{{font-family:Arial,sans-serif;margin:16px;padding-top:58px;color:#172033}}
+body{{font-family:Arial,sans-serif;margin:16px;padding-top:58px;color:#172033;background:#f4f6fb}}
+td{{background:#fff}}.att-forms form{{background:#fff}}
 h1{{text-align:center;font-size:20px}}
 .att-wrap{{overflow-x:auto}}
 table{{border-collapse:collapse;width:100%;min-width:760px}}
@@ -994,7 +995,7 @@ if ("serviceWorker" in navigator) {
 </script>
 """
         if "<head>" in html and "ips-critical-navy" not in html:
-            html = html.replace("<head>", '<head><style id="ips-critical-navy">html{background:#102b46}</style>', 1)
+            html = html.replace("<head>", '<head><style id="ips-critical-navy">html{background:#102b46}body{background:#eef3f7}</style>', 1)
         if "</head>" in html:
             html = html.replace("</head>", pwa_head + "</head>", 1)
         if "</body>" in html:
@@ -1011,7 +1012,7 @@ if ("serviceWorker" in navigator) {
   badge.innerHTML = '<span id="ipsConnectionBadge" role="status" aria-live="polite" '
     + 'style="display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:999px;'
     + 'font-size:13px;font-weight:800;letter-spacing:.8px;color:#fff;'
-    + 'box-shadow:0 4px 12px rgba(16,43,70,.18);background:linear-gradient(120deg,#246b37,#328342)">'
+    + 'box-shadow:0 4px 12px rgba(16,43,70,.18);background:#246b37">'
     + '🟢 ONLINE</span>';
   var header = document.querySelector(".brand-header");
   if (header && header.parentNode) {
@@ -1037,9 +1038,8 @@ if ("serviceWorker" in navigator) {
     var pending = notice && notice.count ? notice.count : 0;
     el.textContent = (online ? "🟢 ONLINE" : "🔴 OFFLINE") +
       (pending ? " \u2014 Pending sync: " + pending : "");
-    el.style.background = online
-      ? "linear-gradient(120deg,#246b37,#328342)"
-      : "linear-gradient(120deg,#8f1d1d,#b32626)";
+    el.style.background = online ? "#246b37" : "#b32626";
+    el.style.color = "#fff";
     el.style.cursor = pending ? "pointer" : "default";
     el.title = pending ? "Tap to open Pending Sync" : "";
     var banner = document.getElementById("ipsPendingSyncBanner");
@@ -3623,6 +3623,41 @@ button:active,a:active,.ips-corner-menu>summary:active,
  .box,.stat,.user-welcome{box-shadow:none!important}
 }
 
+
+/* ===== V37 solid contrast (Aamir screenshots): V34 removed gradient
+   images that were the ONLY background, leaving white text/icons on
+   white (login buttons, ONLINE badge, menu button, quick buttons,
+   Receive Vehicle). Every coloured surface now has a SOLID
+   background-color, no gradient, no animation. ===== */
+button,.btn,input[type="submit"],input[type="button"],
+.ips-dashboard-shortcut,.ips-corner-menu>summary,
+.ips-details-toggle,.ips-action-toggle,.ips-quick-icon,
+.action,.main-action,summary{
+ background-color:#173e5c!important;background-image:none!important;
+ color:#fff!important;animation:none!important;transition:none!important}
+a[href="/scan"] button,form[action="/receive"] button[type="submit"],
+form[action="/add_staff"] button,form[action="/add_manager"] button,
+.ips-deliver-action,.ips-download-excel .ips-quick-icon,button.green{
+ background-color:#246b37!important;background-image:none!important;color:#fff!important}
+form[action^="/remove_staff/"] button,form[action^="/toggle_manager/"] button,
+.ips-download-pdf .ips-quick-icon,button.red,button.orange,.logout-btn{
+ background-color:#b32626!important;background-image:none!important;color:#fff!important}
+#ipsConnectionBadge{background-color:#246b37;background-image:none!important;
+ color:#fff!important}
+.badge{background-color:#246b37!important;background-image:none!important;color:#fff!important}
+.brand-header,.ips-dubai-clock,th,.ips-staff-report-table th,
+.ips-vehicle-records-table th{
+ background-color:#173e5c!important;background-image:none!important;color:#fff!important}
+.ips-corner-menu-panel{background-color:#fff!important;background-image:none!important}
+.ips-corner-menu-panel>a,.ips-corner-menu-panel button.menu-link{
+ background-color:#fff!important;background-image:none!important;color:#173e5c!important}
+.ips-quick-card{background-color:#fff!important;background-image:none!important;color:#173e5c!important}
+input,select,textarea{background-color:#fff!important;background-image:none!important;
+ color:#172334!important;box-shadow:none!important;contain:layout paint}
+button:disabled{opacity:.55}
+/* V38 visual audit: menu button solid navy, no white frame box */
+details.ips-corner-menu{background:transparent!important;background-image:none!important;box-shadow:none!important;padding:0!important}
+.ips-corner-menu>summary{background-color:#173e5c!important;color:#fff!important;border:3px solid #fff!important}
 /* END IPS PROFESSIONAL DEPTH + CLEAR SELECTION LAYER V2 */
 
 </style>
@@ -3645,7 +3680,8 @@ button:active,a:active,.ips-corner-menu>summary:active,
  if(s)s.style.display="none";document.body.style.background="";document.documentElement.style.background="";}
  if(document.readyState==="loading")
   document.addEventListener("DOMContentLoaded",hide);else hide();
- setTimeout(hide,4000);})();
+ if(window.requestAnimationFrame)requestAnimationFrame(function(){requestAnimationFrame(hide);});
+ setTimeout(hide,900);})();
 </script>
 <div class="box">
 <header class="brand-header">

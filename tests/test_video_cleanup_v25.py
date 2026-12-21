@@ -7,7 +7,7 @@ SW = (ROOT/"static/service-worker.js").read_text()
 APP = (ROOT/"app_postgres.py").read_text()
 
 def test_version_v25():
-    assert "20261221-v36" in HTML and "20261221-v36" in SW
+    assert "20261221-v38" in HTML and "20261221-v38" in SW
     assert "20261221-final-v24" not in HTML and "20261221-final-v24" not in SW
 
 def test_no_duplicate_ids_or_pin_confirm():
