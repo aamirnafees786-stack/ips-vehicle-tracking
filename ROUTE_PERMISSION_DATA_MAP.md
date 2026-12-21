@@ -1,6 +1,6 @@
 # IPS v0.11.0 route-to-permission data map
 
-Source: cumulative Offline Workspace v2 Patch 24 `app_postgres.py`; AST/static scan of **88 route decorators**. This is a navigation aid, not a substitute for manual authorization review.
+Source: cumulative Offline Workspace v2 Patch 24 `app_postgres.py`; AST/static scan of **89 route decorators**. This is a navigation aid, not a substitute for manual authorization review.
 
 | Route | Methods | Handler | Explicit permission checks | Guard indicators |
 |---|---|---|---|---|
@@ -90,7 +90,7 @@ Source: cumulative Offline Workspace v2 Patch 24 `app_postgres.py`; AST/static s
 | /webauthn/register/verify | POST | `webauthn_registration_verify` | — | login/session |
 
 ## Patch 25 finding
-- The prior 82-route inventory was stale: the current cumulative source contains 88 route decorators.
+- The prior 82-route inventory was stale: the current cumulative source contains 89 route decorators.
 - Added `/offline-work-v2` (authenticated Offline Workspace v2 page) and `/api/offline-archives` (authenticated, separately permission-gated read-only archive snapshot).
 - `/api/offline-archives` denies access when neither archive permission is present and excludes Valet Staff even if a permission flag is unexpectedly true.
 - No application code or permissions were changed; only the route inventory and regression coverage were updated.

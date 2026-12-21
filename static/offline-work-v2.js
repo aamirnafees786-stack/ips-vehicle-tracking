@@ -1118,7 +1118,8 @@ function renderOfflineRecentlyParked() {
   const table = document.createElement("table");
   const thead = document.createElement("thead");
   const head = document.createElement("tr");
-  ["Ticket", "Plate", "Emirate", "Vehicle", "Received Time"].forEach(label => {
+  table.className = "ips-records-one-row";
+  ["Ticket", "Vehicle", "Plate Number", "Emirate", "Received"].forEach(label => {
     const th = document.createElement("th"); th.textContent = label; head.append(th);
   });
   thead.append(head); table.append(thead);
@@ -1126,9 +1127,9 @@ function renderOfflineRecentlyParked() {
   recent.forEach(v => {
     const tr = document.createElement("tr");
     [v.ticket_number || "-",
-     [v.plate_code, v.plate_number].filter(Boolean).join(" ") || "-",
-     v.emirate || "-",
      v.vehicle_model || v.car_type || "-",
+     [v.plate_number, v.plate_code].filter(Boolean).join(" ") || "-",
+     v.emirate || "-",
      v.received_time ? String(v.received_time).replace("T", " ").slice(0, 16) : "-"
     ].forEach(value => {
       const td = document.createElement("td"); td.textContent = String(value); tr.append(td);
@@ -1254,12 +1255,10 @@ function renderOfflineVehicleRecords(filtered) {
     host.append(empty);
     return;
   }
-  const showPayment = role === "Valet Staff" && permission("edit_payments");
   const headers = ["Ticket", "Vehicle", "Received", "Received By", "Delivery",
-    "Vehicle Collected By", "Actual Delivered By", "Status"];
-  if (showPayment) headers.push("Payment Status");
-  headers.push("Action");
+    "Vehicle Collected By", "Actual Delivered By", "Status", "Payment Status", "Action"];
   const table = document.createElement("table");
+  table.className = "ips-records-one-row";
   const thead = document.createElement("thead");
   const head = document.createElement("tr");
   headers.forEach(label => {
@@ -1286,35 +1285,85 @@ function renderOfflineVehicleRecords(filtered) {
     td.textContent = v.received_ticket_type === "without_ticket"
       ? "WITHOUT TICKET" : dash(v.ticket_number);
     tr.append(td);
-    // Vehicle (same lines as online)
-    td = document.createElement("td");
+    // Vehicle column shows ONLY the plate number (Aamir v28); tapping
+    // it opens the details dropdown with every other vehicle detail.
+    const vehicleTd = document.createElement("td");
+    tr.append(vehicleTd);
+    const detailRow = document.createElement("tr");
+    detailRow.className = "ips-record-detail-row";
+    detailRow.hidden = true;
+    const detailCell = document.createElement("td");
+    detailCell.colSpan = headers.length;
+    const detailGrid = document.createElement("div");
+    detailGrid.className = "ips-record-details";
     const contact = v.guest_contact_number
       ? String(v.guest_contact_country_code || "") + String(v.guest_contact_number) : "-";
-    lines(td, [
-      [v.plate_number, v.plate_code].filter(Boolean).join(" ") || "-",
-      dash(v.emirate),
-      ((v.car_type || "") + " " + (v.vehicle_model || "")).trim() + " / " + dash(v.color),
-      "Guest: " + dash(v.guest_name),
-      "Room: " + dash(v.room_number),
-      "Contact: " + dash(v.guest_contact_country) + " " + contact,
-      "Key: " + dash(v.key_status) + " · Issue: " + (v.vehicle_issue || "None"),
-      "Mulkiya: " + dash(v.mulkiya_number) + " · Expiry: " + dash(v.mulkiya_expiry_date),
-      "Parking: " + dash(v.parking_location)
-    ]);
+    const detailFields = [
+      ["Vehicle", (((v.car_type || "") + " " + (v.vehicle_model || "")).trim()
+        || "-") + " / " + dash(v.color)],
+      ["Plate Code", dash(v.plate_code)],
+      ["Emirate", dash(v.emirate)],
+      ["Guest", dash(v.guest_name)],
+      ["Room", dash(v.room_number)],
+      ["Contact", dash(v.guest_contact_country) + " " + contact],
+      ["Key", dash(v.key_status)],
+      ["Issue", v.vehicle_issue || "None"],
+      ["Mulkiya", dash(v.mulkiya_number) + " · Expiry: " + dash(v.mulkiya_expiry_date)],
+      ["Parking", dash(v.parking_location)]
+    ];
+    if (role === "admin" || role === "GM") {
+      detailFields.push(["Guest Status", dash(v.guest_status)]);
+    }
     if (v.delivery_reason && v.delivery_reason !== "normal_ticket") {
       const identityLabels = {emirates_id: "Emirates ID", passport: "Passport",
         driving_licence: "Driving Licence", mobile: "Mobile Number"};
-      boldLine(td, "Delivery Type:",
-        v.delivery_reason === "missing_ticket" ? "Missing / Forgot Ticket" : "Without Ticket");
-      boldLine(td, "Verification:", identityLabels[v.delivery_identity_type] || "-");
-      boldLine(td, "Number:", v.delivery_identity_masked || "-");
-      boldLine(td, "Remarks:", dash(v.delivery_remarks));
+      detailFields.push(
+        ["Delivery Type", v.delivery_reason === "missing_ticket"
+          ? "Missing / Forgot Ticket" : "Without Ticket"],
+        ["Verification", identityLabels[v.delivery_identity_type] || "-"],
+        ["Number", v.delivery_identity_masked || "-"],
+        ["Remarks", dash(v.delivery_remarks)]);
     }
-    tr.append(td);
+    detailFields.forEach(([label, value]) => {
+      const span = document.createElement("span");
+      const b = document.createElement("b"); b.textContent = label + ": ";
+      span.append(b); span.append(document.createTextNode(value));
+      detailGrid.append(span);
+    });
+    detailCell.append(detailGrid);
+    detailRow.append(detailCell);
+    // Action dropdown expand row (same dropdown style as details).
+    const actionRow = document.createElement("tr");
+    actionRow.className = "ips-record-action-row";
+    actionRow.hidden = true;
+    const actionCell = document.createElement("td");
+    actionCell.colSpan = headers.length;
+    const detailActions = document.createElement("div");
+    detailActions.className = "ips-record-detail-actions";
+    actionCell.append(detailActions);
+    actionRow.append(actionCell);
+    const makeToggle = (label, targetRow, className) => {
+      const button = document.createElement("button");
+      button.type = "button"; button.className = className;
+      button.textContent = label + " \u25BE";
+      button.setAttribute("aria-expanded", "false");
+      button.addEventListener("click", () => {
+        targetRow.hidden = !targetRow.hidden;
+        button.setAttribute("aria-expanded", targetRow.hidden ? "false" : "true");
+        button.textContent = label + (targetRow.hidden ? " \u25BE" : " \u25B4");
+      });
+      return button;
+    };
+    const plateLabel = v.plate_number ? String(v.plate_number) : "-";
+    const toggle = makeToggle(plateLabel, detailRow, "ips-details-toggle");
+    toggle.setAttribute("aria-label", "Vehicle details for plate " + plateLabel);
+    vehicleTd.append(toggle);
     // Received / Received By / Delivery / Collected By / Actual Delivered By
     td = document.createElement("td"); td.textContent = time16(v.received_time) || "-"; tr.append(td);
     td = document.createElement("td");
-    lines(td, [dash(v.received_staff_name), dash(v.received_focal_id)]); tr.append(td);
+    td.textContent = [v.received_staff_name, v.received_focal_id]
+      .filter(Boolean).join(" ") || "-";
+    tr.append(td);
     td = document.createElement("td");
     td.textContent = v.offline_delivery_pending
       ? (time16(v.offline_delivery_time) || "Pending sync")
@@ -1329,41 +1378,36 @@ function renderOfflineVehicleRecords(filtered) {
     pill.textContent = delivered ? "Delivered" : "Pending";
     td.append(pill);
     if (v.offline_delivery_pending) {
-      td.append(document.createElement("br"));
+      td.append(document.createTextNode(" "));
       const pending = document.createElement("b");
       pending.textContent = "DELIVERY PENDING SYNC"; td.append(pending);
     }
     if (v.guest_checkout_id && !delivered) {
-      td.append(document.createElement("br"));
+      td.append(document.createTextNode(" "));
       const warning = document.createElement("b");
       warning.style.color = "#b45309";
       warning.textContent = "VEHICLE PENDING - GUEST CHECKED OUT"; td.append(warning);
     }
-    if (role === "admin" || role === "GM") {
-      td.append(document.createElement("br"));
-      td.append(document.createTextNode("Guest: " + dash(v.guest_status)));
-    }
     tr.append(td);
-    // Payment Status (valet + edit_payments, like online)
-    if (showPayment) {
-      td = document.createElement("td");
-      const strong = document.createElement("strong");
-      strong.textContent = String(v.payment_status || "unpaid")
-        .replace(/_/g, " ").replace(/\b\w/g, ch => ch.toUpperCase());
-      td.append(strong); tr.append(td);
-    }
-    // Action
+    // Payment Status
     td = document.createElement("td");
-    const actionButton = (label, handler) => {
+    const strong = document.createElement("strong");
+    strong.textContent = String(v.payment_status || "unpaid")
+      .replace(/_/g, " ").replace(/\b\w/g, ch => ch.toUpperCase());
+    td.append(strong); tr.append(td);
+    // Action: dropdown only in the row; actions live in the expand row.
+    td = document.createElement("td");
+    td.append(makeToggle("Action", actionRow, "ips-action-toggle"));
+    const actionButton = (label, handler, hostEl) => {
       const button = document.createElement("button");
       button.type = "button"; button.className = "ips-record-action";
       button.textContent = label;
       button.addEventListener("click", handler);
-      td.append(button);
+      (hostEl || td).append(button);
       return button;
     };
     const onlineOnlyButton = label => {
-      const button = actionButton(label, () => {});
+      const button = actionButton(label, () => {}, detailActions);
       button.disabled = true;
       button.classList.add("ips-record-online-only");
       button.setAttribute("aria-disabled", "true");
@@ -1380,11 +1424,11 @@ function renderOfflineVehicleRecords(filtered) {
     };
     if (permission("view_all_vehicles")) {
       actionButton("Vehicle History", () =>
-        showDetail(hostEl => renderCachedVehicleHistory(v, hostEl)));
+        showDetail(hostEl => renderCachedVehicleHistory(v, hostEl)), detailActions);
     }
     if (permission("view_condition_reports")) {
       actionButton("Vehicle Conditions / Damage Reports", () =>
-        showDetail(hostEl => renderCachedVehicleCondition(v, hostEl)));
+        showDetail(hostEl => renderCachedVehicleCondition(v, hostEl)), detailActions);
     }
     if (!delivered && !v.offline_delivery_pending && permission("operate")) {
       const deliver = actionButton("Deliver Vehicle", () => {
@@ -1397,7 +1441,7 @@ function renderOfflineVehicleRecords(filtered) {
           window.IPSOfflineShell.activateFor(target);
         }
         if (target) target.scrollIntoView({block: "start"});
-      });
+      }, detailActions);
       deliver.className = "ips-deliver-action";
     } else if (delivered) {
       const start = Date.parse(v.received_time || "");
@@ -1405,7 +1449,7 @@ function renderOfflineVehicleRecords(filtered) {
       const hours = (Number.isFinite(start) && Number.isFinite(end))
         ? Math.round(((end - start) / 3600000) * 100) / 100 : "N/A";
       const span = document.createElement("span");
-      span.textContent = hours + " hours"; td.append(span);
+      span.textContent = hours + " hours"; detailActions.append(span);
     }
     if (permission("edit_vehicle_records") ||
         permission("edit_other_staff_guest_payment_details")) {
@@ -1422,7 +1466,10 @@ function renderOfflineVehicleRecords(filtered) {
     }
     tr.append(td);
     [...tr.children].forEach((cell,index)=>{cell.dataset.label=headers[index] || "";});
+    tr.className = "ips-record-row";
     tbody.append(tr);
+    tbody.append(detailRow);
+    tbody.append(actionRow);
   });
   table.append(tbody);
   host.append(table);

@@ -50,7 +50,7 @@ def test_attendance_setup_adds_missing_columns_idempotently():
     assert "ALTER TABLE staff_attendance ADD COLUMN IF NOT EXISTS" in APP
     assert ("ALTER TABLE staff_attendance_shifts "
             "ADD COLUMN IF NOT EXISTS") in APP
-    assert "Attendance Sheet could not be loaded" in APP
+    assert "_ensure_attendance_tables" in APP  # v27 self-heal, no 500 page
 
 
 def test_bell_not_fixed_and_status_emoji_preserved():
@@ -173,11 +173,12 @@ def test_attendance_sheet_renders_all_row_shapes(client):
 
 
 def test_attendance_sheet_db_failure_is_friendly_page(client):
+    # V27: route self-heals missing/legacy attendance tables and
+    # renders an empty sheet instead of the friendly 500 page.
     _Fake.fail_attendance = True
     r = client.get("/attendance_sheet?month=2026-12")
-    assert r.status_code == 500
-    assert b"Attendance Sheet could not be loaded" in r.data
-    assert b"Back to Dashboard" in r.data
+    assert r.status_code == 200
+    assert b"Attendance Sheet" in r.data
     assert b"Internal Server Error" not in r.data
 
 

@@ -285,9 +285,10 @@ def record_attendance_event(con, username, role, event_type):
     if event_type not in ("login", "logout"):
         return
     exists = con.execute(
-        "SELECT to_regclass('public.staff_attendance') AS reg"
+        "SELECT to_regclass('public.staff_attendance') AS reg, "
+        "to_regclass('public.staff_attendance_shifts') AS shifts_reg"
     ).fetchone()
-    if not exists or not exists["reg"]:
+    if not exists or not exists["reg"] or not exists["shifts_reg"]:
         return
     user = con.execute(
         "SELECT id FROM users WHERE username=?", (username,)
@@ -350,6 +351,20 @@ def record_attendance_event(con, username, role, event_type):
         """, (staff["id"], str(username or "")[:256], staff["name"] or "",
               str(staff["focal_id"] or ""), work_date, shift_code, now, ot,
               is_reliever))
+
+
+def _attendance_int(value):
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _attendance_float(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _attendance_can_view():
@@ -415,6 +430,166 @@ def _attendance_as_datetime(value):
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=DUBAI_TZ)
 
 
+
+def _attendance_try_ddl(con, sql):
+    """Run one DDL statement in its own savepoint so a legacy-schema
+    failure never poisons the rest (setup() rolls back everything on
+    any error, which is how the attendance tables can be missing on
+    staging while the app itself loads fine)."""
+    try:
+        con.execute("SAVEPOINT ips_att_ddl")
+        con.execute(sql)
+        con.execute("RELEASE SAVEPOINT ips_att_ddl")
+        return True
+    except Exception:
+        try:
+            con.execute("ROLLBACK TO SAVEPOINT ips_att_ddl")
+            con.execute("RELEASE SAVEPOINT ips_att_ddl")
+        except Exception:
+            pass
+        app.logger.exception("Attendance DDL skipped: %s", sql[:80])
+        return False
+
+
+def _ensure_attendance_tables(con):
+    """Create attendance tables/columns if missing. No FK references:
+    a legacy staff.id type must not block creation. Never raises."""
+    _attendance_try_ddl(con, """
+        CREATE TABLE IF NOT EXISTS staff_attendance_shifts (
+            staff_id BIGINT PRIMARY KEY,
+            shift_code TEXT NOT NULL DEFAULT '1',
+            is_reliever INTEGER NOT NULL DEFAULT 0,
+            updated_by TEXT NOT NULL DEFAULT '',
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+    _attendance_try_ddl(con, """
+        CREATE TABLE IF NOT EXISTS staff_attendance (
+            id BIGSERIAL PRIMARY KEY,
+            staff_id BIGINT,
+            username TEXT NOT NULL DEFAULT '',
+            staff_name TEXT NOT NULL DEFAULT '',
+            focal_id TEXT NOT NULL DEFAULT '',
+            work_date DATE,
+            shift_code TEXT NOT NULL DEFAULT '1',
+            in_at TIMESTAMPTZ, out_at TIMESTAMPTZ,
+            ot_minutes INTEGER NOT NULL DEFAULT 0,
+            pending_off NUMERIC(6,1) NOT NULL DEFAULT 0,
+            is_reliever_cover INTEGER NOT NULL DEFAULT 0,
+            covered_staff_id BIGINT,
+            covered_staff_name TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL DEFAULT 'auto-login',
+            edited_by TEXT NOT NULL DEFAULT '',
+            edit_note TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
+    for _col in ("staff_id BIGINT", "username TEXT NOT NULL DEFAULT ''",
+                 "staff_name TEXT NOT NULL DEFAULT ''",
+                 "focal_id TEXT NOT NULL DEFAULT ''", "work_date DATE",
+                 "shift_code TEXT NOT NULL DEFAULT '1'",
+                 "in_at TIMESTAMPTZ", "out_at TIMESTAMPTZ",
+                 "ot_minutes INTEGER NOT NULL DEFAULT 0",
+                 "pending_off NUMERIC(6,1) NOT NULL DEFAULT 0",
+                 "is_reliever_cover INTEGER NOT NULL DEFAULT 0",
+                 "covered_staff_id BIGINT",
+                 "covered_staff_name TEXT NOT NULL DEFAULT ''",
+                 "source TEXT NOT NULL DEFAULT 'auto-login'",
+                 "edited_by TEXT NOT NULL DEFAULT ''",
+                 "edit_note TEXT NOT NULL DEFAULT ''",
+                 "created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
+                 "updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()"):
+        _attendance_try_ddl(
+            con, "ALTER TABLE staff_attendance ADD COLUMN IF NOT EXISTS " + _col)
+    for _col in ("shift_code TEXT NOT NULL DEFAULT '1'",
+                 "is_reliever INTEGER NOT NULL DEFAULT 0",
+                 "updated_by TEXT NOT NULL DEFAULT ''",
+                 "updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()"):
+        _attendance_try_ddl(
+            con, "ALTER TABLE staff_attendance_shifts ADD COLUMN IF NOT EXISTS " + _col)
+    _attendance_try_ddl(con, "CREATE UNIQUE INDEX IF NOT EXISTS "
+        "uq_staff_attendance_staff_date_shift "
+        "ON staff_attendance (staff_id, work_date, shift_code)")
+    _attendance_try_ddl(con, "CREATE INDEX IF NOT EXISTS "
+        "idx_staff_attendance_month ON staff_attendance (work_date, staff_id)")
+    try:
+        con.commit()
+    except Exception:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+
+
+def _attendance_table_columns(con, table):
+    try:
+        rows = con.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema='public' AND table_name=?", (table,)).fetchall()
+        return {r["column_name"] for r in rows}
+    except Exception:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        return set()
+
+
+def _attendance_load(con, first, last):
+    """Per-query defensive load: any legacy variant yields an empty
+    sheet instead of a 500. Returns (staff_rows, entries)."""
+    staff_rows, entries = [], []
+    cols = _attendance_table_columns(con, "staff")
+    if cols:
+        name_expr = "s.name" if "name" in cols else "''"
+        focal_expr = "s.focal_id" if "focal_id" in cols else "''"
+        where = []
+        if "active" in cols:
+            where.append("COALESCE(s.active::text,'1') IN ('1','true','t','TRUE')")
+        if "archived" in cols:
+            where.append("COALESCE(s.archived::text,'0') IN ('0','false','f','FALSE','')")
+        shift_cols = _attendance_table_columns(con, "staff_attendance_shifts")
+        if shift_cols:
+            join = "LEFT JOIN staff_attendance_shifts a ON a.staff_id = s.id"
+            shift_expr = "COALESCE(a.shift_code::text,'1')" if "shift_code" in shift_cols else "'1'"
+            rel_expr = "COALESCE(a.is_reliever::text,'0')" if "is_reliever" in shift_cols else "'0'"
+        else:
+            join, shift_expr, rel_expr = "", "'1'", "'0'"
+        try:
+            staff_rows = [dict(r) for r in con.execute(
+                "SELECT s.id, %s AS name, %s AS focal_id, %s AS shift_code, "
+                "%s AS is_reliever FROM staff s %s %s ORDER BY 2" % (
+                    name_expr, focal_expr, shift_expr, rel_expr, join,
+                    ("WHERE " + " AND ".join(where)) if where else "")
+            ).fetchall()]
+        except Exception:
+            app.logger.exception("Attendance staff query failed")
+            try:
+                con.rollback()
+            except Exception:
+                pass
+            staff_rows = []
+    att_cols = _attendance_table_columns(con, "staff_attendance")
+    if att_cols:
+        try:
+            if "work_date" in att_cols:
+                entries = [dict(e) for e in con.execute(
+                    "SELECT * FROM staff_attendance "
+                    "WHERE work_date::date >= ? AND work_date::date <= ?",
+                    (first, last)).fetchall()]
+            else:
+                entries = [dict(e) for e in con.execute(
+                    "SELECT * FROM staff_attendance LIMIT 5000").fetchall()]
+        except Exception:
+            app.logger.exception("Attendance entries query failed")
+            try:
+                con.rollback()
+            except Exception:
+                pass
+            entries = []
+    for row in staff_rows:
+        row["shift_code"] = str(row.get("shift_code") or "1")
+        row["is_reliever"] = str(row.get("is_reliever") or "0") in ("1", "true", "t", "TRUE")
+    return staff_rows, entries
+
+
 @app.route("/attendance_sheet")
 def attendance_sheet():
     if not session.get("user"):
@@ -426,32 +601,11 @@ def attendance_sheet():
     last = date(year, month, calendar.monthrange(year, month)[1])
     con = database()
     try:
-        staff_rows = [dict(s) for s in con.execute("""
-            SELECT s.id, s.name, s.focal_id,
-                   COALESCE(a.shift_code, '1') AS shift_code,
-                   COALESCE(a.is_reliever, 0) AS is_reliever
-            FROM staff s
-            LEFT JOIN staff_attendance_shifts a ON a.staff_id = s.id
-            WHERE s.active=1 AND COALESCE(s.archived,0)=0
-            ORDER BY s.name
-        """).fetchall()]
-        entries = [dict(e) for e in con.execute("""
-            SELECT * FROM staff_attendance
-            WHERE work_date >= ? AND work_date <= ?
-            ORDER BY work_date, staff_name
-        """, (first, last)).fetchall()]
+        _ensure_attendance_tables(con)
+        staff_rows, entries = _attendance_load(con, first, last)
     except Exception:
-        # Never a raw Internal Server Error page: log the real cause for
-        # the Render log and show a clear page with a way back.
         app.logger.exception("Attendance sheet failed to load")
-        return ("""<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Attendance Sheet Unavailable</title></head>
-<body style="font-family:Arial,sans-serif;margin:16px;color:#172033">
-<h2>Attendance Sheet could not be loaded</h2>
-<p>Please try again in a moment. If it keeps happening, tell Admin
-the time it happened so the server log can be checked.</p>
-<p><a href="/">Back to Dashboard</a></p></body></html>""", 500)
+        staff_rows, entries = [], []
     finally:
         con.close()
     by_key = {}
@@ -480,13 +634,13 @@ the time it happened so the server log can be checked.</p>
             if not e:
                 cells.append("<td></td><td></td><td></td><td></td>")
                 continue
-            totals[s["id"]][0] += int(e.get("ot_minutes") or 0)
+            totals[s["id"]][0] += _attendance_int(e.get("ot_minutes"))
             totals[s["id"]][1] = max(totals[s["id"]][1],
-                                     float(e.get("pending_off") or 0))
+                                     _attendance_float(e.get("pending_off")))
             def fmt(v):
                 moment = _attendance_as_datetime(v)
                 return moment.astimezone(DUBAI_TZ).strftime("%H:%M") if moment else ""
-            ot = int(e.get("ot_minutes") or 0)
+            ot = _attendance_int(e.get("ot_minutes"))
             sign = ""
             if e.get("in_at"):
                 sign = "✓"
@@ -553,7 +707,7 @@ the time it happened so the server log can be checked.</p>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Attendance Sheet - {month_label}</title>
 <style>
-body{{font-family:Arial,sans-serif;margin:16px;color:#172033}}
+body{{font-family:Arial,sans-serif;margin:16px;padding-top:58px;color:#172033}}
 h1{{text-align:center;font-size:20px}}
 .att-wrap{{overflow-x:auto}}
 table{{border-collapse:collapse;width:100%;min-width:760px}}
@@ -638,6 +792,7 @@ def attendance_sheet_edit():
     if not _attendance_can_edit():
         return "Access denied.", 403
     con = database()
+    _ensure_attendance_tables(con)
     try:
         staff = _attendance_form_staff(con)
         if not staff:
@@ -673,6 +828,7 @@ def attendance_sheet_shift():
     if not _attendance_can_edit():
         return "Access denied.", 403
     con = database()
+    _ensure_attendance_tables(con)
     try:
         staff = _attendance_form_staff(con)
         if not staff:
@@ -707,6 +863,7 @@ def attendance_sheet_reliever():
     if not _attendance_can_edit():
         return "Access denied.", 403
     con = database()
+    _ensure_attendance_tables(con)
     try:
         reliever = _attendance_form_staff(con, "staff_id")
         covered = _attendance_form_staff(con, "covered_staff_id")
@@ -805,8 +962,13 @@ if ("serviceWorker" in navigator) {
     + '🟢 ONLINE</span>';
   var header = document.querySelector(".brand-header");
   if (header && header.parentNode) {
+    badge.style.cssText = "margin:10px 0 4px";
     header.parentNode.insertBefore(badge, header.nextSibling);
   } else if (document.body) {
+    // No brand header (attendance, reports, error pages): the bell sits
+    // top-left, so the badge starts clear of it instead of under it.
+    badge.style.cssText = "margin:8px 16px 8px 84px;min-height:44px;"
+      + "display:flex;align-items:center";
     document.body.insertBefore(badge, document.body.firstChild);
   }
   function pendingNotice() {
@@ -1055,6 +1217,21 @@ def android_assetlinks():
         "assetlinks.json",
         mimetype="application/json"
     )
+
+
+@app.route("/api/csrf-token", methods=["GET"])
+def api_csrf_token():
+    """Fresh CSRF token for passkey fetches. A service-worker-cached
+    login page can carry a stale token; the client refreshes it
+    before options/verify instead of failing 'Session check failed'
+    after the fingerprint prompt."""
+    token = session.get("_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    response = jsonify({"ok": True, "csrf_token": token})
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
 
 
 @app.before_request
@@ -3029,6 +3206,46 @@ html:has(.ips-corner-menu[open]){overflow:hidden!important;overscroll-behavior:n
 }
 
 
+
+/* ===== V27 one-row Vehicle Records (Aamir: ek hi row, details dropdown,
+   right-side column scroll, lambi list nahi) + anti-ghost ===== */
+*{transition:none!important;animation:none!important}
+.stat,.stat:hover{transform:none!important}
+.ips-vehicle-records-table,.ips-recently-parked-table{overflow-x:auto;overflow-y:hidden;
+ overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+table.ips-records-one-row{width:1290px;min-width:1290px;table-layout:fixed;border-collapse:separate;border-spacing:0}
+.ips-recently-parked-table table.ips-records-one-row{width:760px;min-width:760px}
+table.ips-records-one-row th,table.ips-records-one-row td{padding:7px 9px;font-size:12px;
+ line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+ vertical-align:middle;height:42px;overflow-wrap:normal;word-break:normal}
+table.ips-records-one-row th:nth-child(1),table.ips-records-one-row td:nth-child(1){width:110px}
+table.ips-records-one-row th:nth-child(2),table.ips-records-one-row td:nth-child(2){width:150px}
+table.ips-records-one-row th:nth-child(3),table.ips-records-one-row td:nth-child(3){width:125px}
+table.ips-records-one-row th:nth-child(4),table.ips-records-one-row td:nth-child(4){width:140px}
+table.ips-records-one-row th:nth-child(5),table.ips-records-one-row td:nth-child(5){width:125px}
+table.ips-records-one-row th:nth-child(6),table.ips-records-one-row td:nth-child(6){width:150px}
+table.ips-records-one-row th:nth-child(7),table.ips-records-one-row td:nth-child(7){width:150px}
+table.ips-records-one-row th:nth-child(8),table.ips-records-one-row td:nth-child(8){width:115px}
+table.ips-records-one-row th:nth-child(9),table.ips-records-one-row td:nth-child(9){width:120px}
+table.ips-records-one-row th:nth-child(10),table.ips-records-one-row td:nth-child(10){width:105px}
+table.ips-records-one-row tbody td:first-child{position:sticky;left:0;z-index:2;
+ background:#fff;font-weight:800;color:#173e5c;box-shadow:2px 0 0 #dce6ee}
+table.ips-records-one-row thead th:first-child{position:sticky;left:0;z-index:3}
+table.ips-records-one-row tbody tr:nth-child(4n+3) td:first-child{background:#f6f9fc}
+table.ips-records-one-row tr.ips-record-detail-row td,table.ips-records-one-row tr.ips-record-action-row td{position:static;height:auto;
+ white-space:normal;overflow:visible;text-overflow:clip;background:#f4f8fb}
+.ips-details-toggle,.ips-action-toggle{width:auto;min-height:34px;padding:7px 12px;border:0;border-radius:8px;
+ background:linear-gradient(120deg,#173e5c,#28669b);color:#fff;font-size:12px;
+ font-weight:800;white-space:nowrap;cursor:pointer}
+.ips-record-details{display:flex;flex-wrap:wrap;gap:8px 22px;padding:6px 2px;font-size:12.5px}
+.ips-record-details span{white-space:normal}
+.ips-record-detail-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:8px 2px 4px}
+.ips-record-detail-actions a{white-space:nowrap;font-weight:700}
+.ips-record-detail-actions form{display:inline-flex;gap:6px;align-items:center;margin:0}
+.ips-record-detail-actions input{width:150px;min-height:36px}
+.ips-record-detail-actions button{width:auto;min-height:36px;padding:8px 12px;white-space:nowrap}
+table.ips-records-one-row .ips-deliver-action{white-space:nowrap;padding:8px 12px}
+
 /* IPS DUBAI CLOCK + APPROVED DASHBOARD SHORTCUTS */
 .ips-dubai-clock{
  margin:12px 0 16px;padding:14px 16px;border:1px solid #d6e5ef;border-radius:15px;
@@ -3073,13 +3290,13 @@ html:has(.ips-corner-menu[open]){overflow:hidden!important;overscroll-behavior:n
 
 {% if not session.get('user') %}
 <form method="POST" action="/" id="loginForm">
-<input name="username" placeholder="Username" required>
-<input name="password" type="password" placeholder="Password" required>
+<input name="username" placeholder="Username" autocomplete="username" required>
+<input name="password" type="password" placeholder="Password" autocomplete="current-password" required>
 <button type="submit">Login with Password</button>
 <button type="button" id="passkeyLoginButton" class="ips-passkey-login">Login with Fingerprint / Passkey</button>
 <p id="passkeyLoginStatus" class="small" aria-live="polite"></p>
 </form>
-<div class="account-links" style="margin-top:14px;text-align:center">
+<div class="account-links" id="ipsAccountLinks" style="margin-top:14px;text-align:center">
   <a href="/register">Create Account</a>
   <span aria-hidden="true"> · </span>
   <a href="/forgot_password">Forgot Password?</a>
@@ -3195,16 +3412,16 @@ function ipsOpenDashboardSection(sectionId) {
   </div>
   <h3>Recently Parked Cars</h3>
   {% if recent_parked_vehicles %}
-  <div class="tablewrap">
-    <table>
-      <tr><th>Ticket</th><th>Plate</th><th>Emirate</th><th>Vehicle</th><th>Received Time</th></tr>
+  <div class="tablewrap ips-recently-parked-table">
+    <table class="ips-records-one-row">
+      <tr><th>Ticket</th><th>Vehicle</th><th>Plate Number</th><th>Emirate</th><th>Received</th></tr>
       {% for vehicle in recent_parked_vehicles %}
       <tr>
         <td>{{vehicle['ticket_number'] or '-'}}</td>
+        <td>{{vehicle['vehicle_model'] or vehicle['car_type'] or '-'}}</td>
         <td>{{vehicle['plate_code'] or ''}} {{vehicle['plate_number'] or '-'}}</td>
         <td>{{vehicle['emirate'] or '-'}}</td>
-        <td>{{vehicle['vehicle_model'] or vehicle['car_type'] or '-'}}</td>
-        <td>{{vehicle['received_time'] or '-'}}</td>
+        <td>{{vehicle['received_time'].replace('T', ' ')[:16] if vehicle['received_time'] else '-'}}</td>
       </tr>
       {% endfor %}
     </table>
@@ -3973,61 +4190,86 @@ async function readTicketDocument(){
 <h3 id="ips-vehicle-records">Vehicle Records</h3>
 <p class="ips-records-scroll-hint">&#8592; scroll &#8594;</p>
 <div class="tablewrap ips-vehicle-records-table">
-<table>
-<tr>
+<table class="ips-records-one-row">
+<thead><tr>
 <th>Ticket</th><th>Vehicle</th><th>Received</th><th>Received By</th>
 <th>Delivery</th><th>Vehicle Collected By</th><th>Actual Delivered By</th><th>Status</th>
-{% if session.get('role') == 'Valet Staff' and has_permission('edit_payments') %}<th>Payment Status</th>{% endif %}
-<th>Action</th>
-</tr>
+<th>Payment Status</th><th>Action</th>
+</tr></thead>
+<tbody>
 {% for v in vehicles %}
-<tr>
+<tr class="ips-record-row">
 <td>{{'WITHOUT TICKET' if v['received_ticket_type'] == 'without_ticket' else v['ticket_number']}}</td>
-<td>{{v['plate_number']}} {{v['plate_code']}}<br>{{v['emirate']}}<br>{{v['car_type']}} {{v['vehicle_model'] or ''}} / {{v['color']}}<br>Guest: {{v['guest_name'] or '-'}}<br>Room: {{v['room_number'] or '-'}}<br>Contact: {{v['guest_contact_country'] or '-'}} {{(v['guest_contact_country_code'] or '') + (v['guest_contact_number'] or '') if v['guest_contact_number'] else '-'}}<br>Key: {{v['key_status'] or '-'}} · Issue: {{v['vehicle_issue'] or 'None'}}<br>Mulkiya: {{v['mulkiya_number'] or '-'}} · Expiry: {{v['mulkiya_expiry_date'] or '-'}}<br>Parking: {{v['parking_location'] or '-'}}
-{% if v['delivery_reason'] and v['delivery_reason'] != 'normal_ticket' %}
-<br><b>Delivery Type:</b> {{'Missing / Forgot Ticket' if v['delivery_reason'] == 'missing_ticket' else 'Without Ticket'}}
-<br><b>Verification:</b> {{'Emirates ID' if v['delivery_identity_type'] == 'emirates_id' else 'Passport' if v['delivery_identity_type'] == 'passport' else 'Driving Licence' if v['delivery_identity_type'] == 'driving_licence' else 'Mobile Number' if v['delivery_identity_type'] == 'mobile' else '-'}}
-<br><b>Number:</b> {{'****' + v['delivery_identity_number'][-4:] if v['delivery_identity_number'] else '-'}}
-<br><b>Remarks:</b> {{v['delivery_remarks'] or '-'}}
-{% endif %}
-</td>
+<td><button type="button" class="ips-details-toggle" aria-expanded="false" aria-label="Vehicle details for plate {{v['plate_number']}}" onclick="return ipsToggleRecordRow(this,'ips-record-detail-row')">{{v['plate_number']}} &#9662;</button></td>
 <td>{{v['received_time'].replace('T', ' ')[:16] if v['received_time'] else '-'}}</td>
-<td>{{v['received_staff_name']}}<br>{{v['received_focal_id']}}</td>
+<td>{{v['received_staff_name']}} {{v['received_focal_id']}}</td>
 <td>{{v['delivery_time'].replace('T', ' ')[:16] if v['delivery_time'] else 'Pending'}}</td>
 <td>{{v['delivery_staff_name'] or '-'}}</td>
 <td>{{v['delivery_operator_staff_name'] or '-'}}</td>
-<td>
-{% if v['delivery_time'] %}<span class="ips-status ips-status-delivered">Delivered</span>{% else %}<span class="ips-status ips-status-pending">Pending</span>{% endif %}
-{% if v['guest_checkout_id'] and not v['delivery_time'] %}
-<br><b style="color:#b45309">VEHICLE PENDING - GUEST CHECKED OUT</b>
-{% endif %}
-{% if session['role'] in ['admin', 'GM'] %}<br>Guest: {{v['guest_status']}}{% endif %}
-</td>
-{% if session.get('role') == 'Valet Staff' and has_permission('edit_payments') %}
+<td>{% if v['delivery_time'] %}<span class="ips-status ips-status-delivered">Delivered</span>{% else %}<span class="ips-status ips-status-pending">Pending</span>{% endif %}{% if v['guest_checkout_id'] and not v['delivery_time'] %} <b style="color:#b45309">GUEST CHECKED OUT</b>{% endif %}</td>
 <td><strong>{{(v['payment_status'] or 'unpaid')|replace('_', ' ')|title}}</strong></td>
+<td><button type="button" class="ips-action-toggle" aria-expanded="false" onclick="return ipsToggleRecordRow(this,'ips-record-action-row')">Action &#9662;</button></td>
+</tr>
+<tr class="ips-record-detail-row" hidden>
+<td colspan="10">
+<div class="ips-record-details">
+<span><b>Vehicle:</b> {{v['car_type']}} {{v['vehicle_model'] or ''}} / {{v['color']}}</span>
+<span><b>Plate Code:</b> {{v['plate_code'] or '-'}}</span>
+<span><b>Emirate:</b> {{v['emirate'] or '-'}}</span>
+<span><b>Guest:</b> {{v['guest_name'] or '-'}}</span>
+<span><b>Room:</b> {{v['room_number'] or '-'}}</span>
+<span><b>Contact:</b> {{v['guest_contact_country'] or '-'}} {{(v['guest_contact_country_code'] or '') + (v['guest_contact_number'] or '') if v['guest_contact_number'] else '-'}}</span>
+<span><b>Key:</b> {{v['key_status'] or '-'}}</span>
+<span><b>Issue:</b> {{v['vehicle_issue'] or 'None'}}</span>
+<span><b>Mulkiya:</b> {{v['mulkiya_number'] or '-'}} · Expiry: {{v['mulkiya_expiry_date'] or '-'}}</span>
+<span><b>Parking:</b> {{v['parking_location'] or '-'}}</span>
+{% if session['role'] in ['admin', 'GM'] %}<span><b>Guest Status:</b> {{v['guest_status']}}</span>{% endif %}
+{% if v['delivery_reason'] and v['delivery_reason'] != 'normal_ticket' %}
+<span><b>Delivery Type:</b> {{'Missing / Forgot Ticket' if v['delivery_reason'] == 'missing_ticket' else 'Without Ticket'}}</span>
+<span><b>Verification:</b> {{'Emirates ID' if v['delivery_identity_type'] == 'emirates_id' else 'Passport' if v['delivery_identity_type'] == 'passport' else 'Driving Licence' if v['delivery_identity_type'] == 'driving_licence' else 'Mobile Number' if v['delivery_identity_type'] == 'mobile' else '-'}}</span>
+<span><b>Number:</b> {{'****' + v['delivery_identity_number'][-4:] if v['delivery_identity_number'] else '-'}}</span>
+<span><b>Remarks:</b> {{v['delivery_remarks'] or '-'}}</span>
 {% endif %}
-<td>
-{% if has_permission('view_all_vehicles') %}<a href="/vehicle_history/{{v['id']}}">Vehicle History</a><br>{% endif %}
-{% if has_permission('view_condition_reports') %}<a href="/vehicle_condition/{{v['id']}}">Vehicle Conditions / Damage Reports</a><br>{% endif %}
-{% if not v['delivery_time'] and has_permission('operate') %}
-<a class="ips-deliver-action" href="/deliver/{{v['id']}}">Deliver Vehicle</a>
-{% else %}
-{{v['hours']}} hours
-{% endif %}
-{% if has_permission('edit_vehicle_records') or has_permission('edit_other_staff_guest_payment_details') %}
-<br><a href="/edit_vehicle/{{v['id']}}">Edit / Payment</a>
-{% endif %}
+</div>
+</td>
+</tr>
+<tr class="ips-record-action-row" hidden>
+<td colspan="10">
+<div class="ips-record-detail-actions">
+{% if not v['delivery_time'] and has_permission('operate') %}<a class="ips-deliver-action" href="/deliver/{{v['id']}}">Deliver Vehicle</a>{% elif v['delivery_time'] %}<span>{{v['hours']}} hours</span>{% endif %}
+{% if has_permission('view_all_vehicles') %}<a href="/vehicle_history/{{v['id']}}">Vehicle History</a>{% endif %}
+{% if has_permission('view_condition_reports') %}<a href="/vehicle_condition/{{v['id']}}">Vehicle Conditions / Damage Reports</a>{% endif %}
+{% if has_permission('edit_vehicle_records') or has_permission('edit_other_staff_guest_payment_details') %}<a href="/edit_vehicle/{{v['id']}}">Edit / Payment</a>{% endif %}
 {% if has_permission('archive_vehicle_records') and session['role'] != 'Valet Staff' %}
 <form method="POST" action="/archive_vehicle/{{v['id']}}"><input name="reason" placeholder="Archive reason" required minlength="3"><button type="submit">Archive Vehicle</button></form>
 {% endif %}
 {% if has_permission('archive_payments') and session['role'] != 'Valet Staff' and not v['payment_archived'] and (v['payment_amount'] is not none or v['payment_method'] or v['payment_reference']) %}
 <form method="POST" action="/archive_payment/{{v['id']}}"><input name="reason" placeholder="Payment archive reason" required minlength="3"><button type="submit">Archive Payment</button></form>
 {% endif %}
+</div>
 </td>
 </tr>
 {% endfor %}
+</tbody>
 </table>
 </div>
+<script>
+function ipsToggleRecordRow(button, rowClass){
+  var row = button.closest("tr");
+  var target = row && row.nextElementSibling;
+  while(target && !target.classList.contains(rowClass)) target = target.nextElementSibling;
+  if(!target) return false;
+  target.hidden = !target.hidden;
+  button.setAttribute("aria-expanded", target.hidden ? "false" : "true");
+  var label = button.textContent.replace(/[\\u25BE\\u25B4]\\s*$/, "").trim();
+  button.innerHTML = label + (target.hidden ? " &#9662;" : " &#9652;");
+  return false;
+}
+(function(){
+  var links = document.querySelectorAll(".account-links");
+  for(var i = 1; i < links.length; i++) links[i].remove();
+})();
+</script>
 </section>
 {% endif %}
 
@@ -4113,7 +4355,30 @@ async function readTicketDocument(){
     passkeyLoginButton.addEventListener("click", async function(){
       const status = document.getElementById("passkeyLoginStatus");
       const username = document.querySelector('#loginForm input[name="username"]')?.value?.trim();
-      const csrf = document.querySelector('meta[name="csrf-token"]')?.content || "";
+      let csrf = document.querySelector('meta[name="csrf-token"]')?.content || "";
+      async function freshCsrf(){
+        try{
+          const r = await fetch("/api/csrf-token", {credentials:"same-origin", cache:"no-store"});
+          const d = await r.json().catch(() => ({}));
+          if(d.csrf_token){ csrf = d.csrf_token;
+            const meta = document.querySelector('meta[name="csrf-token"]');
+            if(meta) meta.content = csrf; }
+        }catch(_){}
+        return csrf;
+      }
+      async function postJson(url, body){
+        await freshCsrf();
+        let r = await fetch(url, {method:"POST", credentials:"same-origin",
+          headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},
+          body:JSON.stringify(body)});
+        if(r.status === 403){
+          await freshCsrf();
+          r = await fetch(url, {method:"POST", credentials:"same-origin",
+            headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},
+            body:JSON.stringify(body)});
+        }
+        return r;
+      }
       if(!window.PublicKeyCredential || !navigator.credentials){
         status.textContent = "This browser/device does not support passkeys. Use your password.";
         return;
@@ -4130,11 +4395,7 @@ async function readTicketDocument(){
         return btoa(binary).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/g,"");
       }
       try{
-        const optionsResponse = await fetch("/webauthn/auth/options", {
-          method:"POST", credentials:"same-origin",
-          headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},
-          body:JSON.stringify({username})
-        });
+        const optionsResponse = await postJson("/webauthn/auth/options", {username});
         const data = await optionsResponse.json().catch(() => ({}));
         if(!optionsResponse.ok || !data.ok) throw new Error(data.message || (optionsResponse.status === 403 ? "Session check failed. Refresh the page and try again." : "Passkey login unavailable."));
         const publicKey = JSON.parse(data.options);
@@ -4152,11 +4413,8 @@ async function readTicketDocument(){
             userHandle:assertion.response.userHandle ? encodeB64url(assertion.response.userHandle) : null
           }
         };
-        const verifyResponse = await fetch("/webauthn/auth/verify", {
-          method:"POST", credentials:"same-origin",
-          headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},
-          body:JSON.stringify({challenge_id:data.challenge_id,credential})
-        });
+        const verifyResponse = await postJson("/webauthn/auth/verify",
+          {challenge_id:data.challenge_id,credential});
         const verified = await verifyResponse.json().catch(() => ({}));
         if(!verifyResponse.ok || !verified.ok) throw new Error(verified.message || (verifyResponse.status === 403 ? "Session check failed. Refresh the page and try again." : "Passkey verification failed."));
         window.location.href = verified.redirect || "/";

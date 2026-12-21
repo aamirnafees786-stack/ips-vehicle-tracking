@@ -76,8 +76,8 @@ def test_vehicle_records_role_and_payment_gating_like_online():
     assert "section.hidden = !allowed" in block
     assert 'setHidden("offlineVehicleRecords",' in SHELL
     assert '["admin","GM","IPS Area Manager","Security Staff","Valet Staff"]' in SHELL
-    # Payment Status column only for valet staff with edit_payments.
-    assert 'role === "Valet Staff" && permission("edit_payments")' in block
+    # v28 (Aamir exact columns): Payment Status column always shown.
+    assert '"Payment Status", "Action"' in block
     # Admin guest status line only for admin/GM, like online.
     assert 'role === "admin" || role === "GM"' in block
 
@@ -135,7 +135,7 @@ def test_offline_snapshot_carries_vehicle_record_fields_masked():
 
 
 def test_v7_version_kept_and_safeguards_preserved():
-    assert "20261221-v26" in HTML and "20261221-v26" in SW
+    assert "20261221-v28" in HTML and "20261221-v28" in SW
     assert "same-look-v7" not in HTML and "same-look-v7" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "resetOfflineStorage" in JS  # PIN reset

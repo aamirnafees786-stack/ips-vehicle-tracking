@@ -1023,6 +1023,48 @@ html:has(.ips-corner-menu[open]){overflow:hidden!important;overscroll-behavior:n
 #onlineOnlyBoundariesSection .ips-online-services a[aria-disabled="true"]{opacity:.75;filter:none;color:#718398}
 /* Notifications Mark Read: small button */
 #workspace button.ips-mark-read{width:auto;min-height:36px;padding:7px 16px;font-size:12px;border-radius:9px;margin-top:8px}
+
+/* ===== V27 one-row Vehicle Records + anti-ghost (Aamir) ===== */
+#workspace *,#workspace *::before,#workspace *::after{
+ transition:none!important;animation:none!important}
+#workspace .ips-vehicle-records-table,#workspace .ips-recently-parked-table{
+ overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;
+ -webkit-overflow-scrolling:touch}
+#workspace table.ips-records-one-row{width:1290px;min-width:1290px;
+ table-layout:fixed;border-collapse:separate;border-spacing:0}
+#workspace .ips-recently-parked-table table.ips-records-one-row{
+ width:760px;min-width:760px}
+#workspace table.ips-records-one-row th,#workspace table.ips-records-one-row td{
+ padding:7px 9px;font-size:12px;line-height:1.35;white-space:nowrap;
+ overflow:hidden;text-overflow:ellipsis;vertical-align:middle;height:42px;
+ overflow-wrap:normal;word-break:normal}
+#workspace table.ips-records-one-row th:nth-child(1),#workspace table.ips-records-one-row td:nth-child(1){width:110px}
+#workspace table.ips-records-one-row th:nth-child(2),#workspace table.ips-records-one-row td:nth-child(2){width:150px}
+#workspace table.ips-records-one-row th:nth-child(3),#workspace table.ips-records-one-row td:nth-child(3){width:125px}
+#workspace table.ips-records-one-row th:nth-child(4),#workspace table.ips-records-one-row td:nth-child(4){width:140px}
+#workspace table.ips-records-one-row th:nth-child(5),#workspace table.ips-records-one-row td:nth-child(5){width:125px}
+#workspace table.ips-records-one-row th:nth-child(6),#workspace table.ips-records-one-row td:nth-child(6){width:150px}
+#workspace table.ips-records-one-row th:nth-child(7),#workspace table.ips-records-one-row td:nth-child(7){width:150px}
+#workspace table.ips-records-one-row th:nth-child(8),#workspace table.ips-records-one-row td:nth-child(8){width:115px}
+#workspace table.ips-records-one-row th:nth-child(9),#workspace table.ips-records-one-row td:nth-child(9){width:120px}
+#workspace table.ips-records-one-row th:nth-child(10),#workspace table.ips-records-one-row td:nth-child(10){width:105px}
+#workspace table.ips-records-one-row tbody td:first-child{position:sticky;
+ left:0;z-index:2;background:#fff;font-weight:800;color:#173e5c;
+ box-shadow:2px 0 0 #dce6ee}
+#workspace table.ips-records-one-row thead th:first-child{position:sticky;left:0;z-index:3}
+#workspace table.ips-records-one-row tr.ips-record-detail-row td,#workspace table.ips-records-one-row tr.ips-record-action-row td{position:static;
+ height:auto;white-space:normal;overflow:visible;text-overflow:clip;background:#f4f8fb}
+#workspace button.ips-details-toggle,#workspace button.ips-action-toggle{width:auto;min-height:34px;padding:7px 12px;
+ border:0;border-radius:8px;background:linear-gradient(120deg,#173e5c,#28669b);
+ color:#fff;font-size:12px;font-weight:800;white-space:nowrap;cursor:pointer}
+.ips-record-details{display:flex;flex-wrap:wrap;gap:8px 22px;padding:6px 2px;font-size:12.5px}
+.ips-record-details span{white-space:normal}
+.ips-record-detail-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:8px 2px 4px}
+#workspace .ips-record-detail-actions button{width:auto;min-height:38px;
+ padding:8px 14px;white-space:nowrap}
+#workspace table.ips-records-one-row button.ips-deliver-action,
+#workspace table.ips-records-one-row .ips-record-action{width:auto;
+ white-space:nowrap;padding:8px 12px}
 </style>
 </head>
 <body>
@@ -1748,8 +1790,8 @@ Offline records may become outdated until refreshed and synced.
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261221-v26"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261221-v26"></script>
+<script src="/static/offline-work-v2.js?v=20261221-v28"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261221-v28"></script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>
