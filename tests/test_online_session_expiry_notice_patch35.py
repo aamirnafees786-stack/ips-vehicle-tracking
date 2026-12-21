@@ -39,5 +39,5 @@ def test_session_expiry_middleware_and_ping_expose_401_boundary():
 
 
 def test_offline_assets_are_versioned_for_patch35():
-    assert 'offline-work-v2.js?v=20261221-v46' in HTML
-    assert 'offline-work-v2-shell.js?v=20261221-v46' in HTML
+    assert 'offline-work-v2.js?v=20261221-v47' in HTML
+    assert 'offline-work-v2-shell.js?v=20261221-v47' in HTML

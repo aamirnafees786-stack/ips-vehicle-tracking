@@ -85,8 +85,8 @@ def test_instant_paint_splash_and_cache_first_shell():
 
 
 def test_v10_version_and_real_emoji():
-    assert "20261221-v46" in HTML
-    assert "ips-offline-v2-shell-20261221-v46" in SW
+    assert "20261221-v47" in HTML
+    assert "ips-offline-v2-shell-20261221-v47" in SW
     assert "same-look-v9" not in HTML and "same-look-v9" not in SW
     assert "🟢 ONLINE" in APP and "🔴 OFFLINE" in APP
     assert "\\uD83D" not in APP

@@ -80,7 +80,7 @@ def test_success_message_still_auto_hides():
 
 
 def test_v9_version_and_safeguards_preserved():
-    assert "20261221-v46" in HTML and "20261221-v46" in SW
+    assert "20261221-v47" in HTML and "20261221-v47" in SW
     assert "same-look-v8" not in HTML and "same-look-v8" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "resetOfflineStorage" in JS  # PIN reset

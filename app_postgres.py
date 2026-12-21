@@ -1073,7 +1073,13 @@ if ("serviceWorker" in navigator) {
                       "/vehicle_history/", "/edit_vehicle/",
                       "/vehicle_mulkiya/", "/vehicle_condition/",
                       "/vehicle_fine_check/")
-        if (request.path != "/" and "ips-v45-professional" not in html
+        # V47: /security/passkeys keeps its previous dark design
+        # (Aamir: passkey wala pehle theek tha, ab bura ho gaya).
+        # The V45 light layer turned its dark card white while its
+        # light text stayed, making it unreadable; no V45 header or
+        # light card is injected on the passkey page.
+        if (request.path not in ("/", "/security/passkeys", "/register")
+                and "ips-v45-professional" not in html
                 and "</head>" in html):
             _v45_css = """<style id="ips-v45-professional">
 /* V45: latest IPS logo-colour professional look for subpages */
@@ -1118,6 +1124,52 @@ body.ips-v45-subpage a[href="/"]:active{background:#c9ecd4;color:#173e5c!importa
                     '<div><div class="t">Vehicle Tracking System</div>'
                     '<div class="s">INTEGRATED PARKING SERVICES \u00b7 UAE</div></div></header>')
                 html = _re45.sub(r"(<body[^>]*>)", r"\1" + _v45_header, html, count=1)
+        if (request.path not in ("/", "/security/passkeys", "/register")
+                and "ips-v47-contrast" not in html and "</head>" in html):
+            _v47_css = """<style id="ips-v47-contrast">
+/* V47: readable contrast on subpages; dark text on white cards,
+   white text only on navy/green/red surfaces, no ghost layers. */
+body.ips-v45-subpage{color:#172b3a!important}
+body.ips-v45-subpage h1,body.ips-v45-subpage h2,body.ips-v45-subpage h3,
+body.ips-v45-subpage label,body.ips-v45-subpage p,body.ips-v45-subpage li,
+body.ips-v45-subpage td,body.ips-v45-subpage .subtitle,
+body.ips-v45-subpage .muted,body.ips-v45-subpage .small,
+body.ips-v45-subpage .empty,body.ips-v45-subpage .brandline,
+body.ips-v45-subpage .secure{color:#24384c!important}
+body.ips-v45-subpage .status{color:#14532d!important;font-weight:700}
+body.ips-v45-subpage .security{background:#e3f4e5!important;color:#14532d!important;border:1px solid #8fd0a0!important}
+body.ips-v45-subpage .card,body.ips-v45-subpage .panel,
+body.ips-v45-subpage .item,body.ips-v45-subpage article{
+ background-color:#fff!important;background-image:none!important;
+ color:#172b3a!important;box-shadow:0 6px 18px rgba(16,43,70,.08)!important;
+ contain:layout paint}
+body.ips-v45-subpage .brand-header,body.ips-v45-subpage .ips-v45-brand{
+ background-color:#173e5c!important;background-image:none!important;
+ color:#fff!important;padding-left:76px!important;contain:layout paint}
+body.ips-v45-subpage .brand-header *,body.ips-v45-subpage .ips-v45-brand *{color:#fff!important}
+body.ips-v45-subpage .brand-header img,body.ips-v45-subpage .ips-v45-brand img{background:#fff!important}
+body.ips-v45-subpage .brand-header img,body.ips-v45-subpage .ips-v45-brand img{width:64px!important;height:44px!important}
+body.ips-v45-subpage header{background-color:#173e5c!important;background-image:none!important;color:#fff!important;border-bottom:4px solid #328342;contain:layout paint}
+body.ips-v45-subpage header h1,body.ips-v45-subpage header h2,
+body.ips-v45-subpage header h3,body.ips-v45-subpage header p,
+body.ips-v45-subpage header div,body.ips-v45-subpage header span{color:#fff!important}
+body.ips-v45-subpage .footer{color:#43586b!important}
+body.ips-v45-subpage input,body.ips-v45-subpage select,
+body.ips-v45-subpage textarea{background:#fff!important;color:#172b3a!important}
+body.ips-v45-subpage input::placeholder,body.ips-v45-subpage textarea::placeholder{color:#5b7186!important;opacity:1!important}
+body.ips-v45-subpage th{background-color:#173e5c!important;color:#fff!important}
+body.ips-v45-subpage button{color:#fff!important}
+body.ips-v45-subpage button:active{color:#173e5c!important}
+body.ips-v45-subpage #ipsConnectionBadge{background-color:#246b37;color:#fff!important}
+body.ips-v45-subpage #ips-notification-root{top:20px!important;left:18px!important}
+body.ips-v45-subpage #ips-notification-bell{background:#fff!important;color:#173e5c!important;border:2px solid #328342!important;box-shadow:none!important}
+@media(max-width:800px){
+ body.ips-v45-subpage *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;text-shadow:none!important}
+ body.ips-v45-subpage .card:before,body.ips-v45-subpage .brand-header:after{content:none!important;display:none!important}
+ body.ips-v45-subpage table{contain:layout paint}
+}
+</style>"""
+            html = html.replace("</head>", _v47_css + "</head>", 1)
         if "<head>" in html and "ips-v44-contain" not in html:
             html = html.replace("<head>", '<head><style id="ips-v44-contain">@media(max-width:800px){body>*{contain:layout paint}table{contain:layout paint}}</style>', 1)
         if "<head>" in html and "ips-critical-navy" not in html:
@@ -1134,8 +1186,12 @@ body.ips-v45-subpage a[href="/"]:active{background:#c9ecd4;color:#173e5c!importa
 (function () {
   // Phase 1: same ONLINE/OFFLINE status badge as the offline shell.
   // Only this badge changes when the internet goes on or off.
-  var existingBadge = document.getElementById("ipsConnectionBadge");
-  if (existingBadge) existingBadge.remove();
+  if (window.__ipsConnectionInstalled) return;
+  window.__ipsConnectionInstalled = true;
+  document.querySelectorAll("#ipsConnectionBadge").forEach(function (el) {
+    var wrap = el.closest("p");
+    if (wrap && wrap.children.length === 1) wrap.remove(); else el.remove();
+  });
   var badge = document.createElement("p");
   badge.innerHTML = '<span id="ipsConnectionBadge" role="status" aria-live="polite" '
     + 'style="display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:999px;'
@@ -1144,7 +1200,7 @@ body.ips-v45-subpage a[href="/"]:active{background:#c9ecd4;color:#173e5c!importa
     + '🟢 ONLINE</span>';
   var header = document.querySelector(".brand-header");
   if (header && header.parentNode) {
-    badge.style.cssText = "margin:10px 0 4px";
+    badge.style.cssText = "margin:10px auto 4px;max-width:900px";
     header.parentNode.insertBefore(badge, header.nextSibling);
   } else if (document.body) {
     // No brand header (attendance, reports, error pages): the bell sits
@@ -6515,8 +6571,15 @@ input::placeholder{color:#7189a3}
 .empty{padding:18px;border:1px dashed #ffffff35;border-radius:13px;color:#b5c8dc;text-align:center;font-size:13px}
 .back{display:block;margin:22px 0 0;text-align:center;color:#69d9e8;text-decoration:none;font-size:13px;font-weight:700}
 .back:hover{text-decoration:underline}
-.secure{text-align:center;margin:18px 0 0;color:#7792ad;font-size:10px;letter-spacing:1.5px;text-transform:uppercase}
+.secure{text-align:center;margin:18px 0 0;color:#a9c2da;font-size:10px;letter-spacing:1.5px;text-transform:uppercase}
 @media(max-width:480px){body{padding:16px 11px}.card{padding:22px 17px;border-radius:20px}.logo{height:65px}h1{font-size:22px}}
+/* V47: previous dark passkey look restored; bell sits clear above
+   the logo instead of overlapping it, badge stays single. */
+body{padding-top:72px}
+#ips-notification-root{top:14px!important;left:14px!important}
+#ips-notification-bell{background:#fff!important;color:#173e5c!important;border:2px solid #328342!important;box-shadow:none!important}
+.card,.logo-wrap{contain:layout paint}
+@media(max-width:800px){*{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;text-shadow:none!important}.card:before{display:none}}
 </style>
 </head>
 <body>

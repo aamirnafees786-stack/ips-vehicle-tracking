@@ -76,5 +76,5 @@ def test_account_lock_preserves_encrypted_queue_and_database_records():
 
 
 def test_offline_v2_asset_versions_bumped_for_lock_lifecycle_fix():
-    assert 'offline-work-v2.js?v=20261221-v46' in HTML
-    assert 'offline-work-v2-shell.js?v=20261221-v46' in HTML
+    assert 'offline-work-v2.js?v=20261221-v47' in HTML
+    assert 'offline-work-v2-shell.js?v=20261221-v47' in HTML

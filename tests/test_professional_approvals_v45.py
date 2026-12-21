@@ -9,7 +9,7 @@ SW=(ROOT/"static/service-worker.js").read_text(encoding="utf-8")
 APPROVALS=APP[APP.index('def account_approvals():'):APP.index('@app.route("/account_approvals/<int:registration_id>/approve"')]
 
 def test_version_v45_emoji():
-    assert "20261221-v46" in HTML and "20261221-v46" in SW
+    assert "20261221-v47" in HTML and "20261221-v47" in SW
     assert "20261221-v44" not in HTML and "20261221-v44" not in SW
     assert "🟢" in APP and "🔴" in APP
 
@@ -51,7 +51,7 @@ def test_plain_subpages_brand_header_layer():
                  "/clear_vehicle_data","/vehicle_history/","/edit_vehicle/"):
         assert path in APP
     # dashboard/login untouched, no duplicate header
-    assert 'request.path != "/"' in APP
+    assert 'request.path not in ("/", "/security/passkeys", "/register")' in APP
     assert '"brand-header" not in html' in APP
 
 def test_subpage_professional_css():

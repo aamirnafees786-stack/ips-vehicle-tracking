@@ -20,9 +20,9 @@ MANIFEST = json.loads((ROOT / "static/manifest.webmanifest").read_text())
 
 
 def test_version_v43_and_real_emoji():
-    assert "20261221-v46" in HTML and "20261221-v46" in SW
+    assert "20261221-v47" in HTML and "20261221-v47" in SW
     assert "20261221-v42" not in HTML and "20261221-v42" not in SW
-    assert 'const V2_CACHE_NAME = "ips-offline-v2-shell-20261221-v46"' in SW
+    assert 'const V2_CACHE_NAME = "ips-offline-v2-shell-20261221-v47"' in SW
     assert "🟢" in APP and "🔴" in APP
 
 
