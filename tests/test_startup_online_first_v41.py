@@ -5,10 +5,10 @@ blank) then Offline PIN instead of online login, even with net ON.
 Root causes: (1) SW online navigation raced network only 4s, slow
 Render lost, cached PIN shell served while ONLINE; (2) login page
 connection script redirected to PIN after two slow pings.
-Fix: manifest start_url stays "/", SW network-first online with
-1.2s navy startup splash (spinner) that polls and lands on the
-real online page; PIN shell only when device actually offline or
-explicit IPS Workspace tap. Login page never bounces to PIN.
+V43 supersedes the V41/V42 startup splash: interception removed
+completely. SW navigations go straight to the network; the cached
+PIN shell is served only when the network fetch itself fails, or
+on explicit IPS Workspace tap. Login page never bounces to PIN.
 """
 import json
 from pathlib import Path
@@ -21,7 +21,7 @@ MANIFEST = json.loads((ROOT / "static/manifest.webmanifest").read_text())
 
 
 def test_version_v41_and_real_emoji():
-    assert "20261221-v42" in HTML and "20261221-v42" in SW
+    assert "20261221-v43" in HTML and "20261221-v43" in SW
     assert "20261221-v41" not in HTML and "20261221-v41" not in SW
     assert "🟢" in APP and "🔴" in APP
 
@@ -33,39 +33,40 @@ def test_manifest_start_url_is_online_root():
 
 
 def test_sw_never_serves_pin_shell_while_online():
-    # Online branch returns startup splash, not the cached shell.
-    online_branch = SW.split("if (online) {")[1].split(
-        "// Device actually offline")[0]
-    assert "ipsStartupResponse()" in online_branch
-    assert 'match("/offline-work-v2")' not in online_branch
-    # 1.2s race to splash, no 4s white blank, no PIN fallback.
-    assert "timedOut: true}), 1200)" in SW
-    assert "timedOut: true}), 4000)" not in SW
+    # V43: no online/offline race branch at all; one direct network
+    # fetch, PIN shell only in the fetch-failure catch.
+    assert "if (online) {" not in SW
+    assert "timedOut: true" not in SW
+    nav = SW.split("V43 simple navigation")[1].split("const isV2Asset")[0]
+    assert 'return await fetch(req, { cache: "no-store" });' in nav
+    assert nav.index("await fetch(req") < nav.index('match("/offline-work-v2")')
 
 
-def test_startup_splash_polls_then_online_page():
-    assert "IPS_STARTUP_HTML" in SW
-    assert 'fetch("/api/offline-ping"' in SW
-    assert "r.status < 500" in SW  # 401 login page = online, go there
-    assert 'window.location.replace(target)' in SW
-    assert "ips_start=1" in SW
-    # Spinner + navy, no white blank; offline choice is explicit.
-    assert "ips-spin" in SW and "#102b46" in SW
-    assert "Open Offline Workspace" in SW
-    assert 'window.addEventListener("offline", goOffline)' in SW
+def test_no_startup_splash_interception():
+    # V43: splash page, polling and redirect loop all removed.
+    assert "IPS_STARTUP_HTML" not in SW
+    assert "ipsStartupResponse" not in SW
+    assert 'fetch("/api/offline-ping"' not in SW
+    assert "Server is starting" not in SW
+    assert "ips_start" not in SW and "ips_start" not in APP
+    assert "ips_start" not in HTML
 
 
-def test_ips_start_and_online_return_wait_for_network():
-    # V42: direct network, never splash again (56s loop fix).
-    assert 'url.searchParams.get("ips_start") === "1"' in SW
-    assert 'url.searchParams.get("ips_online") === "1"' in SW
-    assert "ctl.abort(), 15000" not in SW
+def test_all_navigations_wait_for_network():
+    # No special-case query params, no abort timers in the SW
+    # navigation path: browser loading until the real page arrives.
+    assert 'searchParams.get("ips_online")' not in SW
+    assert "AbortController" not in SW
+    assert "Promise.race" not in SW
 
 
-def test_offline_device_still_gets_pin_shell_fast():
-    assert "timedOut: true}), 1000)" in SW
-    assert 'const shell = await v2Cache.match("/offline-work-v2");' in SW
-    # Explicit workspace navigation still cache-first.
+def test_offline_device_still_gets_pin_shell():
+    # Fetch failure (offline) -> cached sanitized PIN shell, then
+    # legacy fallbacks. Explicit workspace navigation cache-first.
+    nav = SW.split("V43 simple navigation")[1].split("const isV2Asset")[0]
+    assert "} catch (_) {" in nav
+    assert 'const shell = await v2Cache.match("/offline-work-v2");' in nav
+    assert "caches.match(OFFLINE_PAGE" in nav
     assert 'url.pathname === "/offline-work-v2"' in SW
 
 

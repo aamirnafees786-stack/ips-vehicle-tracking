@@ -78,13 +78,15 @@ def test_instant_paint_splash_and_cache_first_shell():
     assert "Cache-first: the sanitized shell paints instantly" in SW
     assert "event.waitUntil(refresh)" in SW
     assert "Prefer the authenticated server route whenever it is reachable" not in SW
-    # Other navigations race a 2.5s timeout before falling back to shell.
-    assert "Promise.race([network, timeout])" in SW
+    # V43: other navigations go straight to the network, no timeout
+    # race; shell only when the fetch itself fails (offline).
+    assert "Promise.race" not in SW
+    assert 'return await fetch(req, { cache: "no-store" });' in SW
 
 
 def test_v10_version_and_real_emoji():
-    assert "20261221-v42" in HTML
-    assert "ips-offline-v2-shell-20261221-v42" in SW
+    assert "20261221-v43" in HTML
+    assert "ips-offline-v2-shell-20261221-v43" in SW
     assert "same-look-v9" not in HTML and "same-look-v9" not in SW
     assert "🟢 ONLINE" in APP and "🔴 OFFLINE" in APP
     assert "\\uD83D" not in APP

@@ -7,7 +7,7 @@ SW = (ROOT/"static/service-worker.js").read_text()
 APP = (ROOT/"app_postgres.py").read_text()
 
 def test_version_v24():
-    assert "20261221-v42" in HTML and "20261221-v42" in SW
+    assert "20261221-v43" in HTML and "20261221-v43" in SW
     assert "20261219-same-look-v23" not in HTML
 
 def test_quick_links_reachable_sections():
@@ -59,7 +59,10 @@ def test_setup_creates_sync_tables():
 def test_sw_never_caches_login_as_shell():
     assert 'id="lockSection"' in SW
     assert "!response.redirected" in SW
-    assert "502,503,504" in SW
+    # V43: server error pages pass through untouched (no splash
+    # interception on 502/503/504, which looped on Aamir's phone).
+    assert "502,503,504" not in SW
+    assert "IPS_STARTUP" not in SW
 
 def test_retry_same_id_and_vault_mutex():
     assert "vaultSaveChain" in JS

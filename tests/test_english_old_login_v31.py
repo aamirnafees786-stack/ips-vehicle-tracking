@@ -17,7 +17,7 @@ ROMAN_URDU = [
 
 
 def test_version_v31():
-    assert "20261221-v42" in HTML and "20261221-v42" in SW
+    assert "20261221-v43" in HTML and "20261221-v43" in SW
     assert "20261221-v30" not in HTML and "20261221-v30" not in SW
 
 

@@ -35,5 +35,5 @@ def test_reopened_channel_keeps_remote_logout_and_vault_open_handler():
 
 
 def test_patch33_asset_versions_are_bumped():
-    assert "offline-work-v2.js?v=20261221-v42" in HTML
-    assert "offline-work-v2-shell.js?v=20261221-v42" in HTML
+    assert "offline-work-v2.js?v=20261221-v43" in HTML
+    assert "offline-work-v2-shell.js?v=20261221-v43" in HTML

@@ -1,15 +1,11 @@
-"""V42 urgent: startup splash loop 56s, never login (net ON).
+"""V42 startup splash loop -- superseded by V43 removal.
 
-Video: app icon -> logo -> white blank -> Loading splash spinner
-stuck 56s, splash disappears/reappears, never login.
-Root cause: splash ping answered 401 (no DB) -> browser sent to
-/?ips_start=1 -> real page slow/502 -> SW served splash AGAIN ->
-ping answered again -> loop. Fix: splash max 5s then force
-/?ips_start=1, SW passes ips_start straight to network (never
-splash again), sessionStorage attempt count (second splash goes
-direct), 401 goes once, static error page with no polling.
-Simulated in Playwright (slow/401/502): login reached, one
-ips_start navigation only, bounded time, no loop.
+V41/V42 intercepted slow navigations with a navy Loading splash
+that polled and redirected; on Aamir's phone it looped 23-56s and
+never reached login, even after clear/uninstall. V43 removes the
+interception completely: SW navigations go straight to the
+network, no splash page, no polling, no redirect loop. These
+tests now pin the removal so the splash cannot creep back.
 """
 from pathlib import Path
 
@@ -20,49 +16,41 @@ SW = (ROOT / "static/service-worker.js").read_text(encoding="utf-8")
 
 
 def test_version_v42_and_real_emoji():
-    assert "20261221-v42" in HTML and "20261221-v42" in SW
-    assert "20261221-v41" not in HTML and "20261221-v41" not in SW
+    assert "20261221-v43" in HTML and "20261221-v43" in SW
+    assert "20261221-v42" not in HTML and "20261221-v42" not in SW
     assert "🟢" in APP and "🔴" in APP
 
 
-def test_splash_max_5s_then_force_start():
-    assert "setTimeout(go, 5000)" in SW
-    assert "Date.now() - started >= 5000" in SW
-    assert '"ips_start=1"' in SW
-    # Old unbounded behaviour gone: no 10s slow-only wait.
-    assert "Date.now() - started > 10000" not in SW
+def test_no_splash_page_or_deadline():
+    assert "IPS_STARTUP_HTML" not in SW
+    assert "ipsStartupResponse" not in SW
+    assert "setTimeout(go, 5000)" not in SW
+    assert "Server is starting" not in SW
 
 
-def test_attempt_count_second_splash_direct_network():
-    assert 'sessionStorage.getItem(\n      "ips_start_attempts_v42")' in SW
-    assert 'sessionStorage.setItem("ips_start_attempts_v42"' in SW
-    assert "if (attempts >= 2) { setTimeout(go, 300); return; }" in SW
-    # Real online page and offline shell reset the count.
-    assert 'sessionStorage.removeItem("ips_start_attempts_v42")' in APP
-    assert 'sessionStorage.removeItem("ips_start_attempts_v42")' in HTML
+def test_no_attempt_count_or_session_storage_loop_guard():
+    assert "ips_start_attempts" not in SW
+    assert "ips_start_attempts" not in APP
+    assert "ips_start_attempts" not in HTML
+    assert "sessionStorage" not in SW
 
 
-def test_ips_start_bypasses_splash_in_sw():
-    branch = SW.split('url.searchParams.get("ips_start") === "1"')[1]
-    branch = branch.split("// V41 network-first online")[0]
-    assert 'return await fetch(req, { cache: "no-store" });' in branch
-    assert "ipsStartupResponse()" not in branch
-    assert "AbortController" not in branch  # no 15s abort -> splash
-    assert "ipsStartupErrorResponse()" in branch
+def test_navigation_direct_network_no_bypass_param():
+    nav = SW.split("V43 simple navigation")[1].split("const isV2Asset")[0]
+    assert 'return await fetch(req, { cache: "no-store" });' in nav
+    assert "ips_start" not in SW
+    assert "AbortController" not in SW
+    assert "Promise.race" not in SW
 
 
-def test_poll_401_goes_once_not_loop():
-    assert "if (r.status < 500) go();" in SW
-    assert "var done = false;" in SW
-    assert "function go(){ if(!done)" in SW
-    # Ping itself bounded so a hanging ping cannot hold splash.
-    assert "ctl.abort(); }, 2500)" in SW
+def test_no_polling_in_service_worker():
+    assert 'fetch("/api/offline-ping"' not in SW
+    assert "window.location.replace" not in SW
+    assert "setTimeout" not in SW
 
 
-def test_error_page_static_no_polling():
-    err = SW.split("IPS_STARTUP_ERROR_HTML")[1].split(
-        "function ipsStartupErrorResponse")[0]
-    assert "fetch(" not in err
-    assert "setTimeout" not in err
-    assert 'href="/?ips_start=1"' in err
-    assert 'href="/offline-work-v2"' in err
+def test_offline_fallback_only_on_fetch_failure():
+    nav = SW.split("V43 simple navigation")[1].split("const isV2Asset")[0]
+    assert nav.index("await fetch(req") < nav.index("} catch (_) {")
+    assert nav.index("} catch (_) {") < nav.index('match("/offline-work-v2")')
+    assert "caches.match(OFFLINE_PAGE" in nav

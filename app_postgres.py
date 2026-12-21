@@ -1445,8 +1445,13 @@ def enforce_eight_hour_session_limit():
 
 @app.before_request
 def verify_logged_in_account():
-    # Static assets do not need a database login check.
-    if request.endpoint in ("static", "android_assetlinks"):
+    # Static assets do not need a database login check. The offline
+    # ping and CSRF-token endpoints answer from the session cookie
+    # alone (V43 root cause: ping was fast logged-out but the login
+    # page was DB-slow, so the old splash poll succeeded while the
+    # real page still hung/502'd and the splash looped).
+    if request.endpoint in ("static", "android_assetlinks",
+                            "offline_ping_api", "api_csrf_token"):
         return None
 
     username = session.get("user")
@@ -2306,9 +2311,6 @@ html.ips-auth-blocked #ipsSplash{display:flex!important}</style>
    ran; BFCache could also restore the dashboard snapshot. This
    head guard hides everything behind the navy splash first. */
 (function(){
-  /* V42: real online page reached -- reset startup splash
-     attempt count so the next app open starts fresh. */
-  try { sessionStorage.removeItem("ips_start_attempts_v42"); } catch (_) {}
   function block(){
     window.__ipsAuthBlocked = true;
     document.documentElement.classList.add("ips-auth-blocked");
@@ -6494,6 +6496,39 @@ def home():
             raise
         finally:
             con.close()
+
+    if not session.get("user"):
+        # V43 root-cause fix: the login page needs no database.
+        # Before, even logged-out GET / opened a fresh Supabase
+        # connection and ran staff/vehicles/stats/next-ticket
+        # queries, so a slow/waking DB made the login page hang or
+        # 502 while /api/offline-ping (no DB) answered instantly --
+        # exactly the mismatch that looped the old startup splash.
+        return render_template_string(
+            PAGE,
+            has_permission=has_permission,
+            is_gm=is_gm,
+            error=error,
+            message=message,
+            staff=[], all_staff=[], managers=[], archived_staff=[],
+            staff_report=[], vehicles=[], next_ticket="",
+            scanned_ticket="", prefill_vehicle=None,
+            total_received=0, parked_count=0, delivered_count=0,
+            recent_parked_vehicles=[], short_waiting_active=[],
+            q="",
+            now=datetime.now().strftime("%Y-%m-%dT%H:%M"),
+            emirates=[
+                "Dubai", "Abu Dhabi", "Sharjah", "Ajman",
+                "Umm Al Quwain", "Ras Al Khaimah", "Fujairah",
+                "Saudi Arabia", "Qatar", "Oman", "Bahrain", "Kuwait"
+            ],
+            arabic_countries=[],
+            categories=["Private", "Taxi", "Limousine", "Commercial", "Other"],
+            colors=["White", "Black", "Silver", "Grey", "Red", "Blue",
+                    "Brown", "Gold", "Green", "Other"],
+            guests=["Room Guest", "Visitor", "Restaurant", "Club", "Mall",
+                    "Meeting", "Coffee Shop", "Other"]
+        )
 
     con = database()
     staff = con.execute(
@@ -16468,8 +16503,27 @@ def guest_valuables_photo_api(vehicle_id):
         con.close()
 
 
+def _run_setup_in_background():
+    """V43 root-cause fix: setup() is ~116 idempotent DDL statements,
+    each a Supabase round-trip. Running it at import time blocked
+    the gunicorn worker from binding/serving on every cold start,
+    deploy and restart, so Render returned 502 (seen on Aamir's
+    phone) while the old splash polled and looped. The tables
+    already exist on staging/live and routes self-heal the newer
+    ones, so run setup in a daemon thread and serve immediately;
+    failures are logged, never fatal to startup."""
+    try:
+        setup()
+    except Exception:
+        app.logger.exception("Background setup() failed")
+
+
 if os.environ.get("IPS_SKIP_SETUP", "").strip() != "1":
-    setup()
+    import threading as _threading
+    _threading.Thread(
+        target=_run_setup_in_background,
+        name="ips-setup", daemon=True,
+    ).start()
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=8000, debug=False)

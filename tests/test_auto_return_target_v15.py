@@ -26,12 +26,14 @@ def test_auto_return_uses_explicit_online_target_and_grace_flag():
 
 
 def test_service_worker_never_serves_shell_for_online_return():
-    assert 'url.searchParams.get("ips_online") === "1"' in SW
-    # V42: direct network, no abort/splash re-entry (56s loop fix).
+    # V43: every navigation (incl. ips_online return) goes straight
+    # to the network; no special case, no splash, no race. Only a
+    # rejected fetch falls back to the shell (slow server != offline,
+    # and a server 502 page is shown as-is, never intercepted).
+    assert 'searchParams.get("ips_online")' not in SW
     assert 'return await fetch(req, { cache: "no-store" });' in SW
-    # Online navigations wait for the real response; only a rejected
-    # fetch falls back to the shell (slow server != offline).
-    assert "self.navigator.onLine" in SW
+    assert "Promise.race" not in SW
+    assert "IPS_STARTUP" not in SW
 
 
 def test_dashboard_grace_period_suppresses_bounce_back():
@@ -49,6 +51,6 @@ def test_badge_flips_online_immediately_on_online_event():
 
 
 def test_version_v15():
-    assert "20261221-v42" in SW
-    assert "20261221-v42" in HTML
+    assert "20261221-v43" in SW
+    assert "20261221-v43" in HTML
     assert "same-look-v14" not in SW + HTML
