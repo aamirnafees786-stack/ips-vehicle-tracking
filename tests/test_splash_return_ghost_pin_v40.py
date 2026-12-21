@@ -21,7 +21,7 @@ MANIFEST = (ROOT / "static/manifest.webmanifest").read_text(encoding="utf-8")
 
 
 def test_version_v40_and_real_emoji():
-    assert "20261221-v43" in HTML and "20261221-v43" in SW
+    assert "20261221-v46" in HTML and "20261221-v46" in SW
     assert "20261221-v40" not in HTML and "20261221-v40" not in SW
     assert "🟢" in APP + HTML + JS and "🔴" in APP + HTML + JS
 

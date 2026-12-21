@@ -1061,6 +1061,65 @@ if ("serviceWorker" in navigator) {
 }
 </script>
 """
+        # V45 professional subpages (Aamir: approvals/password-reset
+        # pages normal old version, latest IPS logo colour matching
+        # professional nahi). Plain subpages get the navy brand header
+        # + logo + professional cards/buttons; pages that already have
+        # their own brand header keep it. Dashboard/login ("/") and
+        # print/export pages are untouched.
+        _v45_plain = ("/admin_accounts", "/second_vehicle_approvals",
+                      "/archived_payments", "/archived_vehicles",
+                      "/audit_logs", "/clear_vehicle_data",
+                      "/vehicle_history/", "/edit_vehicle/",
+                      "/vehicle_mulkiya/", "/vehicle_condition/",
+                      "/vehicle_fine_check/")
+        if (request.path != "/" and "ips-v45-professional" not in html
+                and "</head>" in html):
+            _v45_css = """<style id="ips-v45-professional">
+/* V45: latest IPS logo-colour professional look for subpages */
+body.ips-v45-subpage{min-height:100vh;font-family:Arial,sans-serif!important;background:#eef2f6!important;color:#172b3a!important;margin:0!important;padding:14px 12px 30px!important;box-sizing:border-box}
+body.ips-v45-subpage *{box-sizing:border-box}
+.ips-v45-brand{background:#173e5c;color:#fff;padding:16px;display:flex;gap:14px;align-items:center;border-bottom:4px solid #328342;border-radius:18px 18px 0 0;max-width:900px;margin:auto;box-shadow:0 10px 30px rgba(16,43,70,.14)}
+.ips-v45-brand img{width:86px;height:52px;object-fit:contain;background:#fff;border-radius:10px;padding:5px;flex:none}
+.ips-v45-brand .t{font-size:20px;font-weight:800;line-height:1.25}
+.ips-v45-brand .s{font-size:9px;letter-spacing:1.2px;margin-top:5px;opacity:.9}
+body.ips-v45-subpage h1,body.ips-v45-subpage h2{color:#102b46!important;font-size:23px;line-height:1.25}
+body.ips-v45-subpage h3{color:#173e5c!important}
+body.ips-v45-subpage .item,body.ips-v45-subpage .panel,body.ips-v45-subpage .card,body.ips-v45-subpage article{background:#fff!important;border:1px solid #dce6ee!important;border-left:5px solid #328342!important;border-radius:14px!important;padding:16px!important;margin:14px auto!important;box-shadow:0 6px 18px rgba(16,43,70,.08);max-width:900px;overflow-wrap:anywhere}
+body.ips-v45-subpage .wrap{max-width:900px;margin:auto}
+body.ips-v45-subpage input,body.ips-v45-subpage select,body.ips-v45-subpage textarea{width:100%!important;min-height:50px;margin:7px 0!important;padding:12px!important;border:1px solid #c9d8e4!important;border-radius:10px!important;font:inherit;background:#fff;color:#172b3a}
+body.ips-v45-subpage button{min-height:52px;width:100%;margin:9px 0!important;padding:14px!important;border:0!important;border-radius:11px!important;background:#173e5c!important;color:#fff!important;font:inherit;font-weight:800;cursor:pointer}
+body.ips-v45-subpage button.btn-green{background:#246b37!important}
+body.ips-v45-subpage button.btn-red,body.ips-v45-subpage button[style*="b91c1c"]{background:#b32626!important}
+body.ips-v45-subpage button:active{background:#c9ecd4!important;color:#173e5c!important}
+body.ips-v45-subpage table{width:100%;border-collapse:collapse;background:#fff}
+body.ips-v45-subpage th{background:#173e5c!important;color:#fff!important;padding:10px;text-align:left}
+body.ips-v45-subpage td{padding:10px;border-bottom:1px solid #e2eaf1}
+body.ips-v45-subpage a[href="/"]{display:block;max-width:900px;margin:16px auto;padding:15px;border-radius:11px;background:#173e5c;color:#fff!important;font-weight:800;text-align:center;text-decoration:none}
+body.ips-v45-subpage a[href="/"]:active{background:#c9ecd4;color:#173e5c!important}
+.ips-status-pill{display:inline-block;padding:5px 13px;border-radius:999px;font-size:12px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;vertical-align:middle}
+.ips-status-pending{background:#fff3cd;color:#7a5200;border:1px solid #e8c96a}
+.ips-status-approved,.ips-status-active{background:#e3f4e5;color:#14532d;border:1px solid #8fd0a0}
+.ips-status-rejected,.ips-status-disabled{background:#fdecec;color:#7f1d1d;border:1px solid #f2b8b8}
+@media(max-width:800px){body.ips-v45-subpage{padding:10px 8px 26px!important}.ips-v45-brand img{width:72px;height:46px}.ips-v45-brand .t{font-size:18px}}
+</style>"""
+            html = html.replace("</head>", _v45_css + "</head>", 1)
+            # mark subpage body (dashboard PAGE at "/" untouched)
+            if 'class="ips-v45-subpage"' not in html:
+                import re as _re45
+                html = _re45.sub(r"<body(?=[\s>])", '<body class="ips-v45-subpage"', html, count=1)
+                # merge if body already had a class: fix double class attr
+                html = _re45.sub(r'<body class="ips-v45-subpage" class="', '<body class="ips-v45-subpage ', html, count=1)
+            if (request.path.startswith(_v45_plain)
+                    and "brand-header" not in html
+                    and 'class="ips-v45-brand' not in html and "<body" in html):
+                _v45_header = ('<header class="ips-v45-brand brand-header">'
+                    '<img src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo">'
+                    '<div><div class="t">Vehicle Tracking System</div>'
+                    '<div class="s">INTEGRATED PARKING SERVICES \u00b7 UAE</div></div></header>')
+                html = _re45.sub(r"(<body[^>]*>)", r"\1" + _v45_header, html, count=1)
+        if "<head>" in html and "ips-v44-contain" not in html:
+            html = html.replace("<head>", '<head><style id="ips-v44-contain">@media(max-width:800px){body>*{contain:layout paint}table{contain:layout paint}}</style>', 1)
         if "<head>" in html and "ips-critical-navy" not in html:
             html = html.replace("<head>", '<head><style id="ips-critical-navy">html{background:#102b46}body{background:#eef3f7}</style>', 1)
         if "</head>" in html:
@@ -1075,6 +1134,8 @@ if ("serviceWorker" in navigator) {
 (function () {
   // Phase 1: same ONLINE/OFFLINE status badge as the offline shell.
   // Only this badge changes when the internet goes on or off.
+  var existingBadge = document.getElementById("ipsConnectionBadge");
+  if (existingBadge) existingBadge.remove();
   var badge = document.createElement("p");
   badge.innerHTML = '<span id="ipsConnectionBadge" role="status" aria-live="polite" '
     + 'style="display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:999px;'
@@ -1196,7 +1257,11 @@ if ("serviceWorker" in navigator) {
       clearTimeout(timeout);
       checking = false;
     }
-    if (IPS_LOGGED_IN && !inGrace() && (failures >= 2 || (failures >= 1 && !navigator.onLine)) && !redirecting) {
+    /* V44: a slow/heavy dashboard or waking server failing pings
+       while the device is ONLINE must never bounce to the offline
+       PIN shell (that + auto-return cycled the navy splash).
+       Only a genuinely offline device redirects. */
+    if (IPS_LOGGED_IN && !inGrace() && !navigator.onLine && failures >= 1 && !redirecting) {
       redirecting = true;
       window.location.replace("/offline-work-v2");
     }
@@ -1221,6 +1286,24 @@ if ("serviceWorker" in navigator) {
     try { sessionStorage.removeItem("ips_offline_period_v1"); } catch (_) {}
     try { localStorage.removeItem("ips_offline_period_v1"); } catch (_) {}
   });
+  /* V44: heartbeat on EVERY authenticated page (approvals, reports,
+     attendance...), not only the dashboard, so returning to the
+     dashboard never looks like a stale reopen. */
+  if (IPS_LOGGED_IN) {
+    var stampSeen = function () {
+      try { localStorage.setItem("ips_last_seen_v1", String(Date.now())); }
+      catch (_) {}
+    };
+    stampSeen();
+    setInterval(stampSeen, 5000);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) {
+        try { localStorage.removeItem("ips_closed_v1"); } catch (_) {}
+        stampSeen();
+      }
+    });
+    window.addEventListener("pageshow", stampSeen);
+  }
   window.addEventListener("online", checkConnection);
   window.addEventListener("load", checkConnection);
   window.addEventListener("focus", checkConnection);
@@ -1458,6 +1541,18 @@ def verify_logged_in_account():
     if not username:
         return None
 
+    # V44 performance: this DB check ran on EVERY authenticated
+    # request (each page, each asset-adjacent call), adding a
+    # Supabase round-trip before the heavy dashboard queries.
+    # Cache the verified result in the session for 60s; password
+    # change invalidation still applies within a minute, and the
+    # session fingerprint is re-checked on the next DB verify.
+    verified_at = session.get("_verified_at", 0)
+    if (isinstance(verified_at, (int, float))
+            and time.time() - verified_at < 60
+            and session.get("_pw_fp")):
+        return None
+
     con = database()
     try:
         user = con.execute(
@@ -1481,6 +1576,7 @@ def verify_logged_in_account():
                             "message": "Session ended. Please login again."}), 401
         return redirect("/?session=changed")
 
+    session["_verified_at"] = time.time()
     session["role"] = user["role"]
     try:
         permissions = json.loads(user["permissions"] or "{}")
@@ -2355,12 +2451,27 @@ html.ips-auth-blocked #ipsSplash{display:flex!important}</style>
     try { var nav = performance.getEntriesByType("navigation")[0];
       navType = nav ? nav.type : ""; } catch (_) {}
     if (navType === "reload") return;
+    /* V44 root cause: the heartbeat script lived only on the
+       dashboard PAGE, so spending >10s on Approvals/Reports made
+       ips_last_seen_v1 stale and "Back to Dashboard" hit
+       gap > 10000 -> auth-blocked navy splash -> logout -> login,
+       cycling. Internal navigation (same-origin referrer, e.g.
+       Back to Dashboard) and a live tab session are NOT a reopen:
+       they always stay logged in. Reopen = no referrer + closed
+       flag / no tab session. */
+    var internalNav = false;
+    try { internalNav = !!document.referrer &&
+      new URL(document.referrer).origin === window.location.origin; }
+    catch (_) {}
+    if (internalNav) {
+      try { localStorage.removeItem("ips_closed_v1");
+        localStorage.setItem("ips_last_seen_v1", String(Date.now())); }
+      catch (_) {}
+      return;
+    }
     var wasClosed = localStorage.getItem("ips_closed_v1") === "1";
-    var last = parseInt(localStorage.getItem("ips_last_seen_v1") || "0", 10);
-    var gap = last ? Date.now() - last : 0;
     var tabSession = sessionStorage.getItem("ips_tab_session") === "1";
-    if (wasClosed) { goLogin(); return; }
-    if (gap > 10000) { goLogin(); return; }
+    if (wasClosed && !tabSession) { goLogin(); return; }
     if (!tabSession) { goLogin(); return; }
   } catch (e) {
     if (!window.__ipsAuthBlocked) return;
@@ -3816,6 +3927,65 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
  .box,.stat,.user-welcome,.ips-dubai-clock{contain:layout paint}}
 
 
+/* ===== V46 professional logout (Aamir: online application mein
+   logout bhi old version wala hai, latest professional hona chahiye).
+   Menu LOGOUT is a solid red button, tapping it opens a navy IPS
+   logo confirmation card with ONLINE badge, and the logged-out
+   message on the login page is a professional white/green card --
+   no plain pink menu item, no plain green text. Flow/security
+   unchanged: same ipsLogout POST, splash, cache clear, BFCache. */
+.ips-corner-menu-panel>a.ips-menu-logout{
+ background-color:#b32626!important;background-image:none!important;
+ color:#fff!important;text-align:center;font-weight:800;
+ border-radius:11px;padding:14px 13px;margin-top:8px;
+ box-shadow:0 6px 16px rgba(179,38,38,.25)}
+.ips-corner-menu-panel>a.ips-menu-logout:active{
+ background-color:#c9ecd4!important;color:#173e5c!important}
+#ipsLogoutOverlay{position:fixed;inset:0;z-index:3100;display:none;
+ align-items:center;justify-content:center;padding:16px;
+ background:rgba(16,43,70,.55);font-family:Arial,sans-serif}
+#ipsLogoutOverlay.ips-show{display:flex}
+.ips-logout-card{width:min(430px,100%);background:#fff;border-radius:18px;
+ overflow:hidden;box-shadow:0 18px 44px rgba(16,43,70,.35);
+ contain:layout paint}
+.ips-logout-brand{background:#173e5c;color:#fff;padding:16px 18px;
+ display:flex;gap:14px;align-items:center;
+ border-bottom:4px solid #328342}
+.ips-logout-brand img{width:86px;height:52px;object-fit:contain;
+ background:#fff;border-radius:10px;padding:5px;flex:none}
+.ips-logout-brand .t{font-size:20px;font-weight:800;line-height:1.25}
+.ips-logout-brand .s{font-size:9px;letter-spacing:1.2px;margin-top:5px;opacity:.9}
+.ips-logout-body{padding:18px}
+.ips-logout-badge{display:inline-block;background:#246b37;color:#fff;
+ font-weight:800;border-radius:999px;padding:9px 18px;margin:2px 0 12px}
+.ips-logout-body h2{font-size:23px;margin:2px 0 8px;color:#102b46;
+ background:none!important;padding:0!important}
+.ips-logout-body p{line-height:1.55;color:#40566b;margin:6px 0}
+.ips-logout-user{border:1px solid #dce6ee;border-left:5px solid #328342;
+ border-radius:12px;padding:13px 15px;margin:14px 0;background:#fbfdfe;
+ color:#173e5c;font-weight:700;overflow-wrap:anywhere}
+.ips-logout-btn{display:block;width:100%;min-height:52px;margin:11px 0;
+ padding:14px;border:0;border-radius:11px;color:#fff!important;
+ font:inherit;font-weight:800;text-align:center;cursor:pointer}
+#ipsLogoutConfirm{background-color:#b32626!important;background-image:none!important}
+#ipsLogoutCancel{background-color:#173e5c!important;background-image:none!important}
+.ips-logout-btn:active{background-color:#c9ecd4!important;color:#173e5c!important}
+.ips-logout-btn:disabled{opacity:.6}
+.ips-auth-message{display:flex;gap:12px;align-items:flex-start;
+ background:#e8f5e9;border:1px solid #bfe3c8;border-left:5px solid #246b37;
+ border-radius:13px;padding:15px 16px;margin:16px 0;color:#14532d;
+ font-weight:700;line-height:1.5;box-shadow:0 6px 18px rgba(16,43,70,.08)}
+.ips-auth-message .ips-auth-message-icon{flex:none;width:34px;height:34px;
+ border-radius:50%;background:#246b37;color:#fff;display:flex;
+ align-items:center;justify-content:center;font-weight:800}
+.ips-auth-error{display:flex;gap:12px;align-items:flex-start;
+ background:#fdecec;border:1px solid #f3c2c2;border-left:5px solid #b32626;
+ border-radius:13px;padding:15px 16px;margin:16px 0;color:#7f1d1d;
+ font-weight:700;line-height:1.5;box-shadow:0 6px 18px rgba(16,43,70,.08)}
+.ips-auth-error .ips-auth-message-icon{background:#b32626}
+@media(max-width:480px){.ips-logout-brand img{width:72px;height:46px}
+ .ips-logout-brand .t{font-size:18px}.ips-logout-body{padding:16px}}
+
 </style>
 
 </head>
@@ -3829,7 +3999,7 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 <div style="font-size:22px;font-weight:800">Vehicle Tracking System</div>
 <div style="font-size:12px;letter-spacing:1.6px;opacity:.85">INTEGRATED PARKING SERVICES · UAE</div>
 <div class="ips-spinner ips-spinner-large" aria-hidden="true"></div>
-<div style="font-size:15px;font-weight:700">Loading…</div>
+<div id="ipsSplashText" style="font-size:15px;font-weight:700">Loading…</div>
 </div>
 <script>
 (function(){/* V40: splash hard-hides within 2s even if the server is
@@ -3847,6 +4017,21 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
  setTimeout(function(){hide(false);},900);
  setTimeout(function(){hide(true);},2000);})();
 </script>
+<div id="ipsLogoutOverlay" role="dialog" aria-modal="true" aria-labelledby="ipsLogoutTitle" hidden>
+<div class="ips-logout-card">
+<header class="ips-logout-brand"><img src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo">
+<div><div class="t">Vehicle Tracking System</div>
+<div class="s">INTEGRATED PARKING SERVICES · UAE</div></div></header>
+<div class="ips-logout-body">
+<span class="ips-logout-badge">🟢 ONLINE</span>
+<h2 id="ipsLogoutTitle">Logout from IPS?</h2>
+<p>You will be signed out of the online application and returned to the login page. Offline workspace data on this device stays saved.</p>
+{% if session.get('user') %}<div class="ips-logout-user">{{session['user']}} · {{'Admin' if session['role'] in ['admin', 'GM'] else session['role']}}</div>{% endif %}
+<button type="button" id="ipsLogoutConfirm" class="ips-logout-btn">⏻ LOGOUT</button>
+<button type="button" id="ipsLogoutCancel" class="ips-logout-btn">Cancel — Stay Logged In</button>
+</div>
+</div>
+</div>
 <div class="box">
 <header class="brand-header">
 <img src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo">
@@ -3856,8 +4041,8 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 </div>
 </header>
 
-{% if error %}<p id="loginError" style="color:red">{{error}}</p>{% endif %}
-{% if message %}<p style="color:green">{{message}}</p>{% endif %}
+{% if error %}<div id="loginError" class="ips-auth-error" role="alert"><span class="ips-auth-message-icon" aria-hidden="true">!</span><span>{{error}}</span></div>{% endif %}
+{% if message %}<div id="loginMessage" class="ips-auth-message" role="status"><span class="ips-auth-message-icon" aria-hidden="true">✓</span><span>{{message}}</span></div>{% endif %}
 
 {% if not session.get('user') %}
 <form method="POST" action="/" id="loginForm">
@@ -4964,7 +5149,7 @@ function ipsToggleRecordRow(button, rowClass){
           await playIPSNotes([260, 190, 140]);
           let errorBox = document.getElementById("loginError");
           if(!errorBox){
-            errorBox = document.createElement("p");
+            errorBox = document.createElement("div"); errorBox.className = "ips-auth-error";
             errorBox.id = "loginError";
             errorBox.style.color = "red";
             loginForm.parentNode.insertBefore(errorBox, loginForm);
@@ -5057,8 +5242,45 @@ function ipsToggleRecordRow(button, rowClass){
     });
   }
 
+  /* V46 professional logout confirmation: menu LOGOUT opens the
+     navy IPS card; Cancel returns to the dashboard untouched,
+     Logout runs the exact V35 secure logout below. */
+  var ipsLogoutOverlay = document.getElementById("ipsLogoutOverlay");
+  function ipsCloseLogoutConfirm(){
+    if (ipsLogoutOverlay) {
+      ipsLogoutOverlay.classList.remove("ips-show");
+      ipsLogoutOverlay.hidden = true;
+    }
+  }
+  window.addEventListener("pageshow", ipsCloseLogoutConfirm);
+  if (ipsLogoutOverlay) {
+    ipsLogoutOverlay.addEventListener("click", function(event){
+      if (event.target === ipsLogoutOverlay) ipsCloseLogoutConfirm();
+    });
+    var ipsLogoutCancel = document.getElementById("ipsLogoutCancel");
+    if (ipsLogoutCancel) ipsLogoutCancel.addEventListener("click", ipsCloseLogoutConfirm);
+    var ipsLogoutConfirm = document.getElementById("ipsLogoutConfirm");
+    if (ipsLogoutConfirm) ipsLogoutConfirm.addEventListener("click", function(){
+      ipsLogoutConfirm.disabled = true;
+      ipsCloseLogoutConfirm();
+      window.ipsDoLogout();
+    });
+  }
   window.ipsLogout = function(event){
     event.preventDefault();
+    var menu = document.querySelector(".ips-corner-menu");
+    if (menu) menu.open = false;
+    if (ipsLogoutOverlay) {
+      ipsLogoutOverlay.hidden = false;
+      ipsLogoutOverlay.classList.add("ips-show");
+      var confirmBtn = document.getElementById("ipsLogoutConfirm");
+      if (confirmBtn) confirmBtn.disabled = false;
+    } else {
+      window.ipsDoLogout();
+    }
+    return false;
+  };
+  window.ipsDoLogout = function(){
     /* V35: hide the dashboard behind the navy splash immediately,
        so it cannot flash on screen (or in a BFCache snapshot)
        while logout runs. After logout, login page only. */
@@ -5066,6 +5288,8 @@ function ipsToggleRecordRow(button, rowClass){
     document.documentElement.classList.add("ips-auth-blocked");
     var splash = document.getElementById("ipsSplash");
     if (splash) splash.style.display = "flex";
+    var splashText = document.getElementById("ipsSplashText");
+    if (splashText) splashText.textContent = "Logging out securely…";
     // Notify other same-origin IPS tabs before the authenticated session is cleared.
     // The message contains no account or session data; the offline tab only locks
     // decrypted in-memory state and preserves its encrypted vault and pending queue.
@@ -5837,12 +6061,20 @@ def get_next_ticket(con):
     except (ValueError, TypeError):
         number = 1
 
-    while con.execute(
-        "SELECT id FROM vehicles WHERE ticket_number=?",
-        (str(number),)
-    ).fetchone():
-        number += 1
-
+    # V44: one query for the highest numeric ticket at/above the
+    # stored counter instead of one round-trip per taken ticket.
+    try:
+        row = con.execute(
+            "SELECT MAX(CAST(ticket_number AS BIGINT)) AS top FROM vehicles "
+            "WHERE ticket_number ~ '^[0-9]+$' AND CAST(ticket_number AS BIGINT) >= ?",
+            (number,)
+        ).fetchone()
+        if row and row["top"] is not None and int(row["top"]) >= number:
+            # Only skip past a contiguous run is unknowable from MAX;
+            # next free after the highest is always safe/unique.
+            number = int(row["top"]) + 1
+    except Exception:
+        pass
     return str(number)
 
 
@@ -6419,7 +6651,7 @@ def home():
             message = ("Password changed successfully. Login with the NEW "
                        "password; any old saved password will not work.")
         elif request.args.get("logged_out") == "1":
-            message = "Logged out. Please login again."
+            message = "You have been logged out securely. Please login again."
         elif request.args.get("session") == "changed":
             message = ("Your password was changed, so this session ended. "
                        "Please login with the new password.")
@@ -6571,16 +6803,27 @@ def home():
 
     staff_report = []
     if has_permission("view_staff_reports") and has_permission("view_all_vehicles"):
+        # V44: one aggregate pass over vehicles instead of three
+        # correlated subqueries per staff member.
         staff_report = con.execute("""
             SELECT s.name, s.focal_id,
-            (SELECT COUNT(*) FROM vehicles v
-             WHERE v.received_staff_id=s.id AND COALESCE(v.archived,0)=0) AS received_count,
-            (SELECT COUNT(*) FROM vehicles v
-             WHERE v.delivery_operator_staff_id=s.id AND COALESCE(v.archived,0)=0) AS delivered_count,
-            (SELECT COUNT(*) FROM vehicles v
-             WHERE v.received_staff_id=s.id AND COALESCE(v.archived,0)=0
-             AND (v.delivery_time IS NULL OR v.delivery_time='')) AS pending_count
+            COALESCE(r.received_count,0) AS received_count,
+            COALESCE(d.delivered_count,0) AS delivered_count,
+            COALESCE(r.pending_count,0) AS pending_count
             FROM staff s
+            LEFT JOIN (
+              SELECT received_staff_id,
+                     COUNT(*) AS received_count,
+                     SUM(CASE WHEN delivery_time IS NULL OR delivery_time=''
+                              THEN 1 ELSE 0 END) AS pending_count
+              FROM vehicles WHERE COALESCE(archived,0)=0
+              GROUP BY received_staff_id
+            ) r ON r.received_staff_id=s.id
+            LEFT JOIN (
+              SELECT delivery_operator_staff_id, COUNT(*) AS delivered_count
+              FROM vehicles WHERE COALESCE(archived,0)=0
+              GROUP BY delivery_operator_staff_id
+            ) d ON d.delivery_operator_staff_id=s.id
             ORDER BY s.name
         """).fetchall()
 
@@ -6605,11 +6848,16 @@ def home():
                 OR mulkiya_number LIKE ? OR vehicle_model LIKE ?
             )
             ORDER BY id DESC
+            LIMIT 200
         """, tuple(scope_params + ["%" + q + "%"] * 10)).fetchall()
     else:
+        # V44 performance: the dashboard rendered EVERY vehicle row
+        # (SELECT * no limit) on every load -- Back to Dashboard took
+        # 30s+ as records grew. Latest 200 rows; search (q) finds
+        # older records, stats below still count all.
         vehicles = con.execute(
             "SELECT * FROM vehicles WHERE COALESCE(archived,0)=0" + scope_sql +
-            " ORDER BY id DESC",
+            " ORDER BY id DESC LIMIT 200",
             tuple(scope_params)
         ).fetchall()
 
@@ -6654,8 +6902,7 @@ def home():
 
     short_waiting_active = []
     if has_permission("view_all_vehicles"):
-        waiting_table = con.execute("SELECT to_regclass('public.short_time_waiting') AS table_name").fetchone()
-        if waiting_table and waiting_table.get("table_name"):
+        try:
             short_waiting_active = con.execute("""
                 SELECT id, plate_number, plate_code, emirate, guest_name,
                        room_number, parking_location, expected_departure_at
@@ -6664,6 +6911,8 @@ def home():
                 ORDER BY expected_departure_at ASC, id DESC
                 LIMIT 100
             """).fetchall()
+        except Exception:
+            short_waiting_active = []
 
     next_ticket = get_next_ticket(con)
     con.close()
@@ -7393,67 +7642,90 @@ def account_approvals():
     finally:
         con.close()
     return render_template_string(
-        """<!doctype html><html><head>
+        """<!doctype html><html lang="en" style="background:#102b46"><head>
+        <meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>Account Approvals</title>
+        <meta name="theme-color" content="#102b46">
+        <title>Account Approvals | IPS Vehicle Tracking</title>
         <style>
-        body{font-family:Arial;background:#eef2f7;padding:14px;color:#172033}
-        .item{background:white;padding:15px;margin:12px 0;border-radius:10px;overflow-wrap:anywhere}
-        button{padding:11px;background:#075985;color:white;border:0;border-radius:6px;margin:5px}
-        input{padding:10px;max-width:100%}
-        .pending{color:#a16207;font-weight:bold}
-        </style></head><body>
-        <h2>Account Approval Dashboard</h2>
+        html,body{background:#102b46}*{box-sizing:border-box}
+        body{margin:0;padding:16px 12px 30px;font-family:Arial,sans-serif;background:#eef2f6;color:#172b3a}
+        .box{max-width:760px;margin:auto;background:#fff;border-radius:18px;overflow:hidden;box-shadow:0 10px 30px rgba(16,43,70,.14)}
+        .brand-header{background:#173e5c;color:#fff;padding:18px;display:flex;gap:14px;align-items:center;border-bottom:4px solid #328342}
+        .brand-header img{width:86px;height:52px;object-fit:contain;background:#fff;border-radius:10px;padding:5px;flex:none}
+        .brand-title{font-size:20px;font-weight:800;line-height:1.25}
+        .brand-subtitle{font-size:9px;letter-spacing:1.2px;margin-top:5px;opacity:.9}
+        .content{padding:18px}
+        h1{font-size:24px;margin:4px 0 8px;color:#102b46}
+        h2{font-size:20px;margin:26px 0 8px;color:#102b46;border-left:5px solid #328342;padding-left:10px}
+        h3{font-size:18px;margin:0 0 8px;color:#173e5c}
+        p{line-height:1.55;color:#40566b}
+        .item{background:#fbfdfe;border:1px solid #dce6ee;border-left:5px solid #328342;border-radius:14px;padding:16px;margin:14px 0;overflow-wrap:anywhere;box-shadow:0 4px 12px rgba(16,43,70,.06)}
+        .meta{margin:6px 0}.meta b{color:#102b46}
+        .ips-status-pill{display:inline-block;padding:5px 13px;border-radius:999px;font-size:12px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;vertical-align:middle}
+        .ips-status-pending{background:#fff3cd;color:#7a5200;border:1px solid #e8c96a}
+        .ips-status-approved,.ips-status-active{background:#e3f4e5;color:#14532d;border:1px solid #8fd0a0}
+        .ips-status-rejected,.ips-status-disabled{background:#fdecec;color:#7f1d1d;border:1px solid #f2b8b8}
+        input{width:100%;min-height:50px;margin:7px 0;padding:12px;border:1px solid #c9d8e4;border-radius:10px;font:inherit;background:#fff}
+        button,.btn{display:block;width:100%;min-height:52px;margin:11px 0;padding:14px;border:0;border-radius:11px;color:#fff;font:inherit;font-weight:800;text-align:center;text-decoration:none;cursor:pointer}
+        .btn-green{background:#246b37}.btn-red{background:#b32626}.btn-navy{background:#173e5c}
+        button:active,.btn:active{background:#c9ecd4;color:#173e5c}
+        .empty{background:#f2f7fa;border:1px dashed #28669b;border-radius:12px;padding:16px;text-align:center;color:#40566b}
+        </style></head><body><main class="box">
+        <header class="brand-header"><img src="/static/ips_logo.png" alt="Integrated Parking Services IPS Logo">
+        <div><div class="brand-title">Vehicle Tracking System</div>
+        <div class="brand-subtitle">INTEGRATED PARKING SERVICES \u00b7 UAE</div></div></header>
+        <div class="content"><span id="ipsConnectionBadge" class="badge" style="display:inline-flex;padding:9px 18px;border-radius:999px;background:#246b37;color:#fff;font-weight:800;margin:2px 0 14px">🟢 ONLINE</span>
+        <h1>Account Approval Dashboard</h1>
         <p>Only the main GM account can approve or reject registrations.</p>
         {% for a in applications %}
         <section class="item">
-          <h3>{{a['full_name']}}</h3>
-          <p>Username: {{a['username']}}</p>
-          <p>Requested role: {{a['requested_role']}}</p>
-          {% if a['focal_id'] %}<p>Focal ID: {{a['focal_id']}}</p>{% endif %}
-          <p>Status: <span class="pending">{{a['status']}}</span></p>
+          <h3>{{a['full_name']}} <span class="ips-status-pill ips-status-{{a['status']}}">{{a['status']}}</span></h3>
+          <p class="meta"><b>Username:</b> {{a['username']}}</p>
+          <p class="meta"><b>Requested role:</b> {{a['requested_role']}}</p>
+          {% if a['focal_id'] %}<p class="meta"><b>Focal ID:</b> {{a['focal_id']}}</p>{% endif %}
           {% if a['status']=='pending' %}
           <form method="POST" action="/account_approvals/{{a['id']}}/approve"
                 data-confirm="Approve this account registration? The account will become active.">
             <input type="password" name="admin_password" autocomplete="current-password" placeholder="GM account password" required>
-            <button type="submit">Approve Account</button>
+            <button type="submit" class="btn-green">Approve Account</button>
           </form>
           <form method="POST" action="/account_approvals/{{a['id']}}/reject"
                 data-confirm="Reject this account registration?">
             <input type="password" name="admin_password" autocomplete="current-password" placeholder="GM account password" required>
             <input name="review_note" maxlength="300" placeholder="Optional reason">
-            <button type="submit">Reject Application</button>
+            <button type="submit" class="btn-red">Reject Application</button>
           </form>
           {% else %}
-          <p>Reviewed by: {{a['reviewed_by'] or ''}} · {{a['reviewed_at'] or ''}}</p>
-          {% if a['review_note'] %}<p>Note: {{a['review_note']}}</p>{% endif %}
+          <p class="meta"><b>Reviewed by:</b> {{a['reviewed_by'] or ''}} \u00b7 {{a['reviewed_at'] or ''}}</p>
+          {% if a['review_note'] %}<p class="meta"><b>Note:</b> {{a['review_note']}}</p>{% endif %}
           {% endif %}
         </section>
-        {% else %}<p>No registration applications found.</p>{% endfor %}
+        {% else %}<p class="empty">No registration applications found.</p>{% endfor %}
         <h2>Password Reset Requests</h2>
         <p>Staff who forgot their password. Approve by setting a new password for them.</p>
         {% for r in reset_requests %}
         <section class="item">
-          <h3>{{r['username']}}</h3>
-          <p>Role: {{r['requested_role']}} · Status: <span class="pending">{{r['status']}}</span></p>
-          <p>Requested: {{r['requested_at'] or ''}}</p>
+          <h3>{{r['username']}} <span class="ips-status-pill ips-status-{{r['status']}}">{{r['status']}}</span></h3>
+          <p class="meta"><b>Role:</b> {{r['requested_role']}}</p>
+          <p class="meta"><b>Requested:</b> {{r['requested_at'] or ''}}</p>
           {% if r['status']=='pending' %}
           <form method="POST" action="/account_approvals/password-reset/{{r['id']}}">
             <input type="hidden" name="action" value="approve">
             <input type="password" name="new_password" autocomplete="new-password" placeholder="New password for staff (min 8)" minlength="8" required>
             <input type="password" name="admin_password" autocomplete="current-password" placeholder="Admin password" required>
-            <button type="submit">Approve &amp; Set New Password</button>
+            <button type="submit" class="btn-green">Approve &amp; Set New Password</button>
           </form>
           <form method="POST" action="/account_approvals/password-reset/{{r['id']}}">
             <input type="hidden" name="action" value="reject">
             <input type="password" name="admin_password" autocomplete="current-password" placeholder="Admin password" required>
-            <button type="submit">Reject Request</button>
+            <button type="submit" class="btn-red">Reject Request</button>
           </form>
           {% endif %}
         </section>
-        {% else %}<p>No password reset requests.</p>{% endfor %}
-        <p><a href="/">Back to Dashboard</a></p>
-        </body></html>""",
+        {% else %}<p class="empty">No password reset requests.</p>{% endfor %}
+        <a class="btn btn-navy" href="/">Back to Dashboard</a>
+        </div></main></body></html>""",
         applications=applications, reset_requests=reset_requests
     )
 
@@ -14003,7 +14275,7 @@ def clear_vehicle_data():
     <p><a href="/">Cancel / Dashboard</a></p>
     </div></body></html>
     """
-    return render_template_string(page, logs=logs)
+    return render_template_string(page, message=message)
 
 
 def refresh_staff_document_alerts(con, today=None):

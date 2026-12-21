@@ -135,7 +135,7 @@ def test_offline_snapshot_carries_vehicle_record_fields_masked():
 
 
 def test_v7_version_kept_and_safeguards_preserved():
-    assert "20261221-v43" in HTML and "20261221-v43" in SW
+    assert "20261221-v46" in HTML and "20261221-v46" in SW
     assert "same-look-v7" not in HTML and "same-look-v7" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "resetOfflineStorage" in JS  # PIN reset

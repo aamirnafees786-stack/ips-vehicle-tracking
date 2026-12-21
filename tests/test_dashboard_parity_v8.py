@@ -133,13 +133,13 @@ def test_subtle_online_only_tag():
 def test_faster_switch_ping_2s_both_ways():
     assert "setInterval(checkConnection, 2000)" in APP
     assert "failures >= 2" in APP  # flap guard kept
-    assert "failures >= 1 && !navigator.onLine" in APP
+    assert "!navigator.onLine && failures >= 1" in APP  # V44
     assert "window.setInterval(recoverWhenOnline, 1000);" in JS
     assert "ipsAutoReturning" in JS  # single-flight guard kept
 
 
 def test_v8_version_and_safeguards_preserved():
-    assert "20261221-v43" in HTML and "20261221-v43" in SW
+    assert "20261221-v46" in HTML and "20261221-v46" in SW
     assert "same-look-v7" not in HTML and "same-look-v7" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     # patch42 superseded in v30: passkey LOGIN must land on the online

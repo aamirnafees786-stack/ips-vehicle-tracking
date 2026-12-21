@@ -58,7 +58,7 @@ def test_pin_page_no_duplicate_username_short_hint():
 
 def test_faster_auto_switch_and_v7():
     assert "setInterval(checkConnection, 2000)" in APP
-    assert "failures >= 1 && !navigator.onLine" in APP
-    assert "20261221-v43" in HTML and "20261221-v43" in SW
+    assert "!navigator.onLine && failures >= 1" in APP  # V44
+    assert "20261221-v46" in HTML and "20261221-v46" in SW
     assert "same-look-v6" not in HTML and "same-look-v6" not in SW
     assert '"manage_ticket_settings": has_permission("manage_ticket_settings")' in APP

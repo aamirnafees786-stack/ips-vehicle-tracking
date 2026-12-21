@@ -115,7 +115,7 @@ def test_page_isolation_one_feature_at_a_time():
 
 
 def test_v7_version_consistent_and_safeguards_preserved():
-    assert "20261221-v43" in HTML and "20261221-v43" in SW
+    assert "20261221-v46" in HTML and "20261221-v46" in SW
     assert "same-look-v6" not in HTML and "same-look-v6" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "resetOfflineStorage" in JS  # PIN reset

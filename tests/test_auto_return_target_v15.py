@@ -42,7 +42,7 @@ def test_dashboard_grace_period_suppresses_bounce_back():
     assert "inGrace()" in APP
     assert "pingOkOnce = true" in APP
     # Both bounce paths are grace-guarded.
-    assert "if (IPS_LOGGED_IN && !inGrace() && (failures >= 2" in APP  # V41: login page never bounces to PIN
+    assert "if (IPS_LOGGED_IN && !inGrace() && !navigator.onLine" in APP  # V44: slow server online never bounces
     assert "if (redirecting || inGrace()) return;" in APP
 
 
@@ -51,6 +51,6 @@ def test_badge_flips_online_immediately_on_online_event():
 
 
 def test_version_v15():
-    assert "20261221-v43" in SW
-    assert "20261221-v43" in HTML
+    assert "20261221-v46" in SW
+    assert "20261221-v46" in HTML
     assert "same-look-v14" not in SW + HTML

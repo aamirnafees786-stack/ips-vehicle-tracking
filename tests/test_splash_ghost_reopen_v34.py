@@ -30,12 +30,12 @@ def test_ghost_free_phone_transitions():
 def test_reopen_closed_flag_and_reload_stays():
     assert 'ips_closed_v1' in APP
     assert 'navType === "reload"' in APP
-    assert 'if (wasClosed) { goLogin(); return; }' in APP
-    assert 'gap > 10000' in APP
+    assert 'if (wasClosed && !tabSession) { goLogin(); return; }' in APP
+    assert 'internalNav' in APP
     assert 'if (remember)' in APP
     # internal navigation (visible pagehide) does not mark closed
     assert 'wasHidden||document.visibilityState==="hidden"' in APP
 
 def test_version_v34():
-    assert "20261221-v43" in SW and "20261221-v43" in HTML
+    assert "20261221-v46" in SW and "20261221-v46" in HTML
     assert "20261221-v33" not in SW

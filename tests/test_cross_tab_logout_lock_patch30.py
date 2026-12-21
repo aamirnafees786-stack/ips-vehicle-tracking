@@ -11,7 +11,7 @@ HTML = (ROOT / "static/offline-work-v2.html").read_text(encoding="utf-8")
 def logout_function_source():
     tree = ast.parse(APP)
     # ipsLogout is embedded in the application's shared authenticated-page script.
-    start = APP.index("window.ipsLogout = function(event){")
+    start = APP.index("window.ipsDoLogout = function(){")  # V46: ipsLogout opens confirmation, ipsDoLogout is secure logout
     end = APP.index("\n  };", start) + len("\n  };")
     return APP[start:end]
 
@@ -59,5 +59,5 @@ def test_logout_signal_contains_no_username_or_session_identifier():
 
 
 def test_patch30_asset_versions_are_bumped():
-    assert 'offline-work-v2.js?v=20261221-v43' in HTML
-    assert 'offline-work-v2-shell.js?v=20261221-v43' in HTML
+    assert 'offline-work-v2.js?v=20261221-v46' in HTML
+    assert 'offline-work-v2-shell.js?v=20261221-v46' in HTML

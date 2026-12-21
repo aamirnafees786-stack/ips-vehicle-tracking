@@ -1279,6 +1279,18 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 .ips-dubai-clock-time,.ips-dubai-clock-date{text-shadow:none!important;
  font-variant-numeric:tabular-nums}
 @media(max-width:800px){*{text-shadow:none!important}}
+
+/* V46 professional logout/lock parity with online: solid red button */
+.ips-corner-menu-panel .ips-menu-logout,
+#workspace .ips-corner-menu-panel .ips-menu-logout,
+#workspace .ips-corner-menu-panel button.ips-menu-logout{
+ background-color:#b32626!important;background-image:none!important;
+ color:#fff!important;text-align:center;font-weight:800;
+ border-radius:11px;padding:14px 13px;margin-top:8px;
+ box-shadow:0 6px 16px rgba(179,38,38,.25)}
+.ips-corner-menu-panel .ips-menu-logout:active,
+#workspace .ips-corner-menu-panel .ips-menu-logout:active{
+ background-color:#c9ecd4!important;color:#173e5c!important}
 </style>
 </head>
 <body style="background:#102b46">
@@ -2003,8 +2015,8 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261221-v43"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261221-v43"></script>
+<script src="/static/offline-work-v2.js?v=20261221-v46"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261221-v46"></script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>

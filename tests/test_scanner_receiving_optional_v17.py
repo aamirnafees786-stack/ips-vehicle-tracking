@@ -86,7 +86,7 @@ def test_scanner_opens_receiving_with_ticket_prefilled():
 
 
 def test_v17_cache_version():
-    assert "20261221-v43" in HTML
-    assert "20261221-v43" in SW
+    assert "20261221-v46" in HTML
+    assert "20261221-v46" in SW
     assert "20261219-same-look-v18" not in HTML
     assert "20261219-same-look-v18" not in SW

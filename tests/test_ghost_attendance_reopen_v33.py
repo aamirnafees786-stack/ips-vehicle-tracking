@@ -28,7 +28,7 @@ def test_attendance_ensure_is_cached_not_84_queries():
 
 def test_reopen_heartbeat_guard():
     assert "ips_last_seen_v1" in APP
-    assert "gap > 10000" in APP
+    assert "internalNav" in APP  # V44
     assert "pagehide" in APP
     assert "visibilitychange" in APP
     # Remember-me still bypasses; refresh (small gap) stays.
@@ -54,6 +54,6 @@ def test_status_message_wraps_not_truncated():
 
 
 def test_version_v34():
-    assert "20261221-v43" in SW
-    assert "20261221-v43" in HTML
+    assert "20261221-v46" in SW
+    assert "20261221-v46" in HTML
     assert "20261221-v32" not in SW
