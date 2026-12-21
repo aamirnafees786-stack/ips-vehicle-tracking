@@ -1077,6 +1077,10 @@ function setupOptions() {
   if(ticketTypeEl && !ticketTypeEl.dataset.ipsBound){ticketTypeEl.dataset.ipsBound="1";
     ticketTypeEl.addEventListener("change",()=>{const t=$("ticket_number");const without=ticketTypeEl.value!=="with_ticket";t.disabled=without;if(without)t.value="";else if(config().next_ticket&&!t.value)t.value=String(config().next_ticket);});}
 
+  const timeModeEl=$("received_time_mode");
+  if(timeModeEl && !timeModeEl.dataset.ipsBound){timeModeEl.dataset.ipsBound="1";
+    timeModeEl.addEventListener("change",ipsToggleManualReceivingTime);}
+  ipsToggleManualReceivingTime();
   const nowLocal=localDateTime();
   if($("delivery_date")&&!$("delivery_date").value)$("delivery_date").value=nowLocal.slice(0,10);
   if($("delivery_hour")&&$("delivery_hour").value==="")$("delivery_hour").value=nowLocal.slice(11,13);
@@ -2600,6 +2604,14 @@ function resetGuestValuablesDraft() {
   if ($("valuables_receive_items")) $("valuables_receive_items").hidden = true;
 }
 
+function ipsToggleManualReceivingTime(){
+  const mode=$("received_time_mode"), wrap=$("manualReceivingTimeWrap"), input=$("manual_received_time");
+  if(!mode||!wrap||!input) return;
+  const manual=mode.value==="manual";
+  wrap.hidden=!manual; input.required=manual; input.disabled=!manual;
+  if(manual && !input.value){input.value=localDateTime(); input.max=localDateTime();}
+}
+
 async function saveReceiving() {
   if(!permission("operate")) {
     showMessage("You do not have permission to receive vehicles.");
@@ -2619,6 +2631,19 @@ async function saveReceiving() {
   if(ticketType==="with_ticket" && !ticket) {
     showMessage("Please enter the ticket number.");
     return;
+  }
+  // V53: Manual = actual time written on the head-copy ticket when
+  // the valet was busy; Automatic = current time (default).
+  const receivedTimeMode=($("received_time_mode")?.value || "automatic");
+  const manualReceivedTime=($("manual_received_time")?.value || "").trim();
+  let chosenReceivedTime=localDateTime();
+  if(receivedTimeMode==="manual"){
+    if(!manualReceivedTime){showMessage("Please enter the manual receiving date and time from the ticket.");return;}
+    const parsed=new Date(manualReceivedTime);
+    if(!Number.isFinite(parsed.getTime())){showMessage("Manual receiving time is not a valid date and time.");return;}
+    if(parsed.getTime()>Date.now()+5*60000){showMessage("Manual receiving time cannot be in the future.");return;}
+    if(parsed.getTime()<Date.now()-30*86400000){showMessage("Manual receiving time cannot be older than 30 days.");return;}
+    chosenReceivedTime=manualReceivedTime.slice(0,16);
   }
   // V39: no ticket and no guest usually means it is NOT a hotel guest
   // vehicle. Suggest Vehicle Observation instead of receiving it; the
@@ -2669,6 +2694,9 @@ async function saveReceiving() {
     shift:$("shift").value || "Morning",
     guest_type:$("guest_type").value,
     received_staff_id:$("received_staff_id").value || "self",
+    received_time_mode:receivedTimeMode,
+    manual_received_time:receivedTimeMode==="manual" ? chosenReceivedTime : "",
+    received_time:chosenReceivedTime,
     guest_name:$("guest_name").value.trim(),
     room_number:$("room_number").value.trim(),
     guest_contact_country:$("guest_contact_country").value,
@@ -2705,7 +2733,7 @@ async function saveReceiving() {
     room_number:data.room_number,
     guest_contact_number:data.guest_contact_number,
     vehicle_model:data.vehicle_model,
-    received_time:localDateTime(),
+    received_time:chosenReceivedTime,
     received_staff_name:"Offline Entry",
     received_ticket_type:ticketType,
     delivery_time:null,
@@ -2765,7 +2793,12 @@ addQueue("receiving",data,{local_vehicle_id:localId});
   $("payment_reference").value="";
   $("payment_status").value="unpaid";
   $("remarks").value="";
-  showMessage("Vehicle received and saved securely on this device. Sync is pending.");
+  if($("received_time_mode"))$("received_time_mode").value="automatic";
+  if($("manual_received_time"))$("manual_received_time").value="";
+  ipsToggleManualReceivingTime();
+  showMessage(receivedTimeMode==="manual"
+    ? "Vehicle received with manual ticket time "+chosenReceivedTime.replace("T"," ")+" and saved securely on this device. Sync is pending."
+    : "Vehicle received and saved securely on this device. Sync is pending.");
 }
 
 

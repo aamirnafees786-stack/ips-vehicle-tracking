@@ -1603,6 +1603,17 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 <label>Guest Type</label>
 <select id="guest_type"></select>
 
+<label>Receiving Time</label>
+<select id="received_time_mode">
+<option value="automatic" selected>Automatic — time now</option>
+<option value="manual">Manual — time written on ticket</option>
+</select>
+<div id="manualReceivingTimeWrap" hidden>
+<label>Manual Received Date &amp; Time</label>
+<input type="datetime-local" id="manual_received_time">
+</div>
+<p class="small">Adding the vehicle later because you were busy? Select Manual and enter the actual receiving time written on the head-copy ticket. Automatic saves the current time.</p>
+
 <label>Received By / Staff</label>
 <select id="received_staff_id">
 <option value="">Select Staff</option>
@@ -2048,8 +2059,8 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261221-v52"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261221-v52"></script>
+<script src="/static/offline-work-v2.js?v=20261221-v53"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261221-v53"></script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>

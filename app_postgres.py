@@ -272,6 +272,44 @@ ATTENDANCE_SHIFTS = {
 DUBAI_TZ = ZoneInfo("Asia/Dubai")
 
 
+def resolve_receiving_time(mode, manual_value, automatic_value=None):
+    """V53: Automatic (default) or Manual receiving time.
+
+    Busy valet writes the real receiving time on the head-copy ticket
+    and adds the vehicle later (scan/manual); Manual keeps that exact
+    ticket time instead of the later automatic add time. Returns
+    (received_time "YYYY-MM-DDTHH:MM", error_message, is_manual).
+    Manual must be a real Dubai date/time, not in the future (5-minute
+    clock grace) and not older than 30 days.
+    """
+    mode = str(mode or "automatic").strip().lower()
+    if mode in ("", "automatic", "auto"):
+        if automatic_value:
+            return str(automatic_value)[:16], "", False
+        return datetime.now(DUBAI_TZ).strftime("%Y-%m-%dT%H:%M"), "", False
+    if mode != "manual":
+        return "", "Please select Automatic or Manual receiving time.", False
+    raw = str(manual_value or "").strip()
+    if not raw:
+        return "", "Please enter the manual receiving date and time from the ticket.", True
+    parsed = None
+    for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            parsed = datetime.strptime(raw[:19], fmt)
+            break
+        except ValueError:
+            continue
+    if parsed is None:
+        return "", "Manual receiving time is not a valid date and time.", True
+    parsed = parsed.replace(tzinfo=DUBAI_TZ)
+    now = datetime.now(DUBAI_TZ)
+    if parsed > now + timedelta(minutes=5):
+        return "", "Manual receiving time cannot be in the future.", True
+    if parsed < now - timedelta(days=30):
+        return "", "Manual receiving time cannot be older than 30 days.", True
+    return parsed.strftime("%Y-%m-%dT%H:%M"), "", True
+
+
 def attendance_shift_end(work_date, shift_code):
     _label, _start_h, end_h = ATTENDANCE_SHIFTS.get(str(shift_code), ATTENDANCE_SHIFTS["1"])
     base = datetime(work_date.year, work_date.month, work_date.day, tzinfo=DUBAI_TZ)
@@ -4654,8 +4692,29 @@ function toggleReceiveTicket(){
 </select>
 </div>
 <div>
-<label>Received Date & Time</label>
-<p class="small">Date and time will be saved automatically when you receive the vehicle.</p>
+<label>Receiving Time</label>
+<select name="received_time_mode" id="receivedTimeMode" onchange="toggleManualReceivingTime()">
+<option value="automatic" selected>Automatic — time now</option>
+<option value="manual">Manual — time written on ticket</option>
+</select>
+<div id="manualReceivingTimeWrap" hidden>
+<label>Manual Received Date &amp; Time</label>
+<input type="datetime-local" name="manual_received_time" id="manualReceivedTime" disabled>
+</div>
+<p class="small">Adding the vehicle later because you were busy? Select Manual and enter the actual receiving time written on the head-copy ticket. Automatic saves the current time.</p>
+<script>
+function toggleManualReceivingTime(){
+    const manual=document.getElementById("receivedTimeMode").value==="manual";
+    const wrap=document.getElementById("manualReceivingTimeWrap");
+    const input=document.getElementById("manualReceivedTime");
+    wrap.hidden=!manual; input.required=manual; input.disabled=!manual;
+    if(manual && !input.value){
+        const d=new Date(), pad=n=>String(n).padStart(2,"0");
+        input.value=d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())+"T"+pad(d.getHours())+":"+pad(d.getMinutes());
+        input.max=input.value;
+    }
+}
+</script>
 </div>
 <div>
 <label>Guest Name (Optional)</label>
@@ -9892,7 +9951,12 @@ def receive():
         if room_error:
             return room_error, 409
 
-        received_time = datetime.now().strftime("%Y-%m-%dT%H:%M")
+        received_time, receiving_time_error, receiving_time_manual = resolve_receiving_time(
+            request.form.get("received_time_mode", "automatic"),
+            request.form.get("manual_received_time", ""))
+        if receiving_time_error:
+            audit_vehicle_operation_attempt("vehicle_receive", "failed", details={"reason": "invalid_manual_receiving_time"})
+            return receiving_time_error + " <a href='/'>Back</a>", 400
         staff_name = staff["name"] if staff else "Self-Parked by Guest"
         received_by_type = "staff" if staff else "self"
 
@@ -9996,7 +10060,7 @@ def receive():
                 session.get("user", "")
             ))
 
-        write_audit_log(con, "vehicle_receive", "success", target_type="vehicle", target_id=vehicle["id"] if vehicle else None, details={"ticket_type": ticket_type, "received_by_type": received_by_type,
+        write_audit_log(con, "vehicle_receive", "success", target_type="vehicle", target_id=vehicle["id"] if vehicle else None, details={"ticket_type": ticket_type, "received_by_type": received_by_type, "received_time": received_time, "receiving_time_mode": "manual" if receiving_time_manual else "automatic",
                                                                  "payment": {"amount": payment_amount, "method": payment_method,
                                                                              "reference": payment_reference, "status": payment_status}})
 
@@ -15046,7 +15110,15 @@ def offline_sync_api():
             vehicle_issue_details = str(data.get("vehicle_issue_details") or "").strip()[:300]
 
             _qa = _queued_at()
-            received_time = (_qa.astimezone(ZoneInfo("Asia/Dubai")).strftime("%Y-%m-%dT%H:%M") if _qa else datetime.now().strftime("%Y-%m-%dT%H:%M"))
+            _automatic = (_qa.astimezone(ZoneInfo("Asia/Dubai")).strftime("%Y-%m-%dT%H:%M") if _qa else datetime.now(DUBAI_TZ).strftime("%Y-%m-%dT%H:%M"))
+            # V53: manual ticket time survives sync exactly; automatic
+            # keeps the queued (offline add) time as before.
+            received_time, receiving_time_error, receiving_time_manual = resolve_receiving_time(
+                data.get("received_time_mode", "automatic"),
+                data.get("manual_received_time") or data.get("received_time"),
+                automatic_value=_automatic)
+            if receiving_time_error:
+                return save_conflict(receiving_time_error)
             staff_name = staff["name"] if staff else "Self-Parked by Guest"
             received_by_type = "staff" if staff else "self"
 
@@ -15237,7 +15309,8 @@ def offline_sync_api():
                 payment_method, payment_reference, payment_status, username
             ))
             write_audit_log(con, "vehicle_receive_offline_sync", "success", "vehicle", vehicle["id"],
-                            {"operation_id": operation_id, "payment": {
+                            {"operation_id": operation_id, "received_time": received_time,
+                             "receiving_time_mode": "manual" if receiving_time_manual else "automatic", "payment": {
                                 "amount": payment_amount, "method": payment_method,
                                 "reference": payment_reference, "status": payment_status}})
 

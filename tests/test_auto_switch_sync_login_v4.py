@@ -68,7 +68,7 @@ def test_amir_fake_account_does_not_interfere_and_v5():
     # fake 'Amir' vault is a separate record and is never auto-used.
     assert "prefillLockUsername" in JS
     assert "ips-username-readonly" in JS or "ips-username-readonly" in HTML
-    assert "20261221-v52" in HTML
-    assert "20261221-v52" in SW
+    assert "20261221-v53" in HTML
+    assert "20261221-v53" in SW
     assert "same-look-v6" not in HTML and "same-look-v6" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41 preserved

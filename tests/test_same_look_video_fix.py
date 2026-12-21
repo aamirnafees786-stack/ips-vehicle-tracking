@@ -76,9 +76,9 @@ def test_secure_lock_and_badge_behavior_preserved():
 
 
 def test_cache_and_asset_versions_bumped_together():
-    assert "ips-offline-v2-shell-20261221-v52" in SW
-    assert "offline-work-v2.js?v=20261221-v52" in HTML
-    assert "offline-work-v2-shell.js?v=20261221-v52" in HTML
-    assert "v=20261221-v52" in SW
+    assert "ips-offline-v2-shell-20261221-v53" in SW
+    assert "offline-work-v2.js?v=20261221-v53" in HTML
+    assert "offline-work-v2-shell.js?v=20261221-v53" in HTML
+    assert "v=20261221-v53" in SW
     assert "20261219-all-phases" not in HTML
     assert "20261219-all-phases" not in SW
