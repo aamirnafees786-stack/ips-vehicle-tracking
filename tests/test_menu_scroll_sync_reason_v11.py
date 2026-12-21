@@ -66,7 +66,7 @@ def test_badge_and_banner_open_pending_sync():
 
 
 def test_v11_version_bump():
-    assert "20261221-v53" in HTML
-    assert "ips-offline-v2-shell-20261221-v53" in SW
+    assert "20261222-v55" in HTML
+    assert "ips-offline-v2-shell-20261222-v55" in SW
     assert "same-look-v10" not in HTML
     assert "same-look-v10" not in SW

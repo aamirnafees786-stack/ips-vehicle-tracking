@@ -105,6 +105,11 @@ function buildOfflineCornerMenu(canPermission, cfg) {
   items.push(`<button type="button" class="menu-link" id="menuFingerprintBtn"${fingerprintWasHidden ? " hidden" : ""}>ENABLE FINGERPRINT UNLOCK</button>`);
   items.push("<hr>");
   items.push('<a href="/" id="menuOnlineBtn">BACK TO ONLINE IPS</a>');
+  // V55 (Aamir): admin clear data logout se upar menu mein aaye,
+  // audit history bhi menu mein ho; select par next page + back.
+  jump("ADMIN: CLEAR OLD VEHICLE DATA", "offlineClearVehicleDataSection", can("clear_old_data"));
+  jump("ADMIN: VIEW AUDIT HISTORY", "phase11AuditHistorySection",
+    isGm || role === "IPS Area Manager");
   items.push('<button type="button" class="menu-link ips-menu-logout" id="menuLockBtn">⏻ LOCK</button>');
   panel.innerHTML = items.join("\n");
 
@@ -115,6 +120,15 @@ function buildOfflineCornerMenu(canPermission, cfg) {
       const menu = document.getElementById("offlineCornerMenu");
       if (menu) menu.open = false;
       if (window.IPSOfflineShell && window.IPSOfflineShell.unlockMenuScroll) window.IPSOfflineShell.unlockMenuScroll(false);
+      if (!target) {
+        /* V54: missing section must not leave Processing spinning. */
+        const overlay = document.getElementById("ipsProcessingOverlay");
+        if (overlay) overlay.classList.remove("ips-show");
+        window.clearTimeout(window.__ipsOverlayTimer);
+        btn.classList.remove("ips-tap-processing");
+        btn.removeAttribute("aria-busy");
+        btn.querySelectorAll(":scope > .ips-spinner").forEach(sp => sp.remove());
+      }
       if (target) {
         // Menu item is permission-gated when built; never leave its
         // section hidden by a gate mismatch (V21 menu navigation).

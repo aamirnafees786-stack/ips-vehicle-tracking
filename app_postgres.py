@@ -4452,6 +4452,8 @@ Remember me on this device</label>
 {% endif %}
 <hr>
 <a href="/offline-work-v2">IPS WORKSPACE</a>
+{% if has_permission('clear_old_data') %}<a href="/clear_vehicle_data">ADMIN: CLEAR OLD VEHICLE DATA</a>{% endif %}
+{% if is_gm() or session.get('role') == 'IPS Area Manager' %}<a href="/audit_logs">ADMIN: VIEW AUDIT HISTORY</a>{% endif %}
 <a href="/logout" class="ips-menu-logout" onclick="return ipsLogout(event)">⏻ LOGOUT</a>
 </div>
 </details>
@@ -4476,6 +4478,14 @@ Remember me on this device</label>
  box-shadow:0 6px 18px rgba(16,43,70,.08)}
 .box.ips-page-mode .ips-page-target>h3:first-child,.box.ips-page-mode .ips-page-target>h3{
  color:#102b46;font-size:20px;margin-top:2px}
+/* V54 Active Short-Time Waiting own page: navy table head, white text,
+   navy register button (solid colours, no ghost). */
+.ips-short-waiting-panel th{background:#173e5c!important;color:#fff!important;white-space:nowrap}
+.ips-short-waiting-panel td{color:#24384c}
+.ips-short-waiting-register{display:block;margin:14px 0 2px;padding:14px;
+ border-radius:11px;background:#173e5c;color:#fff!important;font-weight:800;
+ font-size:15px;text-align:center;text-decoration:none}
+.ips-short-waiting-register:active{background:#c9ecd4;color:#173e5c!important}
 </style>
 <script>
 /* V51: menu section = its own page, never a scroll down the dashboard. */
@@ -4484,6 +4494,23 @@ var IPS_PAGE_SECTION_IDS = ["ips-ticket-settings","ips-staff-report",
   "ips-manager-management","ips-quick-links",
   "ips-short-waiting-dashboard-panel","ips-dashboard-search"];
 var ipsPageMoved = null;
+/* V54: a menu tap must never leave Processing spinning. The Active
+   Short-Time Waiting panel used to render only when vehicles were
+   waiting, so with none waiting the tap found no target, returned
+   true, menu stayed open and the daira kept processing with no
+   next page (Aamir). Panel now always renders (empty state), and
+   any missing target closes the menu, stops the spinner and
+   stays put instead of processing forever. */
+function ipsStopProcessing() {
+  var o = document.getElementById("ipsProcessingOverlay");
+  if (o) o.classList.remove("ips-show");
+  window.clearTimeout(window.__ipsOverlayTimer);
+  document.querySelectorAll(".ips-tap-processing").forEach(function (el) {
+    el.classList.remove("ips-tap-processing");
+    el.removeAttribute("aria-busy");
+  });
+  document.querySelectorAll(".ips-corner-menu .ips-spinner").forEach(function (sp) { sp.remove(); });
+}
 function ipsRestoreDashboardPage() {
   if (!ipsPageMoved) return;
   var node = ipsPageMoved.node, marker = ipsPageMoved.marker;
@@ -4497,16 +4524,17 @@ function ipsRestoreDashboardPage() {
   ipsPageMoved = null;
 }
 function ipsCloseDashboardPage() {
+  ipsStopProcessing();
   ipsRestoreDashboardPage();
   try { history.pushState(null, "", window.location.pathname + window.location.search); } catch (_) {}
   window.scrollTo(0, 0);
   return false;
 }
 function ipsOpenDashboardSection(sectionId) {
-  const target = document.getElementById(sectionId);
-  if (!target) return true;
   const menu = document.querySelector('.ips-corner-menu');
   if (menu) menu.open = false;
+  const target = document.getElementById(sectionId);
+  if (!target) { ipsStopProcessing(); return false; }
   if (IPS_PAGE_SECTION_IDS.indexOf(sectionId) === -1) {
     const hiddenSection = target.closest('[data-ips-secondary-section]');
     if (hiddenSection) hiddenSection.hidden = false;
@@ -4534,6 +4562,7 @@ function ipsOpenDashboardSection(sectionId) {
   ipsPageMoved = {node: node, marker: marker};
   try { history.pushState(null, "", "#" + sectionId); } catch (_) {}
   window.scrollTo(0, 0);
+  ipsStopProcessing();
   return false;
 }
 window.addEventListener("popstate", function () {
@@ -4551,13 +4580,13 @@ document.addEventListener("DOMContentLoaded", function () {
 <div class="stat">Currently Parked<strong>{{parked_count}}</strong></div>
 <div class="stat">Total Delivered<strong>{{delivered_count}}</strong></div>
 </div>
-{% if has_permission('view_all_vehicles') and short_waiting_active %}
+{% if has_permission('view_all_vehicles') %}
 <div id="ips-short-waiting-dashboard-panel" hidden data-ips-secondary-section>
 <section class="ips-short-waiting-panel">
   <h3>Active Short-Time Waiting <span>({{short_waiting_active|length}})</span></h3>
   <div class="tablewrap"><table><tr><th>Plate</th><th>Guest / Room</th><th>Location</th><th>Expected Departure</th><th>Status</th></tr>
-  {% for w in short_waiting_active %}<tr><td>{{w['plate_number']}} {{w['plate_code'] or ''}}<br>{{w['emirate'] or ''}}</td><td>{{w['guest_name'] or '-'}} / {{w['room_number'] or '-'}}</td><td>{{w['parking_location'] or '-'}}</td><td>{{w['expected_departure_at']}}</td><td>ACTIVE</td></tr>{% endfor %}
-  </table></div><p><a href="/short_time_waiting">Open Short-Time Waiting Register</a></p>
+  {% for w in short_waiting_active %}<tr><td>{{w['plate_number']}} {{w['plate_code'] or ''}}<br>{{w['emirate'] or ''}}</td><td>{{w['guest_name'] or '-'}} / {{w['room_number'] or '-'}}</td><td>{{w['parking_location'] or '-'}}</td><td>{{w['expected_departure_at']}}</td><td>ACTIVE</td></tr>{% else %}<tr><td colspan="5">No active short-time waiting vehicles.</td></tr>{% endfor %}
+  </table></div><p><a class="ips-short-waiting-register" href="/short_time_waiting">Open Short-Time Waiting Register</a></p>
 </section>
 </div>
 {% endif %}
@@ -5092,8 +5121,6 @@ async function readTicketDocument(){
 <button>Save Ticket Number</button>
 </form>
 
-{% if has_permission('clear_old_data') %}<p><a href="/clear_vehicle_data">ADMIN: CLEAR OLD VEHICLE DATA</a></p>{% endif %}
-{% if is_gm() or session.get('role') == 'IPS Area Manager' %}<p><a href="/audit_logs">ADMIN: VIEW AUDIT HISTORY</a></p>{% endif %}
 </div>
 {% endif %}
 {% if has_permission('manage_staff') %}
@@ -14585,12 +14612,14 @@ def audit_logs():
     body{font-family:Arial;background:#eef2f7;padding:12px}
     .wrap{max-width:1100px;margin:auto;background:white;padding:16px;border-radius:10px}
     .table-wrap{overflow-x:auto}
-    table{border-collapse:collapse;width:100%;font-size:13px}
+    table{border-collapse:collapse;width:100%;min-width:820px;font-size:13px}
+    th{white-space:nowrap}
     th,td{padding:9px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}
     th{background:#102b46;color:white}
     pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:300px}
     </style></head><body><div class="wrap">
-    <h2>IPS Audit History</h2>
+    <p><a href="/">← Back to Dashboard</a></p>
+    <h2>ADMIN: VIEW AUDIT HISTORY</h2>
     <p>Latest 200 recorded events. Read-only view.</p>
     <div class="table-wrap"><table>
     <tr><th>ID / Time</th><th>User / Role</th><th>Action</th>
@@ -14608,7 +14637,7 @@ def audit_logs():
     <tr><td colspan="6">No audit records found.</td></tr>
     {% endfor %}
     </table></div>
-    <p><a href="/">Back to Dashboard</a></p>
+    <p><a href="/">← Back to Dashboard</a></p>
     </div></body></html>
     """
     return render_template_string(page, logs=logs)
@@ -14640,9 +14669,16 @@ def clear_vehicle_data():
             con.commit()
             con.close()
             return """
+            <!DOCTYPE html><html><head>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Clear Old Vehicle Data</title></head>
+            <body style="font-family:Arial;background:#eef2f7;padding:15px">
+            <div class="card">
+            <p><a href="/">← Back to Dashboard</a></p>
             <h2>Vehicle records cleared successfully.</h2>
             <p>Admin and staff accounts were preserved.</p>
-            <a href="/">Back to Dashboard</a>
+            <p><a href="/">← Back to Dashboard</a></p>
+            </div></body></html>
             """
         con.close()
 
@@ -14651,11 +14687,12 @@ def clear_vehicle_data():
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Clear Vehicle Data</title></head>
     <body style="font-family:Arial;background:#eef2f7;padding:15px">
-    <div style="background:white;padding:18px;border-radius:10px;max-width:500px;margin:auto">
-    <h2>Clear Old Vehicle Data</h2>
+    <div class="card" style="background:white;padding:18px;border-radius:10px;max-width:500px;margin:auto">
+    <p><a href="/">← Back to Dashboard</a></p>
+    <h2>ADMIN: CLEAR OLD VEHICLE DATA</h2>
     <p>This will permanently delete vehicle records only. Staff accounts,
     admin account and settings will remain.</p>
-    <p style="color:red"><b>This action cannot be undone from the app.</b></p>
+    <p style="color:#7f1d1d;background:#fdecec;border:1px solid #f2b8b8;border-radius:10px;padding:12px"><b>This action cannot be undone from the app.</b></p>
     <p style="color:red">{{message}}</p>
     <form method="POST">
     <label>Enter Admin Password</label>
@@ -14664,10 +14701,10 @@ def clear_vehicle_data():
     <label>Type CLEAR VEHICLES to confirm</label>
     <input name="confirmation" required
     style="box-sizing:border-box;width:100%;padding:12px;margin:8px 0">
-    <button style="width:100%;padding:13px;background:#b91c1c;color:white;border:0">
+    <button class="btn-red" style="width:100%;padding:13px;background:#b91c1c;color:white;border:0">
     CONFIRM CLEAR VEHICLE DATA</button>
     </form>
-    <p><a href="/">Cancel / Dashboard</a></p>
+    <p><a href="/">← Back to Dashboard</a></p>
     </div></body></html>
     """
     return render_template_string(page, message=message)

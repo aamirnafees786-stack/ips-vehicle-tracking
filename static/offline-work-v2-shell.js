@@ -94,7 +94,8 @@ function setupShell() {
     phase5NotificationsSection:"management",phase5ApprovalsSection:"management",
     phase5StaffManagementSection:"management",phase7StaffDocumentsSection:"management",
     phase10StaffActivitySection:"management",phase11AuditHistorySection:"management",
-    phase5ManagerManagementSection:"management",onlineOnlyBoundariesSection:"management",offlineQuickLinksSection:"management"
+    phase5ManagerManagementSection:"management",onlineOnlyBoundariesSection:"management",offlineQuickLinksSection:"management",
+    offlineClearVehicleDataSection:"management",offlineTicketSettingsSection:"management"
   };
   Object.entries(pageBySectionId).forEach(([id,page])=>move($(id),page));
   // Sweep: no feature section may be left stacked outside a shell page.
@@ -172,6 +173,7 @@ function setupShell() {
   setHidden("phase7StaffDocumentsSection",has("view_staff_documents")||has("manage_staff")||has("view_staff_reports"));
   setHidden("phase10StaffActivitySection",has("view_staff_activity")||has("manage_staff")||has("view_staff_reports"));
   setHidden("phase11AuditHistorySection",has("is_gm")||has("view_audit")||roleNow==="IPS Area Manager");
+  setHidden("offlineClearVehicleDataSection",has("clear_old_data"));
   setHidden("phase14GuestCheckoutHistorySection",has("guest_checkout")||has("view_all_vehicles"));
   setHidden("phase15PlateScannerSection",has("search_vehicles")||has("view_all_vehicles")||has("use_photo_plate_scanner"));
   setHidden("phase13VehicleTimelineSection",has("view_all_vehicles")||has("view_vehicle_records"));
@@ -217,6 +219,10 @@ function setupShell() {
     const quick=$("offlineQuickActions");
     if(quick) quick.style.display = (id==="dashboard" && !pages.dashboard.hasAttribute("data-focus")) ? "" : "none";
     document.body.dataset.ipsPage=id;
+    /* V54: opening a page stops Processing — daira kabhi atka na rahe. */
+    const overlay=$("ipsProcessingOverlay");
+    if(overlay) overlay.classList.remove("ips-show");
+    window.clearTimeout(window.__ipsOverlayTimer);
     // Back-to-Scanner belongs only to a scanner-started search; it
     // must never sit on the dashboard itself.
     const backScanner=$("backToScannerButton");
@@ -281,11 +287,21 @@ function setupShell() {
   // permission-gate mismatch must not leave the target hidden.
   document.addEventListener("click",event=>{
     const btn=event.target.closest?.("[data-jump]"); if(!btn) return;
-    const target=$(btn.getAttribute("data-jump")); if(!target) return;
-    const page=target.closest(".ips-v2-page");
+    const target=$(btn.getAttribute("data-jump"));
+    const page=target ? target.closest(".ips-v2-page") : null;
     const menu=$("offlineCornerMenu");
     if(menu) menu.open=false;
     unlockMenuScroll(false);
+    if(!target || !page){
+      /* V54: no target = no stuck Processing, menu band, wahi page. */
+      const overlay=$("ipsProcessingOverlay");
+      if(overlay) overlay.classList.remove("ips-show");
+      window.clearTimeout(window.__ipsOverlayTimer);
+      btn.classList.remove("ips-tap-processing");
+      btn.removeAttribute("aria-busy");
+      btn.querySelectorAll(":scope > .ips-spinner").forEach(sp=>sp.remove());
+      return;
+    }
     if(page){
       let child=target;
       while(child && child.parentElement!==page) child=child.parentElement;

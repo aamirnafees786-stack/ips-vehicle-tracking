@@ -16,7 +16,7 @@ SW = (ROOT / "static/service-worker.js").read_text(encoding="utf-8")
 
 
 def test_version_v38():
-    assert "20261221-v53" in HTML and "20261221-v53" in SW
+    assert "20261222-v55" in HTML and "20261222-v55" in SW
     assert "20261221-v37" not in HTML and "20261221-v37" not in SW
 
 

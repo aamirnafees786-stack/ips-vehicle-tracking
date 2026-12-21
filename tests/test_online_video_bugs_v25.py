@@ -28,8 +28,12 @@ def test_admin_links_gated_by_route_permission():
     # Valet has manage_ticket_settings but NOT clear_old_data; the
     # ADMIN links must follow their own route gates, not the section.
     assert "{% if has_permission('clear_old_data') %}" in APP
+    # V55: both ADMIN links moved from the ticket-settings page into
+    # the corner menu directly above LOGOUT, same route gates.
     assert ('{% if is_gm() or session.get(\'role\') == \'IPS Area Manager\' %}'
-            '<p><a href="/audit_logs">') in APP
+            '<a href="/audit_logs">ADMIN: VIEW AUDIT HISTORY</a>') in APP
+    assert ('{% if has_permission(\'clear_old_data\') %}'
+            '<a href="/clear_vehicle_data">ADMIN: CLEAR OLD VEHICLE DATA</a>') in APP
     # Ticket settings stay available to valet (next-ticket is a valet
     # job and the offline menu mirrors this same permission).
     valet = APP.split('"Valet Staff": {')[1].split("},")[0]

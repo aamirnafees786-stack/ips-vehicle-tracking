@@ -2016,6 +2016,16 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 <p>Changing the next ticket number is available when online. Open the online application, then menu &rarr; TICKET NUMBER SETTINGS. Offline receiving keeps using the saved number above.</p>
 </section>
 
+<section class="section" id="offlineClearVehicleDataSection" hidden>
+<h3>ADMIN: CLEAR OLD VEHICLE DATA</h3>
+<p><span class="ips-online-only-note" role="status">Available when online</span></p>
+<p>Clearing old vehicle data permanently deletes vehicle records on the server, so it can only be done online with the Admin password and confirmation. Nothing is deleted from this offline workspace.</p>
+<p>When internet is on, open the online application, then menu &rarr; ADMIN: CLEAR OLD VEHICLE DATA (above LOGOUT).</p>
+<div class="ips-online-services">
+<a data-online-only href="/clear_vehicle_data">Open Clear Old Vehicle Data</a>
+</div>
+</section>
+
 <section class="section" id="phase5ManagerManagementSection" hidden>
 <h3>Manager Management</h3>
 <p>Only GM and IPS Area Manager accounts can queue these changes. Existing role limits and permission rules are rechecked on the server. Account passwords are requested only during online sync and are never stored in the offline vault.</p>
@@ -2059,8 +2069,8 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261221-v53"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261221-v53"></script>
+<script src="/static/offline-work-v2.js?v=20261222-v55"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261222-v55"></script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>

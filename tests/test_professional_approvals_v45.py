@@ -9,7 +9,7 @@ SW=(ROOT/"static/service-worker.js").read_text(encoding="utf-8")
 APPROVALS=APP[APP.index('def account_approvals():'):APP.index('@app.route("/account_approvals/<int:registration_id>/approve"')]
 
 def test_version_v45_emoji():
-    assert "20261221-v53" in HTML and "20261221-v53" in SW
+    assert "20261222-v55" in HTML and "20261222-v55" in SW
     assert "20261221-v44" not in HTML and "20261221-v44" not in SW
     assert "🟢" in APP and "🔴" in APP
 

@@ -42,7 +42,7 @@ def _load_app():
 
 
 def test_version_v53_emoji():
-    assert "20261221-v53" in HTML and "20261221-v53" in SW
+    assert "20261222-v55" in HTML and "20261222-v55" in SW
     assert "🟢 ONLINE" in APP and "🔴 OFFLINE" in APP
 
 
