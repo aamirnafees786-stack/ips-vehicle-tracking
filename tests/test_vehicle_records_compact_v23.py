@@ -49,8 +49,8 @@ def test_desktop_unchanged_and_v23_cache():
     # Desktop wide online table rules still present outside phone query.
     assert ".ips-vehicle-records-table{overflow-x:auto" in HTML
     assert ".ips-vehicle-records-table table{width:100%;min-width:1120px" in HTML
-    assert "20261222-v57" in HTML
-    assert "ips-offline-v2-shell-20261222-v57" in SW
+    assert "20261222-v58" in HTML
+    assert "ips-offline-v2-shell-20261222-v58" in SW
     assert "same-look-v22" not in HTML and "same-look-v22" not in SW
     assert "🟢 ONLINE" in JS and "🔴 OFFLINE" in JS
     assert "\\uD83D" not in HTML and "\\uD83D" not in JS

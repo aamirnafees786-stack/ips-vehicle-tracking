@@ -51,6 +51,6 @@ def test_badge_flips_online_immediately_on_online_event():
 
 
 def test_version_v15():
-    assert "20261222-v57" in SW
-    assert "20261222-v57" in HTML
+    assert "20261222-v58" in SW
+    assert "20261222-v58" in HTML
     assert "same-look-v14" not in SW + HTML

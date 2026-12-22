@@ -48,7 +48,7 @@ function buildOfflineCornerMenu(canPermission, cfg) {
   if (!panel) return;
   const can = name => typeof canPermission === "function" && !!canPermission(name);
   const role = (cfg && cfg.role) || "";
-  const isGm = can("is_gm");
+  const isGm = can("is_gm") || ["admin","GM"].includes(role);
   const fingerprintWasHidden = (() => {
     const b = document.getElementById("menuFingerprintBtn");
     return !b || b.hidden;
@@ -107,7 +107,8 @@ function buildOfflineCornerMenu(canPermission, cfg) {
   items.push('<a href="/" id="menuOnlineBtn">BACK TO ONLINE IPS</a>');
   // V55 (Aamir): admin clear data logout se upar menu mein aaye,
   // audit history bhi menu mein ho; select par next page + back.
-  jump("ADMIN: CLEAR OLD VEHICLE DATA", "offlineClearVehicleDataSection", can("clear_old_data"));
+  jump("ADMIN: CLEAR OLD VEHICLE DATA", "offlineClearVehicleDataSection",
+    can("clear_old_data") || ["admin","GM","IPS Area Manager"].includes(role));
   jump("ADMIN: VIEW AUDIT HISTORY", "phase11AuditHistorySection",
     isGm || role === "IPS Area Manager");
   items.push('<button type="button" class="menu-link ips-menu-logout" id="menuLockBtn">⏻ LOCK</button>');

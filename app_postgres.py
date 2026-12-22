@@ -1390,7 +1390,7 @@ body.ips-v45-subpage .header{border:1px solid #102b46;
 </style>"""
             html = html.replace("</head>", _v52_css + "</head>", 1)
         if "<head>" in html and "ips-v44-contain" not in html:
-            html = html.replace("<head>", '<head><style id="ips-v44-contain">@media(max-width:800px){body>*{contain:layout paint}table{contain:layout paint}}</style>', 1)
+            html = html.replace("<head>", '<head><style id="ips-v44-contain">@media(max-width:800px){table{contain:layout paint}}</style>', 1)
         if "<head>" in html and "ips-critical-navy" not in html:
             html = html.replace("<head>", '<head><style id="ips-critical-navy">html{background:#102b46}body{background:#eef3f7}</style>', 1)
         if "</head>" in html:
@@ -4174,7 +4174,7 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
  .ips-corner-menu-panel>a,.ips-corner-menu-panel button.menu-link{
   contain:layout paint}
  #ips-notification-bell{box-shadow:none!important}
- .box,.stat,.user-welcome,.ips-dubai-clock,.brand-header,
+ .stat,.user-welcome,.ips-dubai-clock,.brand-header,
  .tablewrap,.ips-quick-card{contain:layout paint}
  #ipsProcessingOverlay{background:rgba(16,43,70,.45)!important;
   backdrop-filter:none!important}
@@ -4211,8 +4211,36 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 .ips-dubai-clock-time,.ips-dubai-clock-date{text-shadow:none!important;
  font-variant-numeric:tabular-nums}
 @media(max-width:800px){*{text-shadow:none!important}
- .box,.stat,.user-welcome,.ips-dubai-clock{contain:layout paint}}
+ .stat,.user-welcome,.ips-dubai-clock{contain:layout paint}}
 
+
+
+/* ===== V58 ghost/menu online (Aamir video): menu white but ghost
+   double while scrolling. Root cause same as offline: contain:
+   layout paint on menu ancestors (.box, injected body>*) created
+   stacking contexts / fixed containing blocks, so the fixed panel
+   repainted against the scrolling dashboard. Removed at source;
+   pin ancestors contain-free, panel solid opaque, no contain
+   repaint on panel/items. */
+.box,details.ips-corner-menu{contain:none!important;
+ transform:none!important;filter:none!important}
+.ips-corner-menu{z-index:2100}
+.ips-corner-menu-panel{z-index:2100;contain:none!important;
+ background:#fff!important;background-color:#fff!important;
+ background-image:none!important;opacity:1!important;
+ transform:none!important;box-shadow:none!important;
+ overscroll-behavior:contain;touch-action:pan-y;
+ -webkit-overflow-scrolling:touch}
+.ips-corner-menu-panel>a,.ips-corner-menu-panel button.menu-link{
+ contain:none!important;background-color:#fff!important;
+ background-image:none!important;opacity:1!important;color:#173e5c!important}
+.ips-corner-menu-panel>a.ips-menu-logout{
+ background-color:#b32626!important;color:#fff!important;opacity:1!important}
+.ips-corner-menu-panel{overflow-y:scroll!important;overflow-x:hidden!important;
+ pointer-events:auto!important;touch-action:pan-y!important}
+.ips-details-toggle,.ips-action-toggle,.ips-detail-toggle{
+ background-color:#e8f1f8!important;background-image:none!important;
+ color:#173e5c!important;border:1px solid #b9d2e6!important}
 
 /* ===== V46 professional logout (Aamir: online application mein
    logout bhi old version wala hai, latest professional hona chahiye).
@@ -16886,6 +16914,7 @@ def offline_bootstrap_api():
                     "use_qr_scanner": has_permission("use_qr_scanner"),
                     "use_photo_plate_scanner": has_permission("use_photo_plate_scanner"),
                     "view_reports": has_permission("view_reports"),
+                    "clear_old_data": has_permission("clear_old_data"),
                     "is_gm": is_gm()
             },
             "own_staff_id": own_staff_id,

@@ -3,7 +3,8 @@
 <html lang="en" style="background:#102b46">
 <head>
 <meta charset="utf-8">
-<style>html,body{background:#102b46!important}</style>
+<style>html,body{background:#102b46!important}
+</style>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#123b63">
 <title>IPS Vehicle Tracking System</title>
@@ -1274,7 +1275,7 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
   box-shadow:none!important;background:#fff!important}
  .ips-corner-menu-panel>a,.ips-corner-menu-panel button.menu-link{
   contain:layout paint}
- main,#workspace .section,.ips-stat-card,.user-welcome,
+ #workspace .section,.ips-stat-card,.user-welcome,
  .ips-dubai-clock,#ipsOfflineBrand{contain:layout paint}
  #ipsProcessingOverlay{background:rgba(16,43,70,.45)!important;
   backdrop-filter:none!important}
@@ -1318,6 +1319,43 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 #workspace table.ips-compact-table input{width:140px;min-height:36px;padding:8px;margin:0;display:inline-block;vertical-align:middle}
 #workspace table.ips-compact-table .ips-resolve-btn{width:auto;min-height:38px;padding:8px 14px;margin:0;white-space:nowrap;background:#246b37;color:#fff;font-weight:800}
 #workspace table.ips-compact-table .ips-photo-btn{width:auto;min-height:36px;padding:7px 12px;margin:0 6px 0 0;white-space:nowrap}
+
+/* ===== V58 ghost/menu (Aamir video): offline menu grey/translucent
+   with dashboard bleeding through, ghost double clock/menu scroll.
+   Root cause: V41 put contain:layout paint on main, the menu's
+   ancestor. That creates a stacking context, so the whole main
+   (menu panel z2100 inside it) painted UNDER the body-appended
+   backdrop (z1900, rgba navy .45) — backdrop dimmed the white
+   panel grey and dashboard showed through. It also made main the
+   containing block for the fixed panel. Fix at the source above
+   (main removed from contain list) and pin it here: no contain /
+   transform / filter on any menu ancestor, panel solid opaque
+   above backdrop, no contain repaint on panel/items. */
+main,#workspace,.workspace-top,details.ips-corner-menu{
+ contain:none!important;transform:none!important;filter:none!important}
+.ips-menu-backdrop{z-index:1900;background:rgba(16,43,70,.45);
+ backdrop-filter:none!important}
+.ips-corner-menu{z-index:2100}
+.ips-corner-menu-panel{z-index:2100;contain:none!important;
+ background:#fff!important;background-color:#fff!important;
+ background-image:none!important;opacity:1!important;
+ transform:none!important;box-shadow:none!important;
+ overscroll-behavior:contain;touch-action:pan-y;
+ -webkit-overflow-scrolling:touch}
+#workspace .ips-corner-menu-panel>a,
+#workspace .ips-corner-menu-panel button.menu-link{
+ contain:none!important;background-color:#fff!important;
+ background-image:none!important;opacity:1!important;color:#173e5c!important}
+#workspace .ips-corner-menu-panel .ips-menu-logout,
+#workspace .ips-corner-menu-panel button.ips-menu-logout{
+ background-color:#b32626!important;color:#fff!important;opacity:1!important}
+.ips-corner-menu-panel{overflow-y:scroll!important;overflow-x:hidden!important;
+ pointer-events:auto!important;touch-action:pan-y!important}
+#workspace button.ips-details-toggle,#workspace button.ips-action-toggle,
+#workspace table.ips-compact-table .ips-detail-toggle{
+ background-color:#e8f1f8!important;background-image:none!important;
+ color:#173e5c!important;border:1px solid #b9d2e6!important}
+.ips-dubai-clock{contain:layout paint}
 </style>
 </head>
 <body style="background:#102b46">
@@ -1634,7 +1672,7 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 <input id="valuables_item_photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
 </div>
 <h4>Receiving Condition / Damage</h4>
-<label>Condition</label><select id="receive_condition_label" required aria-required="true"><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
+<label>Condition / Damage Type</label><select id="receive_condition_label" required aria-required="true"><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
 <svg id="offlineReceiveDiagram" viewBox="0 0 600 300" style="width:100%;max-width:600px;background:#fff;border:1px solid #ccd5dd;touch-action:manipulation"><image x="0" y="0" width="600" height="300" href="/static/vehicle-damage-multiview.png" preserveAspectRatio="xMidYMid meet"/><g id="offlineReceiveMarks"></g></svg>
 <div class="grid">
 <label>Damage Mark Colour</label>
@@ -1754,7 +1792,7 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 <p>Select a vehicle to load its received valuables.</p>
 </div>
 <h4>Delivery Condition / Damage</h4>
-<label>Condition</label><select id="delivery_condition_label"><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
+<label>Condition / Damage Type</label><select id="delivery_condition_label"><option>Neat &amp; Clean</option><option>Major Scratch</option><option>Normal Scratch</option><option>Major Dent</option><option>Normal Dent</option><option>Major Damage</option><option>Normal Damage</option><option>Broken</option><option>Missing</option><option>Door Not Closing</option><option>Door Not Opening</option><option>Other</option></select>
 <svg id="offlineDeliveryDiagram" viewBox="0 0 600 300" style="width:100%;max-width:600px;background:#fff;border:1px solid #ccd5dd;touch-action:manipulation"><image x="0" y="0" width="600" height="300" href="/static/vehicle-damage-multiview.png" preserveAspectRatio="xMidYMid meet"/><g id="offlineDeliveryMarks"></g></svg>
 <div class="grid">
 <label>Damage Mark Colour</label>
@@ -2069,8 +2107,8 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261222-v57"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261222-v57"></script>
+<script src="/static/offline-work-v2.js?v=20261222-v58"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261222-v58"></script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>

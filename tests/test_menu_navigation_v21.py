@@ -103,7 +103,7 @@ def test_record_action_buttons_white_on_gradient_full_width():
 
 
 def test_v22_cache_version():
-    assert "20261222-v57" in HTML
-    assert "ips-offline-v2-shell-20261222-v57" in SW
+    assert "20261222-v58" in HTML
+    assert "ips-offline-v2-shell-20261222-v58" in SW
     assert "20261219-same-look-v21" not in HTML
     assert "20261219-same-look-v21" not in SW

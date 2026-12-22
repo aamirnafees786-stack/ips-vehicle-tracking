@@ -172,8 +172,8 @@ function setupShell() {
   setHidden("offlineQuickLinksSection",true);
   setHidden("phase7StaffDocumentsSection",has("view_staff_documents")||has("manage_staff")||has("view_staff_reports"));
   setHidden("phase10StaffActivitySection",has("view_staff_activity")||has("manage_staff")||has("view_staff_reports"));
-  setHidden("phase11AuditHistorySection",has("is_gm")||has("view_audit")||roleNow==="IPS Area Manager");
-  setHidden("offlineClearVehicleDataSection",has("clear_old_data"));
+  setHidden("phase11AuditHistorySection",has("is_gm")||has("view_audit")||["admin","GM","IPS Area Manager"].includes(roleNow));
+  setHidden("offlineClearVehicleDataSection",has("clear_old_data")||["admin","GM","IPS Area Manager"].includes(roleNow));
   setHidden("phase14GuestCheckoutHistorySection",has("guest_checkout")||has("view_all_vehicles"));
   setHidden("phase15PlateScannerSection",has("search_vehicles")||has("view_all_vehicles")||has("use_photo_plate_scanner"));
   setHidden("phase13VehicleTimelineSection",has("view_all_vehicles")||has("view_vehicle_records"));

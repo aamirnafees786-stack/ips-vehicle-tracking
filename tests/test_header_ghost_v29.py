@@ -10,7 +10,7 @@ SW = (ROOT / "static/service-worker.js").read_text(encoding="utf-8")
 
 
 def test_version_v30_supersedes_v29():
-    assert "20261222-v57" in HTML and "20261222-v57" in SW
+    assert "20261222-v58" in HTML and "20261222-v58" in SW
     assert "20261221-v29" not in HTML and "20261221-v29" not in SW
 
 

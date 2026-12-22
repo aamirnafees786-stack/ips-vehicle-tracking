@@ -23,7 +23,7 @@ def _online_menu():
 
 
 def test_version_v55_emoji():
-    assert "20261222-v57" in HTML and "20261222-v57" in SW
+    assert "20261222-v58" in HTML and "20261222-v58" in SW
     assert "🟢 ONLINE" in APP and "🔴 OFFLINE" in APP
     assert "\\ud83d" not in APP and "\\ud83d" not in HTML
 
@@ -89,8 +89,7 @@ def test_offline_menu_clear_and_audit_above_lock():
     audit = menu.index('jump("ADMIN: VIEW AUDIT HISTORY"')
     lock = menu.index('id="menuLockBtn">⏻ LOCK')
     assert clear < audit < lock
-    assert ('jump("ADMIN: CLEAR OLD VEHICLE DATA", '
-            '"offlineClearVehicleDataSection", can("clear_old_data"))') in menu
+    assert 'can("clear_old_data")' in menu  # v58 role fallback for stale vault
     assert ('jump("ADMIN: VIEW AUDIT HISTORY", "phase11AuditHistorySection",'
             in menu)
     assert 'isGm || role === "IPS Area Manager"' in menu
@@ -108,7 +107,7 @@ def test_offline_own_pages_back_bar_online_only_clear():
     # audit cached page kept, both mapped to a shell page + gated
     assert 'id="phase11AuditHistorySection"' in HTML
     assert 'offlineClearVehicleDataSection:"management"' in SHELL
-    assert 'setHidden("offlineClearVehicleDataSection",has("clear_old_data"))' in SHELL
+    assert 'setHidden("offlineClearVehicleDataSection",has("clear_old_data")' in SHELL
     # every focused section gets the navy Back to Dashboard bar
     assert 'back.className="ips-back-bar"' in SHELL
     assert 'back.textContent="\\u2190 Back to Dashboard"' in SHELL
