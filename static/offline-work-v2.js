@@ -246,6 +246,37 @@ if (/[?&]ips_sound=login\b/.test(window.location.search)) {
   ipsWasOffline = false;
   ipsForgetOfflinePeriod();
 }
+/* V56 (Aamir 2026-12-22: offline work open nahi hota ab): menu se
+   IPS WORKSPACE tap ek deliberate manual open hai. Purana offline
+   flag (30-min localStorage) ya slow/cold server ke ping failures
+   isay arm kar dete thay, phir ping ok hote hi locked PIN page se
+   seedha dashboard bounce ho jata tha — unlock ka mauqa hi nahi.
+   Manual marker is visit mein locked bounce band karta hai; unlock
+   ke baad asal offline period par auto-return pehle jaisa rehta hai. */
+let ipsManualWorkspaceOpen = false;
+try {
+  if (/[?&]ips_manual=1\b/.test(window.location.search)) {
+    sessionStorage.setItem("ips_manual_workspace_v1", "1");
+  }
+  ipsManualWorkspaceOpen =
+    sessionStorage.getItem("ips_manual_workspace_v1") === "1";
+} catch (_) {}
+if (ipsManualWorkspaceOpen && navigator.onLine) {
+  ipsWasOffline = false;
+  ipsForgetOfflinePeriod();
+}
+let ipsPinInteracted = false;
+function ipsLockedManualStay() {
+  // Locked + user yahan PIN ke liye aaya hai (manual open ya PIN
+  // field chhua): auto-return kabhi PIN page se bahar na phenke.
+  if (currentKey && vaultData) return false;
+  if (ipsManualWorkspaceOpen || ipsPinInteracted) return true;
+  const pin = document.getElementById("offlinePin");
+  if (pin && pin.value) return true;
+  const active = document.activeElement;
+  return !!(active && ["username", "offlinePin", "offlinePinConfirm",
+    "offlineAccountSelect"].includes(active.id));
+}
 let ipsAutoReturnTimer = null;
 let ipsAutoReturning = false;
 // Badge flap guard: one failed ping must not flip the badge OFFLINE
@@ -258,8 +289,14 @@ function ipsNotePingOk() { ipsPingFailures = 0; ipsLastPingOkAt = Date.now(); }
 function ipsNotePingFailure() {
   ipsPingFailures += 1;
   if (ipsPingFailures >= 2) {
-    ipsWasOffline = true;
-    ipsRememberOfflinePeriod();  // also refreshes the localStorage stamp
+    /* V56: slow/cold server (subah Render wake) ke ping failures
+       asal offline period NAHI hain. navigator.onLine true ho to
+       sirf badge flip karo; offline flag arm karne se server jawab
+       dete hi locked PIN page dashboard par bounce ho jata tha. */
+    if (!navigator.onLine) {
+      ipsWasOffline = true;
+      ipsRememberOfflinePeriod();
+    }
     updateConnection(false);
   }
   // Single failure: keep the current badge, the 2-second ping retries.
@@ -332,6 +369,28 @@ function hideWorkspaceMessage() {
 }
 
 const LAST_USERNAME_KEY = "ips_offline_last_username";
+const SIGNED_IN_USERNAME_KEY = "ips_signed_in_username_v1";
+
+// V57: the account signed in online on this phone, stamped by every
+// authenticated online page. Wi-Fi off -> cached PIN shell cannot ask
+// the server, so this is how it knows Amir (not the last remembered
+// Admin) is the account to auto-fill. Cleared on logout; the
+// logged-out flag also vetoes a stale stamp.
+function signedInUsername() {
+  try {
+    if (localStorage.getItem("ips_logged_out_v1") === "1") return "";
+    return (localStorage.getItem(SIGNED_IN_USERNAME_KEY) || "").trim();
+  } catch (_) { return ""; }
+}
+
+function rememberSignedInUsername(username) {
+  try {
+    if (username) {
+      localStorage.setItem(SIGNED_IN_USERNAME_KEY, username);
+      localStorage.removeItem("ips_logged_out_v1");
+    }
+  } catch (_) {}
+}
 
 function rememberedUsername() {
   try { return (localStorage.getItem(LAST_USERNAME_KEY) || "").trim(); }
@@ -349,7 +408,10 @@ function applyLockUsername(username, readonly) {
   const field = $("username");
   if (!field || !username) return;
   field.value = username;
-  field.readOnly = !!readonly;
+  // V57: stays readonly until the user taps it, so Chrome's saved
+  // password popup never attaches to username/PIN and changes the
+  // account. A confirmed signed-in account stays readonly.
+  field.readOnly = !!readonly || !field.dataset.ipsUserTouched;
   field.classList.toggle("ips-username-readonly", !!readonly);
   field.title = readonly
     ? "This is the IPS account signed in on this phone."
@@ -363,8 +425,11 @@ function applyLockUsername(username, readonly) {
 async function prefillLockUsername() {
   // Offline (or before the server answers): prefill the last username used
   // on this phone so nobody has to guess it, but keep it editable.
-  const remembered = rememberedUsername();
-  if (remembered && !$("username").value.trim()) {
+  const signedIn = signedInUsername();
+  const remembered = signedIn || rememberedUsername();
+  if (remembered) {
+    // Signed-in account wins over a stale remembered account and
+    // over whatever a saved-password popup may have filled in.
     applyLockUsername(remembered, false);
   }
   if (!navigator.onLine) {
@@ -387,6 +452,7 @@ async function prefillLockUsername() {
       // this account is signed in.
       lockSessionUsername = serverConfig.username;
       rememberUsername(serverConfig.username);
+      rememberSignedInUsername(serverConfig.username);
       applyLockUsername(serverConfig.username, true);
       refreshLockAccountState();
       return;
@@ -461,7 +527,7 @@ function updateConnection(forceOnline) {
     // (seen on the phone while returning online): trust the ping.
     online = true;
   }
-  if(!online) { ipsWasOffline=true; ipsRememberOfflinePeriod(); }
+  if(!online && !navigator.onLine) { ipsWasOffline=true; ipsRememberOfflinePeriod(); }
   const queue=(vaultData && vaultData.queue) || [];
   const hasConflict=queue.some(item=>item.status==="Conflict");
   const hasPending=queue.length>0;
@@ -755,8 +821,11 @@ async function refreshLockAccountState() {
   const field = $("username");
   if (!select || !field) return;
   const options = [...names];
+  const signedIn = signedInUsername();
   if (lockSessionUsername && !options.includes(lockSessionUsername)) {
     options.unshift(lockSessionUsername);
+  } else if (signedIn && !options.includes(signedIn)) {
+    options.unshift(signedIn);
   }
   select.innerHTML = "";
   options.forEach(name => {
@@ -767,16 +836,16 @@ async function refreshLockAccountState() {
       : name + " (first time on this phone)";
     select.append(option);
   });
-  if (switcher) switcher.hidden = names.length === 0;
+  if (switcher) switcher.hidden = options.length === 0;
   const usernameWrap = $("usernameFieldWrap");
-  if (usernameWrap) usernameWrap.hidden = names.length > 0;
+  if (usernameWrap) usernameWrap.hidden = options.length > 0;
   // Online with a confirmed session, selection is locked to the signed-in
   // account. Offline, each person selects their own account.
   select.disabled = !!lockSessionUsername;
   select.title = lockSessionUsername
     ? "Signed in as " + lockSessionUsername + ". Sign out online to use another account."
     : "Choose your account saved on this phone.";
-  let selected = lockSessionUsername || "";
+  let selected = lockSessionUsername || signedIn || "";
   if (!selected) {
     const typed = field.value.trim();
     const remembered = rememberedUsername();
@@ -795,24 +864,44 @@ async function refreshLockAccountState() {
   }
   const setup = $("offlineSetupMessage");
   const unlockButton = $("unlockButton");
+  const firstTime = !!(selected && !record);
+  const onlineConfirmed = firstTime && lockSessionUsername === selected;
   if (setup) {
-    if (selected && !record && lockSessionUsername === selected) {
+    if (onlineConfirmed) {
       setup.textContent = "First time on this phone: create your offline PIN for " +
-        selected + ". Your data will download automatically.";
+        selected + " and type it again to confirm. Tap Create PIN & " +
+        "Download Data — your data downloads automatically, then " +
+        "offline will work.";
     } else if (selected && record) {
       // V25: single clean PIN label below; no repeated instruction.
       setup.textContent = "";
+    } else if (firstTime && !navigator.onLine) {
+      // V57: offline first time must explain itself. A PIN cannot be
+      // created offline; setup is online first, once per account.
+      setup.textContent = "Offline setup is not done for " + selected +
+        " on this phone yet, so there is no PIN to unlock. Turn the " +
+        "internet ON, log in online as " + selected + ", open menu " +
+        "\u2192 IPS WORKSPACE, create your PIN and let the data " +
+        "download. After that, offline will work.";
     } else if (selected) {
       setup.textContent = "Log in online first as " + selected +
-        ", then create your offline PIN on this phone.";
+        ", open menu \u2192 IPS WORKSPACE, then create your offline " +
+        "PIN on this phone and let the data download.";
     } else {
-      setup.textContent = "Log in online first, then create your offline PIN on this phone.";
+      setup.textContent = "Log in online first, open menu \u2192 IPS " +
+        "WORKSPACE, then create your offline PIN on this phone.";
     }
   }
-  if (unlockButton) {
-    unlockButton.textContent = (selected && !record && lockSessionUsername === selected)
+  // First-time setup shows PIN + Confirm together from the start,
+  // instead of revealing Confirm only after a silent-looking tap.
+  const confirmWrap = $("offlinePinConfirmWrap");
+  if (confirmWrap) confirmWrap.hidden = !firstTime;
+  if (unlockButton && !unlockButton.disabled) {
+    unlockButton.textContent = onlineConfirmed
       ? "Create PIN & Download Data"
-      : "Unlock Offline Workspace";
+      : (firstTime && !navigator.onLine)
+        ? "Create PIN (internet needed)"
+        : "Unlock Offline Workspace";
   }
   const fingerprintButton = $("fingerprintUnlockButton");
   if (fingerprintButton) {
@@ -4160,20 +4249,37 @@ function announceVaultOpen() {
 
 let ipsAuthBusy=false; let ipsFailCount=0;
 async function unlockOrCreate() {
-  if(ipsAuthBusy) return;
+  // V57: every tap explains itself in the PIN card (lockMessage now
+  // lives under the buttons) and the button shows it is working.
+  // Nothing here may fail silently off-screen again.
+  if(ipsAuthBusy) {
+    showMessage("Please wait — checking your PIN…", "info");
+    return;
+  }
   const pin=$("offlinePin").value;
-  const enteredUsername=$("username").value.trim();
+  const select=$("offlineAccountSelect");
+  const enteredUsername=$("username").value.trim() ||
+    (select && select.value ? select.value.trim() : "") ||
+    signedInUsername();
 
+  if(!enteredUsername) {
+    showMessage("Choose your account first, then enter your PIN.", "error");
+    return;
+  }
   if(pin.length<6) {
-    showMessage("The PIN must be at least 6 characters long.");
+    showMessage("Enter your offline PIN (at least 6 characters), then tap Unlock.", "error");
     return;
   }
   if(!crypto.subtle || !window.isSecureContext) {
-    showMessage("HTTPS is required for secure encryption.");
+    showMessage("HTTPS is required for secure encryption. Open IPS from the staging/live HTTPS address.", "error");
     return;
   }
 
-  $("unlockButton").disabled=true;
+  ipsAuthBusy=true;
+  const unlockButton=$("unlockButton");
+  const unlockLabel=unlockButton.textContent;
+  unlockButton.disabled=true;
+  unlockButton.textContent="Checking PIN…";
 
   try {
     let serverConfig=null;
@@ -4187,6 +4293,7 @@ async function unlockOrCreate() {
     if(serverConfig) {
       lockSessionUsername = currentUsername;
       rememberUsername(currentUsername);
+      rememberSignedInUsername(currentUsername);
       applyLockUsername(currentUsername, true);
     }
 
@@ -4196,12 +4303,26 @@ async function unlockOrCreate() {
       const match=names.find(n=>String(n).toLowerCase()===String(currentUsername).toLowerCase());
       if(match){ currentUsername=match; record=await getVault(match); }
     }
+    if(!record && !serverConfig){
+      // No vault for this account and no confirmed online session:
+      // a PIN cannot be created here. Say exactly what to do.
+      throw new Error(!navigator.onLine
+        ? ("Offline setup is not done for " + currentUsername +
+           " on this phone yet. Turn the internet ON, log in online as " +
+           currentUsername + ", open menu \u2192 IPS WORKSPACE, create " +
+           "your PIN and let the data download. After that, offline " +
+           "will work.")
+        : ("Log in online first as " + currentUsername +
+           ", open menu \u2192 IPS WORKSPACE, then create your PIN " +
+           "and let the data download."));
+    }
     if(!record){
       const wrap=$("offlinePinConfirmWrap");
       if(wrap && wrap.hidden){ wrap.hidden=false;
-        showMessage("New offline storage: type the same PIN again to confirm, then tap Unlock."); return; }
+        showMessage("New offline storage for " + currentUsername +
+          ": type the same PIN again to confirm, then tap Create PIN & Download Data.", "info"); return; }
       if(wrap && $("offlinePinConfirm").value!==pin){
-        showMessage("PINs do not match. Type the same PIN in both boxes."); return; }
+        showMessage("PINs do not match. Type the same PIN in both boxes.", "error"); return; }
     }
     let createdOfflineStorage = false;
 
@@ -4218,7 +4339,8 @@ async function unlockOrCreate() {
       if(recoveredQueueItems) await encryptAndSave();
     } else {
       if(!serverConfig) {
-        throw new Error("Please log in online first, then create secure storage.");
+        throw new Error("Log in online first as " + currentUsername +
+          ", then create your PIN and let the data download.");
       }
       createdOfflineStorage = true;
       currentFingerprint=null;
@@ -4250,7 +4372,14 @@ async function unlockOrCreate() {
         : (error.message || "Secure storage could not be unlocked.")
     );
   } finally {
-    $("unlockButton").disabled=false;
+    ipsAuthBusy=false;
+    unlockButton.disabled=false;
+    // Restore the right label for the current state (Create PIN &
+    // Download Data / Create PIN (internet needed) / Unlock).
+    if ($("lockSection") && !$("lockSection").classList.contains("hidden")) {
+      unlockButton.textContent=unlockLabel;
+      refreshLockAccountState();
+    }
   }
 }
 
@@ -4523,7 +4652,7 @@ async function recoverWhenOnline() {
     });
     ipsNotePingOk();  // server reachable, even if session expired
     if (pingResponse.status === 401) {
-      if (ipsWasOffline) {
+      if (ipsWasOffline && !ipsLockedManualStay()) {
         // Internet is back but the online session expired: go to the
         // online login page automatically, no manual refresh.
         scheduleAutoReturnOnline("Back online. Opening online IPS login…");
@@ -4552,8 +4681,12 @@ async function recoverWhenOnline() {
     // vault is locked: the user must unlock it so pending work can be inspected
     // and synchronized before leaving the offline workspace.
     if (!currentKey || !vaultData) {
-      if (ipsWasOffline) {
+      if (ipsWasOffline && !ipsLockedManualStay()) {
         scheduleAutoReturnOnline("Back online. Opening online IPS…");
+      } else if (ipsLockedManualStay()) {
+        ipsWasOffline = false;
+        ipsForgetOfflinePeriod();
+        updateConnection(true);
       } else {
         showMessage("Internet restored. Unlock your encrypted offline workspace to sync pending operations before returning online.");
       }
@@ -4663,9 +4796,24 @@ function start() {
   // suggestion never attaches; first tap makes them editable.
   ["offlinePin","offlinePinConfirm"].forEach(id=>{
     const el=$(id); if(!el) return;
-    const unlock=()=>{el.removeAttribute("readonly");};
+    const unlock=()=>{el.removeAttribute("readonly");ipsPinInteracted=true;};
     el.addEventListener("pointerdown",unlock);
     el.addEventListener("focus",unlock);
+    el.addEventListener("input",()=>{ipsPinInteracted=true;});
+  });
+  ["username","offlineAccountSelect"].forEach(id=>{
+    const el=$(id); if(!el) return;
+    el.addEventListener("pointerdown",()=>{
+      ipsPinInteracted=true;
+      // V57: username is readonly until tapped, so Chrome's saved
+      // password popup cannot fill/change it (or the PIN). A
+      // confirmed signed-in account stays readonly.
+      if(id==="username" && !lockSessionUsername) {
+        el.dataset.ipsUserTouched="1";
+        el.removeAttribute("readonly");
+      }
+    });
+    el.addEventListener("focus",()=>{ipsPinInteracted=true;});
   });
   updateConnection();
   prefillLockUsername();

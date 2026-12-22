@@ -23,10 +23,10 @@ const OFFLINE_ASSETS = [
   "/static/icons/ips-512.png"
 ];
 
-const V2_CACHE_NAME = "ips-offline-v2-shell-20261222-v55";
+const V2_CACHE_NAME = "ips-offline-v2-shell-20261222-v57";
 const V2_SHELL_URLS = [
-  "/static/offline-work-v2.js?v=20261222-v55",
-  "/static/offline-work-v2-shell.js?v=20261222-v55"
+  "/static/offline-work-v2.js?v=20261222-v57",
+  "/static/offline-work-v2-shell.js?v=20261222-v57"
 ];
 
 async function cacheLegacyOfflineAssets() {
@@ -39,6 +39,7 @@ async function cacheLegacyOfflineAssets() {
 }
 
 async function cacheV2Shell(cache) {
+  let cached = false;
   // Cache only a sanitized static shell at the offline route. The live route
   // and its session-specific CSRF token are never stored in Cache Storage.
   try {
@@ -58,22 +59,56 @@ async function cacheV2Shell(cache) {
           "Cache-Control": "no-store"
         }
       }));
+      cached = true;
     }
   } catch (_) {}
+  return cached;
 }
 
 async function cacheV2StaticAssets(cache) {
+  let cached = 0;
   for (const url of V2_SHELL_URLS) {
     try {
       const response = await fetch(url, {
         credentials: "same-origin",
         cache: "reload"
       });
-      if (response.ok) await cache.put(url, response);
+      if (response.ok) { await cache.put(url, response); cached += 1; }
     } catch (_) {
       // A temporary network failure must not prevent the legacy worker install.
     }
   }
+  return cached;
+}
+
+/* V56: naya cache version activate hote hi purana v2 cache delete ho
+   jata tha — agar install ke waqt slow/cold server se naya shell
+   cache na ho saka, to phone par offline shell hi gayab (offline
+   work open nahi hota) aur clear-data hi rasta bachta tha. Ab jo
+   cheez naye cache mein na aa saki, wo purane cache se copy ho jati
+   hai; purana shell kabhi khali naye cache se replace nahi hota. */
+async function preservePreviousV2Cache(cache) {
+  try {
+    if (await cache.match("/offline-work-v2")) {
+      const haveAssets = await Promise.all(
+        V2_SHELL_URLS.map(url => cache.match(url, { ignoreSearch: true })));
+      if (haveAssets.every(Boolean)) return;
+    }
+    const keys = await caches.keys();
+    for (const key of keys) {
+      if (!key.startsWith("ips-offline-v2-shell-") || key === V2_CACHE_NAME) continue;
+      const previous = await caches.open(key);
+      if (!(await cache.match("/offline-work-v2"))) {
+        const shell = await previous.match("/offline-work-v2");
+        if (shell) await cache.put("/offline-work-v2", shell.clone());
+      }
+      for (const url of V2_SHELL_URLS) {
+        if (await cache.match(url, { ignoreSearch: true })) continue;
+        const asset = await previous.match(url, { ignoreSearch: true });
+        if (asset) await cache.put(url, asset.clone());
+      }
+    }
+  } catch (_) {}
 }
 
 self.addEventListener("install", event => {
@@ -85,6 +120,7 @@ self.addEventListener("install", event => {
     // is closed quickly, leaving "not cached on this device yet").
     await cacheV2Shell(v2Cache);
     await cacheV2StaticAssets(v2Cache);
+    await preservePreviousV2Cache(v2Cache);
     await self.skipWaiting();
   })());
 });
@@ -106,6 +142,7 @@ self.addEventListener("message", event => {
     const cache = await caches.open(V2_CACHE_NAME);
     await cacheV2Shell(cache);
     await cacheV2StaticAssets(cache);
+    await preservePreviousV2Cache(cache);
   })());
 });
 

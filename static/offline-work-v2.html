@@ -1349,23 +1349,24 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 <section id="lockSection">
 <div id="offlineAccountSwitcher" hidden>
 <label class="lock-label" for="offlineAccountSelect">Account</label>
-<select id="offlineAccountSelect" aria-label="Choose the account saved on this phone"></select>
+<select id="offlineAccountSelect" name="ips-offline-account-select-v57" autocomplete="off" aria-label="Choose the account saved on this phone"></select>
 
 </div>
 <div id="usernameFieldWrap">
 <label class="lock-label" for="username">Username</label>
-<input id="username" name="ips-username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Username">
+<input id="username" name="ips-offline-account-v57" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" readonly data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" aria-autocomplete="none" placeholder="Username">
 </div>
 <p id="offlineSetupMessage" class="lock-hint" role="status"></p>
 
 <label class="lock-label" for="offlinePin">Offline PIN</label>
-<input id="offlinePin" name="ips-offline-pin-v40" type="text" class="ips-pin-mask" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" inputmode="text" enterkeyhint="done" readonly data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" aria-autocomplete="none" placeholder="Minimum 6 characters">
-<div id="offlinePinConfirmWrap" hidden><label class="lock-label" for="offlinePinConfirm">Confirm Offline PIN</label><input id="offlinePinConfirm" name="ips-offline-pin-confirm-v40" type="text" class="ips-pin-mask" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" readonly data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" aria-autocomplete="none" placeholder="Type the same PIN again"></div>
+<input id="offlinePin" name="ips-offline-pin-v57" type="text" class="ips-pin-mask" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" inputmode="text" enterkeyhint="done" readonly data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" aria-autocomplete="none" placeholder="Minimum 6 characters">
+<div id="offlinePinConfirmWrap" hidden><label class="lock-label" for="offlinePinConfirm">Confirm Offline PIN</label><input id="offlinePinConfirm" name="ips-offline-pin-confirm-v57" type="text" class="ips-pin-mask" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" readonly data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" aria-autocomplete="none" placeholder="Type the same PIN again"></div>
 <p id="offlinePinHint" class="lock-hint">Your PIN is your offline password for this phone only — not your IPS password.</p>
 
 <button id="unlockButton">Unlock Offline Workspace</button>
 <button type="button" id="fingerprintUnlockButton" hidden>Use fingerprint</button>
 <button type="button" id="resetOfflineStorageButton">Forgot PIN? Reset offline storage</button>
+<p id="lockMessage" class="status" hidden role="status" aria-live="polite"></p>
 </section>
 
 <section id="workspace" class="hidden">
@@ -2063,14 +2064,13 @@ details.ips-corner-menu{background:transparent!important;background-image:none!i
 
 </section>
 
-<p id="lockMessage" class="status">Log in online first to create secure offline storage.</p>
 
 <small class="ips-lock-note">Offline records are encrypted on this device. Your PIN is not saved.</small>
 </main>
 
 <!-- Previous script asset: offline-work.js?v=20261214-ips-offline-phase5 -->
-<script src="/static/offline-work-v2.js?v=20261222-v55"></script>
-<script src="/static/offline-work-v2-shell.js?v=20261222-v55"></script>
+<script src="/static/offline-work-v2.js?v=20261222-v57"></script>
+<script src="/static/offline-work-v2-shell.js?v=20261222-v57"></script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("/service-worker.js").then(r=>r.update()).catch(()=>{});}</script>
 </body>
 </html>

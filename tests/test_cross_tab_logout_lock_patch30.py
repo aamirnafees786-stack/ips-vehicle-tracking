@@ -53,11 +53,13 @@ def test_logout_signal_contains_no_username_or_session_identifier():
     block = logout_function_source()
     notice_block = block[:block.index("    playIPSNotes")]
     assert 'type:"ips-logout"' in notice_block
-    assert 'username' not in notice_block.lower()
+    assert 'removeItem("ips_signed_in_username_v1")' in notice_block
+    assert 'IPS_CURRENT_USERNAME' not in notice_block
+    assert 'username:' not in notice_block.lower()
     assert 'session_id' not in notice_block.lower()
     assert 'csrf' not in notice_block.lower()
 
 
 def test_patch30_asset_versions_are_bumped():
-    assert 'offline-work-v2.js?v=20261222-v55' in HTML
-    assert 'offline-work-v2-shell.js?v=20261222-v55' in HTML
+    assert 'offline-work-v2.js?v=20261222-v57' in HTML
+    assert 'offline-work-v2-shell.js?v=20261222-v57' in HTML

@@ -1403,6 +1403,18 @@ body.ips-v45-subpage .header{border:1px solid #102b46;
     if (session.get("user") or request.path == "/") and request.path not in ("/offline-work", "/offline-work-v2", "/static/offline-work.html", "/static/offline-work-v2.html"):
         dashboard_connection_script = """<script id="ips-dashboard-connection">\nvar IPS_CURRENT_USERNAME = """ + __import__("json").dumps(session.get("user") or "") + """;\nvar IPS_LOGGED_IN = """ + ("true" if session.get("user") else "false") + """;
 (function () {
+  /* V57: remember WHO is signed in on this phone (username only).
+     If Wi-Fi goes off, the cached PIN shell cannot ask the server,
+     so without this it prefilled the last remembered account
+     (Admin) while Amir was signed in. */
+  if (IPS_LOGGED_IN && IPS_CURRENT_USERNAME) {
+    try {
+      if (localStorage.getItem("ips_logged_out_v1") !== "1") {
+        localStorage.setItem("ips_signed_in_username_v1", IPS_CURRENT_USERNAME);
+        localStorage.setItem("ips_offline_last_username", IPS_CURRENT_USERNAME);
+      }
+    } catch (_) {}
+  }
   // Phase 1: same ONLINE/OFFLINE status badge as the offline shell.
   // Only this badge changes when the internet goes on or off.
   if (window.__ipsConnectionInstalled) return;
@@ -1555,7 +1567,7 @@ body.ips-v45-subpage .header{border:1px solid #102b46;
   // WORKSPACE) clears any stale offline-period flag so the workspace
   // does not auto-bounce back to the dashboard.
   document.addEventListener("click", function (event) {
-    var link = event.target.closest && event.target.closest('a[href="/offline-work-v2"]');
+    var link = event.target.closest && event.target.closest('a[href^="/offline-work-v2"]');
     if (link && link.href.indexOf('pending=1') !== -1) return;
     if (!link) return;
     try { sessionStorage.removeItem("ips_offline_period_v1"); } catch (_) {}
@@ -4451,7 +4463,7 @@ Remember me on this device</label>
 <a href="#ips-vehicle-records" onclick="return ipsOpenDashboardSection('ips-vehicle-records')">VEHICLE RECORDS</a>
 {% endif %}
 <hr>
-<a href="/offline-work-v2">IPS WORKSPACE</a>
+<a href="/offline-work-v2?ips_manual=1">IPS WORKSPACE</a>
 {% if has_permission('clear_old_data') %}<a href="/clear_vehicle_data">ADMIN: CLEAR OLD VEHICLE DATA</a>{% endif %}
 {% if is_gm() or session.get('role') == 'IPS Area Manager' %}<a href="/audit_logs">ADMIN: VIEW AUDIT HISTORY</a>{% endif %}
 <a href="/logout" class="ips-menu-logout" onclick="return ipsLogout(event)">⏻ LOGOUT</a>
@@ -5719,6 +5731,7 @@ function ipsToggleRecordRow(button, rowClass){
       sessionStorage.removeItem("ips_offline_period_v1");
       sessionStorage.removeItem("ips_just_returned_online_v1");
       localStorage.removeItem("ips_last_seen_v1");
+      localStorage.removeItem("ips_signed_in_username_v1");
       localStorage.removeItem("ips_closed_v1");
       localStorage.removeItem("ips_offline_period_v1");
       localStorage.removeItem("ips_just_returned_online_v1");

@@ -5,7 +5,7 @@ HTML=(ROOT/"static/offline-work-v2.html").read_text(encoding="utf-8")
 SW=(ROOT/"static/service-worker.js").read_text(encoding="utf-8")
 
 def test_version_v37():
-    assert "20261222-v55" in HTML and "20261222-v55" in SW
+    assert "20261222-v57" in HTML and "20261222-v57" in SW
 
 def test_online_solid_buttons_badge_menu_quick():
     layer=APP[APP.index("V37 solid contrast"):]

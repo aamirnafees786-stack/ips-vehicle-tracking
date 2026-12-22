@@ -20,7 +20,7 @@ def test_offline_period_flag_survives_pull_refresh():
     assert "ipsForgetOfflinePeriod();" in JS
     assert 'event.target.closest("#menuOnlineBtn")' in JS
     # Manual online open (menu IPS WORKSPACE) clears the stale flag.
-    assert "a[href=\"/offline-work-v2\"]" in APP
+    assert "a[href^=\"/offline-work-v2\"]" in APP  # V56 manual link
     assert 'localStorage.removeItem("ips_offline_period_v1")' in APP
     # Passkey-login handoff is a manual open: stay in the workspace.
     assert "ips_sound=login" in JS
@@ -80,7 +80,7 @@ def test_success_message_still_auto_hides():
 
 
 def test_v9_version_and_safeguards_preserved():
-    assert "20261222-v55" in HTML and "20261222-v55" in SW
+    assert "20261222-v57" in HTML and "20261222-v57" in SW
     assert "same-look-v8" not in HTML and "same-look-v8" not in SW
     assert "ips-offline-v2-request-lock" in JS  # patch41
     assert "resetOfflineStorage" in JS  # PIN reset

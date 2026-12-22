@@ -23,7 +23,7 @@ def _online_menu():
 
 
 def test_version_v55_emoji():
-    assert "20261222-v55" in HTML and "20261222-v55" in SW
+    assert "20261222-v57" in HTML and "20261222-v57" in SW
     assert "🟢 ONLINE" in APP and "🔴 OFFLINE" in APP
     assert "\\ud83d" not in APP and "\\ud83d" not in HTML
 

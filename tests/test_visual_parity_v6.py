@@ -50,7 +50,7 @@ def test_info_boxes_hidden_after_unlock_success_autohide():
 
 def test_pin_page_no_duplicate_username_short_hint():
     assert 'id="usernameFieldWrap"' in HTML
-    assert 'usernameWrap.hidden = names.length > 0' in JS
+    assert 'usernameWrap.hidden = options.length > 0' in JS  # V57 signed-in first-time account included
     assert 'id="username"' in HTML  # kept in DOM, synced
     assert "Your PIN is your offline password for this phone only" in HTML
     assert "never stored or checked offline" not in HTML
@@ -59,6 +59,6 @@ def test_pin_page_no_duplicate_username_short_hint():
 def test_faster_auto_switch_and_v7():
     assert "setInterval(checkConnection, 2000)" in APP
     assert "!navigator.onLine && failures >= 1" in APP  # V44
-    assert "20261222-v55" in HTML and "20261222-v55" in SW
+    assert "20261222-v57" in HTML and "20261222-v57" in SW
     assert "same-look-v6" not in HTML and "same-look-v6" not in SW
     assert '"manage_ticket_settings": has_permission("manage_ticket_settings")' in APP

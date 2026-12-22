@@ -9,7 +9,7 @@ REQ = (ROOT / "requirements.txt").read_text(encoding="utf-8")
 
 
 def test_version_v26_everywhere():
-    assert "20261222-v55" in HTML and "20261222-v55" in SW
+    assert "20261222-v57" in HTML and "20261222-v57" in SW
     assert "20261221-v25" not in HTML and "20261221-v25" not in SW
 
 
